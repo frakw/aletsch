@@ -158,6 +158,13 @@ pub trait Screen {
         None
     }
 
+    /// Whether the rows are read from pictures of the screen: then a row may be read
+    /// differently from one look to the next, and a look that cannot be joined to the one
+    /// before may be a misreading rather than a jump of the list.
+    fn reads_pictures(&self) -> bool {
+        false
+    }
+
     /// Whether a look at the screen waits by itself until nothing on it moves any more, so
     /// that nobody has to wait before looking.
     fn waits_for_rest(&self) -> bool {

@@ -971,6 +971,8 @@ impl<'a> Reader<'a> {
         let mut still_since = Instant::now();
         // How often in a row a look could not be joined to the one before.
         let mut lost = 0;
+        // How many looks could not be joined since the last one that brought new rows.
+        let mut astray = 0;
         // The list stands at its end now, so the row at its lower edge is whole.
         let mut edges = Edges {
             top: false,
@@ -990,6 +992,7 @@ impl<'a> Reader<'a> {
             // until one joins, then on in smaller steps, rather than lose what lies between.
             if strip.joins(&now, expected).is_none() && lost < 6 {
                 lost += 1;
+                astray += 1;
                 step = (step / 2.0).round().max((list.height * 0.15).round());
                 if trace {
                     eprintln!("no row in common: back");
@@ -1008,6 +1011,9 @@ impl<'a> Reader<'a> {
                     "moved {moved:?} of {expected} gained {gained} rows {}",
                     strip.rows.len()
                 );
+            }
+            if gained > 0 {
+                astray = 0;
             }
             self.tell(strip.rows.len(), oldest_day_in_view);
             if let (Some(since), Some(day)) = (self.options.since, oldest_day_in_view)
@@ -1031,6 +1037,18 @@ impl<'a> Reader<'a> {
                     still = 0;
                     asked = 0.0;
                     continue;
+                }
+                // Read from pictures, a list that seems to stand still after looks that could
+                // not be joined was more likely misread than read to its beginning: that is
+                // said, rather than a part of the chat given out as all of it.
+                if self.screen.reads_pictures() && astray > 0 {
+                    anyhow::bail!(
+                        "The chat could not be followed while it moved: what the pictures \
+                         showed did not fit together ({} rows were read). Its looks are not \
+                         understood well enough by `--source picture` yet. Read it with \
+                         `--source tree`",
+                        strip.rows.len()
+                    );
                 }
                 reached_start = true;
                 // The list stands at its beginning, so the row at its upper edge is whole.

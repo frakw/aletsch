@@ -143,6 +143,22 @@ impl Mask {
         }
     }
 
+    /// As [`Mask::of`], for a test that also wants to know where the pixel is.
+    fn by(picture: &Picture, marked: impl Fn(usize, usize, Colour) -> bool) -> Self {
+        let (width, height) = (picture.width as usize, picture.height as usize);
+        let mut bits = Vec::with_capacity(width * height);
+        for y in 0..height {
+            for x in 0..width {
+                bits.push(marked(x, y, pixel(picture, x, y)));
+            }
+        }
+        Self {
+            width,
+            height,
+            bits,
+        }
+    }
+
     fn inside(&self, part: Rect) -> Rect {
         Rect {
             x0: part.x0.min(self.width),
@@ -199,10 +215,15 @@ impl Mask {
     }
 }
 
-/// The fields of one colour between two rows of a picture: every stretch of pixels of that
-/// colour that hang together, with its box and how many pixels it has.
-fn fields(picture: &Picture, top: usize, bottom: usize, of: Colour) -> Vec<(Rect, usize)> {
-    let width = picture.width as usize;
+/// The fields between two rows of a picture: every stretch of pixels that pass a test (are
+/// of one colour, say) and hang together, with its box and how many pixels it has.
+fn fields(
+    width: usize,
+    top: usize,
+    bottom: usize,
+    least: usize,
+    of: impl Fn(usize, usize) -> bool,
+) -> Vec<(Rect, usize)> {
     // Each stretch in a row is a field of its own until it touches one of the row above.
     let mut parent: Vec<usize> = Vec::new();
     let mut boxes: Vec<(Rect, usize)> = Vec::new();
@@ -215,7 +236,8 @@ fn fields(picture: &Picture, top: usize, bottom: usize, of: Colour) -> Vec<(Rect
     }
     let mut above: Vec<(usize, usize, usize)> = Vec::new();
     for y in top..bottom {
-        let found = runs((0..width).map(|x| near(pixel(picture, x, y), of, 6)), 0);
+        let mut found = runs((0..width).map(|x| of(x, y)), 0);
+        found.retain(|(from, to)| to - from >= least);
         let mut now = Vec::with_capacity(found.len());
         let mut first = 0;
         for (x0, x1) in found {
@@ -265,6 +287,312 @@ fn fields(picture: &Picture, top: usize, bottom: usize, of: Colour) -> Vec<(Rect
     all
 }
 
+/// The wallpaper of a chat, pixel by pixel.
+///
+/// A wallpaper with a pattern or a photo is not one colour, so what is drawn on it cannot be
+/// told by colour alone. But it stands still while the messages move over it: of pictures taken
+/// with the list at different places, what a pixel shows in most of them is the wallpaper.
+#[derive(Default)]
+pub struct Wallpaper {
+    width: usize,
+    top: usize,
+    bottom: usize,
+    /// The colour at the edge of the list, and whether the edge was of that colour alone in
+    /// every picture: then the wallpaper is of that colour but for a picture in it.
+    wall: Colour,
+    edge: bool,
+    /// The pictures learned from: the rows of the list, and what each pixel may show.
+    shots: Vec<(Vec<u8>, Vec<u8>)>,
+    /// The fields found on each of them.
+    fields: Vec<Vec<Rect>>,
+    colours: Vec<u8>,
+    known: Vec<bool>,
+}
+
+/// The most pictures a wallpaper is learned from.
+const SHOTS: usize = 12;
+/// A label between messages is the wallpaper darkened to this, in hundredths.
+const SHADE: usize = 85;
+/// What a pixel of a picture may show: the wallpaper, a field of one colour over it (a
+/// bubble, a label), or something that stays in its place over the list (the button that goes
+/// to the newest message).
+const OPEN: u8 = 0;
+const FIELD: u8 = 1;
+const FIXED: u8 = 2;
+/// Beside a message, where its sender and its time are written.
+const BESIDE: u8 = 3;
+
+fn shaded(wall: Colour) -> Colour {
+    wall.map(|c| ((c as usize * SHADE + 50) / 100) as u8)
+}
+
+impl Wallpaper {
+    /// How many pictures were taken in.
+    pub fn shots(&self) -> usize {
+        self.shots.len()
+    }
+
+    /// Take in a picture of the chat, with what was found on it by colour alone. `false`: it
+    /// does not fit the others, or shows the same as the one before (the list has not moved),
+    /// and was left out.
+    pub fn add(&mut self, picture: &Picture, flat: &Layout) -> bool {
+        let width = picture.width as usize;
+        if self.shots.is_empty() {
+            (self.width, self.top, self.bottom) = (width, flat.top, flat.bottom);
+            (self.wall, self.edge) = (flat.wall, true);
+        }
+        if !self.fits(width, flat.top, flat.bottom) || self.shots.len() >= SHOTS {
+            return false;
+        }
+        let rows = &picture.pixels[self.top * width * 3..self.bottom * width * 3];
+        if let Some((before, _)) = self.shots.last() {
+            let (pixels, _) = rows.as_chunks::<3>();
+            let (others, _) = before.as_chunks::<3>();
+            let differ = pixels
+                .iter()
+                .zip(others)
+                .step_by(4)
+                .filter(|(a, b)| !near(**a, **b, 8))
+                .count();
+            if differ * 4 * 200 < pixels.len() {
+                return false;
+            }
+        }
+        self.edge &= flat.plain >= 0.9 && near(flat.wall, self.wall, 8);
+        let mut shows = vec![OPEN; (self.bottom - self.top) * width];
+        let mut cover = |frame: &Rect, with: u8| {
+            for y in frame.y0.saturating_sub(2).max(self.top)..(frame.y1 + 2).min(self.bottom) {
+                let from = (y - self.top) * width;
+                shows[from + frame.x0.saturating_sub(2)..from + (frame.x1 + 2).min(width)]
+                    .fill(with);
+            }
+        };
+        // Around a message stand its sender, its time and the face of who sent it: words and
+        // pictures, not the wallpaper, though no field is under them.
+        let px = |length: f64| (length * flat.unit).round() as usize;
+        for one in &flat.found {
+            if let Found::Message(message) = one {
+                let (x0, x1) = match message.side {
+                    Side::Left => (0, message.frame.x1 + px(150.0)),
+                    Side::Right => (message.frame.x0.saturating_sub(px(150.0)), width),
+                };
+                let about = Rect {
+                    x0,
+                    y0: message.frame.y0.saturating_sub(px(62.0)),
+                    x1,
+                    y1: message.frame.y1 + px(14.0),
+                };
+                cover(&about, BESIDE);
+            }
+        }
+        for field in &flat.fields {
+            cover(field, FIELD);
+        }
+        if let Some(button) = &flat.to_newest {
+            cover(button, FIXED);
+        }
+        // What lies over the top of the list in this picture is not the wallpaper either.
+        if flat.free_from > self.top {
+            let over = Rect {
+                x0: 0,
+                y0: self.top,
+                x1: width,
+                y1: flat.free_from,
+            };
+            cover(&over, FIXED);
+        }
+        self.shots.push((rows.to_vec(), shows));
+        self.fields.push(flat.fields.clone());
+        true
+    }
+
+    /// Make up the wallpaper from the pictures taken in.
+    pub fn settle(&mut self) {
+        let all = (self.bottom - self.top) * self.width;
+        self.colours = vec![0; all * 3];
+        self.known = vec![false; all];
+        let colour =
+            |pixels: &[u8], at: usize| [pixels[at * 3], pixels[at * 3 + 1], pixels[at * 3 + 2]];
+        let mut seen: Vec<Colour> = Vec::with_capacity(SHOTS);
+        // A field that is in the same place in most pictures is no bubble and no label,
+        // which move with the list: it is a part of the wallpaper that looks like one.
+        let mut still = vec![false; all];
+        if self.shots.len() >= 4 {
+            let alike = |a: &Rect, b: &Rect| {
+                a.x0.abs_diff(b.x0) <= 3
+                    && a.x1.abs_diff(b.x1) <= 3
+                    && a.y0.abs_diff(b.y0) <= 3
+                    && a.y1.abs_diff(b.y1) <= 3
+            };
+            for field in &self.fields[0] {
+                let same = self
+                    .fields
+                    .iter()
+                    .filter(|fields| fields.iter().any(|other| alike(field, other)))
+                    .count();
+                if same >= 4 && same * 3 >= self.shots.len() * 2 {
+                    for y in field.y0.max(self.top)..field.y1.min(self.bottom) {
+                        let from = (y - self.top) * self.width;
+                        still[from + field.x0.min(self.width)..from + field.x1.min(self.width)]
+                            .fill(true);
+                    }
+                }
+            }
+        }
+        // Where no two pictures agree, what one of them shows is weighed by what is beside it.
+        let mut open: Vec<usize> = Vec::new();
+        for at in 0..all {
+            seen.clear();
+            let mut fixed = false;
+            for (pixels, shows) in &self.shots {
+                match shows[at] {
+                    OPEN => seen.push(colour(pixels, at)),
+                    FIXED => fixed = true,
+                    _ => {}
+                }
+            }
+            if fixed {
+                continue;
+            }
+            // Never seen clear of messages: what was seen beside them may be a name or a
+            // time, and is the wallpaper only if it is like the wallpaper around it.
+            if seen.is_empty() && self.shots.iter().any(|(_, shows)| shows[at] == BESIDE) {
+                open.push(at);
+                continue;
+            }
+            let agree = |one: Colour| seen.iter().filter(|other| near(one, **other, 8)).count();
+            let light = |one: Colour| one.iter().map(|c| *c as usize).sum::<usize>();
+            // On a wallpaper that is plain at its edge, nothing but the wallpaper has its
+            // colour: what shows it once is it.
+            let found = if let Some(wall) = seen
+                .iter()
+                .copied()
+                .find(|one| self.edge && near(*one, self.wall, 8))
+            {
+                Some(wall)
+            } else if let Some(best) = seen
+                .iter()
+                .copied()
+                .filter(|one| agree(*one) >= 2)
+                .max_by_key(|one| (agree(*one), light(*one)))
+            {
+                // A label lies over the same pixel in several pictures, too, and is the
+                // wallpaper darkened: of the two the lighter one is the wallpaper.
+                let lighter = seen
+                    .iter()
+                    .copied()
+                    .find(|one| light(*one) > light(best) && near(shaded(*one), best, 4));
+                Some(lighter.unwrap_or(best))
+            } else if seen.is_empty() && still[at] {
+                Some(colour(&self.shots[0].0, at))
+            } else {
+                if !seen.is_empty() {
+                    open.push(at);
+                }
+                None
+            };
+            if let Some(found) = found {
+                self.colours[at * 3..at * 3 + 3].copy_from_slice(&found);
+                self.known[at] = true;
+            }
+        }
+        // A wallpaper changes little from one pixel to the next, and what is written on it
+        // is of another colour: of what one picture shows, that is the wallpaper which is
+        // like the wallpaper beside it. Once forwards and once backwards, so that what was
+        // found reaches on.
+        for back in [false, true] {
+            let order: Box<dyn Iterator<Item = &usize>> = if back {
+                Box::new(open.iter().rev())
+            } else {
+                Box::new(open.iter())
+            };
+            for at in order {
+                let at = *at;
+                if self.known[at] {
+                    continue;
+                }
+                let x = at % self.width;
+                let beside = if back {
+                    [
+                        (x + 1 < self.width).then_some(at + 1),
+                        at.checked_add(self.width).filter(|b| *b < all),
+                    ]
+                } else {
+                    [(x > 0).then(|| at - 1), at.checked_sub(self.width)]
+                };
+                let like = beside
+                    .into_iter()
+                    .flatten()
+                    .filter(|b| self.known[*b])
+                    .find_map(|b| {
+                        let under = colour(&self.colours, b);
+                        self.shots
+                            .iter()
+                            .filter(|(_, shows)| shows[at] == OPEN || shows[at] == BESIDE)
+                            .map(|(pixels, _)| colour(pixels, at))
+                            .find(|one| near(*one, under, 10))
+                    });
+                if let Some(like) = like {
+                    self.colours[at * 3..at * 3 + 3].copy_from_slice(&like);
+                    self.known[at] = true;
+                }
+            }
+        }
+    }
+
+    fn fits(&self, width: usize, top: usize, bottom: usize) -> bool {
+        (self.width, self.top, self.bottom) == (width, top, bottom)
+    }
+
+    /// The wallpaper at a pixel, where it is known.
+    pub fn at(&self, x: usize, y: usize) -> Option<Colour> {
+        if y < self.top || y >= self.bottom || x >= self.width {
+            return None;
+        }
+        let at = (y - self.top) * self.width + x;
+        (*self.known.get(at)?).then(|| {
+            [
+                self.colours[at * 3],
+                self.colours[at * 3 + 1],
+                self.colours[at * 3 + 2],
+            ]
+        })
+    }
+
+    /// The wallpaper as a picture (PPM), what is not known in magenta: for study.
+    pub fn as_ppm(&self) -> Vec<u8> {
+        let rows = self.bottom - self.top;
+        let mut ppm = format!("P6\n{} {}\n255\n", self.width, rows).into_bytes();
+        let (pixels, _) = self.colours.as_chunks::<3>();
+        for (pixel, known) in pixels.iter().zip(&self.known) {
+            ppm.extend_from_slice(if *known { pixel } else { &[255, 0, 255] });
+        }
+        ppm
+    }
+
+    /// How much of the list the wallpaper is known for.
+    pub fn known(&self) -> f64 {
+        let known = self.known.iter().filter(|k| **k).count();
+        known as f64 / self.known.len().max(1) as f64
+    }
+
+    /// How much of the known wallpaper is of one colour.
+    pub fn like(&self, colour: Colour, by: u8) -> f64 {
+        let (pixels, _) = self.colours.as_chunks::<3>();
+        let like = pixels
+            .iter()
+            .zip(&self.known)
+            .filter(|(pixel, known)| **known && near(**pixel, colour, by))
+            .count();
+        like as f64 / self.known.iter().filter(|k| **k).count().max(1) as f64
+    }
+
+    /// Whether the wallpaper is plain: of the one colour `wall` nearly all over.
+    pub fn plain(&self, wall: Colour) -> bool {
+        self.known() >= 0.5 && self.like(wall, 12) >= 0.995
+    }
+}
+
 /// What the device says of its screen that a picture does not show.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Metrics {
@@ -312,11 +640,26 @@ pub struct Message {
     pub frame: Rect,
     pub parts: Vec<Part>,
     pub time: Option<Rect>,
+    /// Whether something was seen where the time is. If not, `time` is only where a time
+    /// would stand, and it is one if what is read there is a time.
+    pub time_sure: bool,
     /// What stands over the time of a message of one's own: how many have read it.
     pub read: Option<Rect>,
     /// Whether the picture of the sender stands beside it.
     pub avatar: bool,
     pub sender: Option<Rect>,
+}
+
+/// What a label between messages is written on.
+#[derive(Debug, Clone, Copy, serde::Serialize, PartialEq, Eq)]
+pub enum Ground {
+    /// A field of the one colour `fill`.
+    Field,
+    /// A field that darkens the wallpaper under it, which is not of one colour there.
+    Shade,
+    /// The wallpaper itself, or a field too like it to be told from it: only the words are
+    /// seen. So it is on a wallpaper with a picture, and on a dark one.
+    Bare,
 }
 
 #[derive(Debug, Clone, serde::Serialize, PartialEq)]
@@ -325,6 +668,7 @@ pub enum Found {
     Label {
         frame: Rect,
         fill: Colour,
+        ground: Ground,
     },
     Message(Message),
 }
@@ -358,13 +702,22 @@ pub struct Layout {
     pub bottom: usize,
     /// The first row of the list nothing lies over (an announcement pinned to its top does).
     pub free_from: usize,
+    /// Every field of one colour that was found, whatever it is: where the wallpaper is not
+    /// to be seen.
+    #[serde(skip)]
+    pub fields: Vec<Rect>,
+    /// How many pixels a length of one is on a screen of 420 dots an inch.
+    #[serde(skip)]
+    pub unit: f64,
     /// The button that goes to the newest message, when it is shown.
     pub to_newest: Option<Rect>,
     pub found: Vec<Found>,
 }
 
 impl Layout {
-    pub fn of(picture: &Picture, metrics: Metrics) -> Self {
+    /// Take a picture apart. With no `wallpaper`, the wallpaper is taken to be of one colour;
+    /// with one, what is drawn is what differs from it.
+    pub fn of(picture: &Picture, metrics: Metrics, wallpaper: Option<&Wallpaper>) -> Self {
         let (width, height) = (picture.width as usize, picture.height as usize);
         let u = metrics.density / 420.0;
         let px = |length: f64| (length * u).round() as usize;
@@ -401,19 +754,17 @@ impl Layout {
             }
         }
 
-        let drawn = Mask::of(picture, |c| !near(c, wall, 12));
+        let model = wallpaper.filter(|model| model.fits(width, top, bottom));
         // What lies over the top of the list (an announcement, an advertisement) reaches
         // across it, all but a narrow margin; the list itself draws nothing left of the
         // faces of the senders.
-        let covered = |y: usize| {
-            let beside = Rect {
-                x0: px(12.0),
-                y0: y,
-                x1: px(20.0).max(px(12.0) + 1),
-                y1: y + 1,
-            };
-            drawn.share(beside) > 0.5
+        let off_wall = |x0: usize, x1: usize, y: usize| {
+            let off = (x0..x1)
+                .filter(|x| !near(pixel(picture, *x, y), wall, 12))
+                .count();
+            off as f64 / (x1 - x0).max(1) as f64
         };
+        let covered = |y: usize| off_wall(px(12.0), px(20.0).max(px(12.0) + 1), y) > 0.5;
         let mut free_from = top;
         if let Some(begins) = (top..(top + px(40.0)).min(bottom)).find(|y| covered(*y)) {
             free_from = begins;
@@ -421,40 +772,193 @@ impl Layout {
                 free_from += 1;
             }
         }
-        let edge = Rect {
-            x0: 0,
-            y0: free_from,
-            x1: strip,
-            y1: bottom,
-        };
         let plain = if bottom - free_from < px(200.0) {
             0.0
         } else {
-            1.0 - drawn.share(edge)
+            let off: f64 = (free_from..bottom).map(|y| off_wall(0, strip, y)).sum();
+            1.0 - off / (bottom - free_from) as f64
+        };
+        // An advertisement and an announcement are fields of one colour, one under the other,
+        // and reach to the right edge, where the list draws nothing: so they are told on any
+        // wallpaper.
+        if plain < 0.9 {
+            free_from = top;
+        }
+        let (x0, x1) = (
+            width.saturating_sub(px(20.0)),
+            width.saturating_sub(px(12.0)),
+        );
+        let first = Rect {
+            x0,
+            y0: top,
+            x1,
+            y1: (top + px(6.0)).min(bottom),
+        };
+        // Its colour is not always that of the bar (a dark theme has several greys): it is
+        // what the first rows of the list show right across.
+        let cover = commonest(picture, first);
+        let begins = (top..(top + px(4.0)).min(bottom)).all(|y| {
+            let same = (0..width)
+                .filter(|x| near(pixel(picture, *x, y), cover, 8))
+                .count();
+            same * 100 >= width * 95
+        });
+        if begins && (plain < 0.9 || !near(cover, wall, 12)) {
+            let carded = |y: usize| {
+                let same = (x0..x1)
+                    .filter(|x| near(pixel(picture, *x, y), cover, 8))
+                    .count();
+                same * 10 >= (x1 - x0) * 9 && x1 > x0
+            };
+            let mut until = free_from;
+            let mut gap = 0;
+            for y in free_from..bottom {
+                if carded(y) {
+                    until = y + 1;
+                    gap = 0;
+                } else {
+                    gap += 1;
+                    let most = if until == free_from { 40.0 } else { 20.0 };
+                    if gap > px(most) {
+                        break;
+                    }
+                }
+            }
+            // Far down the list, it is no cover but a wallpaper of that colour.
+            if (until - top) * 100 <= (bottom - top) * 45 {
+                free_from = until;
+            }
+        }
+        // An announcement under an advertisement may be of another colour than it (a dark
+        // theme has several greys): a low field of one colour at both edges of the list.
+        if free_from > top {
+            let (l0, l1) = (px(12.0), px(20.0).max(px(12.0) + 1));
+            let sided = |y: usize, of: Colour| {
+                let same = (x0..x1)
+                    .chain(l0..l1)
+                    .filter(|x| near(pixel(picture, *x, y), of, 8))
+                    .count();
+                same * 10 >= (x1 - x0 + l1 - l0) * 9
+            };
+            let card = (free_from..(free_from + px(24.0)).min(bottom)).find_map(|y| {
+                let of = pixel(picture, (x0 + x1) / 2, y);
+                let ends = (y..bottom).find(|row| !sided(*row, of)).unwrap_or(bottom);
+                // Its first and last rows hold no words: they are of its colour right across.
+                let across = |row: usize| {
+                    let same = (l1..x0)
+                        .filter(|x| near(pixel(picture, *x, row), of, 8))
+                        .count();
+                    same * 10 >= (x0 - l1) * 9
+                };
+                ((px(40.0)..=px(160.0)).contains(&(ends - y))
+                    && across(y + px(4.0))
+                    && across(ends - px(4.0)))
+                .then_some(ends)
+            });
+            if let Some(ends) = card.filter(|ends| (ends - top) * 100 <= (bottom - top) * 45) {
+                free_from = ends;
+            }
+        }
+        let drawn = match model {
+            None => Mask::of(picture, |c| !near(c, wall, 12)),
+            // Where the wallpaper is not known, nothing is said to be drawn.
+            Some(model) => Mask::by(picture, |x, y, c| {
+                model.at(x, y).is_some_and(|under| !near(c, under, 12))
+            }),
+        };
+        // A pixel a field may have: any, or with the wallpaper known, one that is not it.
+        let may = |x: usize, y: usize, c: Colour| match model {
+            None => true,
+            Some(model) => model.at(x, y).is_none_or(|under| !near(c, under, 8)),
         };
 
         // Fields of one colour: bubbles, and the labels between messages.
         let mut counts = vec![0u32; 1 << 18];
         for y in top..bottom {
             for x in 0..width {
-                counts[key(pixel(picture, x, y))] += 1;
+                let c = pixel(picture, x, y);
+                if may(x, y, c) {
+                    counts[key(c)] += 1;
+                }
             }
         }
         let area = (bottom - top) * width;
+        // A photo has stretches that are nearly of the colour of a bubble, and a bubble over
+        // one would run on into it: there a field is only what is of its colour to the dot,
+        // in stretches no speck of a photo is as long as.
+        let (exact, least) = if plain >= 0.9 { (6, 0) } else { (2, px(6.0)) };
+        // The colour of a plain wallpaper is the colour of no field.
+        let not_wall = plain >= 0.9;
         let mut common: Vec<usize> = (0..counts.len())
             .filter(|k| counts[*k] as usize * 10_000 >= area * 6 && counts[*k] > 0)
             .collect();
         common.sort_by_key(|k| std::cmp::Reverse(counts[*k]));
         common.truncate(32);
         let mut done: Vec<Colour> = Vec::new();
-        let mut all: Vec<(Rect, Colour)> = Vec::new();
+        let mut all: Vec<(Rect, Colour, Ground)> = Vec::new();
         for k in common {
             let fill = colour(k);
-            if near(fill, wall, 12) || done.iter().any(|d| near(fill, *d, 8)) {
+            let apart = if exact < 6 { 3 } else { 8 };
+            if (not_wall && near(fill, wall, 12)) || done.iter().any(|d| near(fill, *d, apart)) {
                 continue;
             }
             done.push(fill);
-            for (frame, size) in fields(picture, top, bottom, fill) {
+            let of = |x: usize, y: usize| {
+                let c = pixel(picture, x, y);
+                near(c, fill, exact) && may(x, y, c)
+            };
+            let mut pieces: Vec<(Rect, usize)> = fields(width, top, bottom, least, of)
+                .into_iter()
+                .filter(|(frame, _)| frame.height() >= px(30.0) && frame.width() >= px(12.0))
+                .collect();
+            if model.is_some() {
+                // A part of the wallpaper that has the colour of a bubble cuts the bubble
+                // over it in two, side by side: they are one where all between them has
+                // that colour.
+                let mut at = 0;
+                while at < pieces.len() {
+                    let (one, _) = pieces[at];
+                    let other = (at + 1..pieces.len()).find(|other| {
+                        let (other, _) = pieces[*other];
+                        let (left, right) = if one.x0 <= other.x0 {
+                            (one, other)
+                        } else {
+                            (other, one)
+                        };
+                        if one.y0.abs_diff(other.y0) > 3
+                            || one.y1.abs_diff(other.y1) > 3
+                            || right.x0 < left.x1
+                        {
+                            return false;
+                        }
+                        let between = Rect {
+                            x0: left.x1,
+                            y0: one.y0.max(other.y0),
+                            x1: right.x0,
+                            y1: one.y1.min(other.y1),
+                        };
+                        let same = (between.y0..between.y1)
+                            .flat_map(|y| (between.x0..between.x1).map(move |x| (x, y)))
+                            .filter(|(x, y)| near(pixel(picture, *x, *y), fill, 6))
+                            .count();
+                        same * 10 >= between.width() * between.height() * 9
+                    });
+                    match other {
+                        Some(other) => {
+                            let (joined, size) = pieces.remove(other);
+                            let (one, sum) = &mut pieces[at];
+                            let gap = joined.x0.max(one.x0).saturating_sub(joined.x1.min(one.x1));
+                            *sum += size + gap * one.height();
+                            one.x0 = one.x0.min(joined.x0);
+                            one.x1 = one.x1.max(joined.x1);
+                            one.y0 = one.y0.min(joined.y0);
+                            one.y1 = one.y1.max(joined.y1);
+                        }
+                        None => at += 1,
+                    }
+                }
+            }
+            for (frame, size) in pieces {
                 let (w, h) = (frame.width(), frame.height());
                 if w < px(60.0) || h < px(30.0) || size * 2 < w * h {
                     continue;
@@ -462,10 +966,28 @@ impl Layout {
                 if w * 10 > width * 9 {
                     continue;
                 }
-                all.push((frame, fill));
+                all.push((frame, fill, Ground::Field));
             }
         }
-        all.retain(|(frame, _)| frame.y0 >= free_from);
+        if let Some(model) = model {
+            // A label over a part of the wallpaper that is not of one colour: the wallpaper
+            // darkened, pixel by pixel.
+            let of = |x: usize, y: usize| {
+                let c = pixel(picture, x, y);
+                model
+                    .at(x, y)
+                    .is_some_and(|under| !near(c, under, 12) && near(c, shaded(under), 8))
+            };
+            for (frame, size) in fields(width, top, bottom, 0, of) {
+                let (w, h) = (frame.width(), frame.height());
+                if w >= px(60.0) && h >= px(30.0) && size * 2 >= w * h && w * 10 <= width * 9 {
+                    all.push((frame, wall, Ground::Shade));
+                }
+            }
+        }
+        // Every field, also one half under what lies over the list: none is the wallpaper.
+        let every: Vec<Rect> = all.iter().map(|(frame, ..)| *frame).collect();
+        all.retain(|(frame, ..)| frame.y0 >= free_from);
         // The round button that goes to the newest message lies over the list, at its foot.
         let button = |frame: &Rect| {
             frame.width().abs_diff(px(95.0)) <= px(6.0)
@@ -473,32 +995,40 @@ impl Layout {
                 && frame.x1.abs_diff(width.saturating_sub(px(21.0))) <= px(4.0)
                 && frame.y1 + px(60.0) >= bottom
         };
-        let to_newest = all.iter().map(|(frame, _)| *frame).find(button);
-        all.retain(|(frame, _)| !button(frame));
-        all.sort_by_key(|(f, _)| std::cmp::Reverse(f.width() * f.height()));
-        let mut kept: Vec<(Rect, Colour)> = Vec::new();
-        for (frame, fill) in all {
-            if !kept.iter().any(|(other, _)| other.overlaps(&frame)) {
-                kept.push((frame, fill));
+        let to_newest = all.iter().map(|(frame, ..)| *frame).find(button);
+        all.retain(|(frame, ..)| !button(frame));
+        // Of two that overlap the field of one colour is kept, then the larger.
+        all.sort_by_key(|(f, _, ground)| {
+            (
+                *ground != Ground::Field,
+                std::cmp::Reverse(f.width() * f.height()),
+            )
+        });
+        let mut kept: Vec<(Rect, Colour, Ground)> = Vec::new();
+        for (frame, fill, ground) in all {
+            if !kept.iter().any(|(other, ..)| other.overlaps(&frame)) {
+                kept.push((frame, fill, ground));
             }
         }
-        kept.sort_by_key(|(f, _)| (f.y0, f.x0));
+        kept.sort_by_key(|(f, ..)| (f.y0, f.x0));
         // A line across a bubble (under the message it answers) cuts its field in two.
-        let mut whole: Vec<(Rect, Colour, usize)> = Vec::new();
-        for (frame, fill) in kept {
-            let upper = whole.iter_mut().find(|(other, colour, _)| {
+        let mut whole: Vec<(Rect, Colour, usize, Ground)> = Vec::new();
+        for (frame, fill, ground) in kept {
+            let upper = whole.iter_mut().find(|(other, colour, _, on)| {
                 *colour == fill
+                    && *on == ground
+                    && ground == Ground::Field
                     && other.x0.abs_diff(frame.x0) <= 2
                     && other.x1.abs_diff(frame.x1) <= 2
                     && frame.y0 >= other.y1
-                    && frame.y0 - other.y1 <= px(3.0)
+                    && frame.y0 - other.y1 <= px(6.0)
             });
             match upper {
-                Some((other, _, text_from)) => {
+                Some((other, _, text_from, _)) => {
                     other.y1 = frame.y1;
                     *text_from = frame.y0;
                 }
-                None => whole.push((frame, fill, frame.y0)),
+                None => whole.push((frame, fill, frame.y0, ground)),
             }
         }
 
@@ -534,10 +1064,10 @@ impl Layout {
             x1: frame.x1 + 2,
             y1: frame.y1 + 2,
         };
-        for (frame, fill, text_from) in whole {
+        for (frame, fill, text_from, ground) in whole {
             let middle = (frame.x0 + frame.x1) / 2;
             match side_of(&frame) {
-                Some(side) if frame.width() >= px(100.0) => {
+                Some(side) if frame.width() >= px(70.0) && ground == Ground::Field => {
                     rest.clear(around(&frame));
                     parts.push((
                         side,
@@ -553,7 +1083,11 @@ impl Layout {
                 }
                 _ if middle.abs_diff(width / 2) * 25 < width && frame.x0 * 100 > width * 12 => {
                     rest.clear(around(&frame));
-                    found.push(Found::Label { frame, fill });
+                    found.push(Found::Label {
+                        frame,
+                        fill,
+                        ground,
+                    });
                 }
                 _ => {}
             }
@@ -613,29 +1147,90 @@ impl Layout {
             ));
         }
 
-        // The parts of one message stand right under each other.
+        // A field inside a card (a preview, a shared contact) is part of the card, not a
+        // message of its own: the card reaches past it above and towards the middle.
+        let cards: Vec<(Side, Rect)> = parts
+            .iter()
+            .filter(|(_, part)| !part.text)
+            .map(|(side, part)| (*side, part.frame))
+            .collect();
+        parts.retain(|(side, part)| {
+            !part.text
+                || !cards.iter().any(|(of, card)| {
+                    let inner = match side {
+                        Side::Left => part.frame.x1 + px(20.0) <= card.x1,
+                        Side::Right => card.x0 + px(20.0) <= part.frame.x0,
+                    };
+                    of == side
+                        && inner
+                        && card.y0 + px(8.0) <= part.frame.y0
+                        && part.frame.y1 <= card.y1 + 4
+                        && card.x0 <= part.frame.x0 + 4
+                        && part.frame.x1 <= card.x1 + 4
+                })
+        });
+        // The time stands beside the foot of a part, outside it; over the time of a message
+        // of one's own, how many have read it.
+        let beside_foot = |side: Side, part: Rect| {
+            let foot = part.y1.saturating_sub(px(11.0));
+            let rows = (foot.saturating_sub(px(34.0)), foot + px(3.0));
+            let (x0, x1) = match side {
+                Side::Left => (part.x1 + px(9.0), part.x1 + px(138.0)),
+                Side::Right => (
+                    part.x0.saturating_sub(px(138.0)),
+                    part.x0.saturating_sub(px(9.0)),
+                ),
+            };
+            let tall = |found: &Rect| found.height() >= px(10.0);
+            let time = drawn
+                .marked_box(Rect {
+                    x0,
+                    y0: rows.0,
+                    x1,
+                    y1: rows.1,
+                })
+                .filter(tall)?;
+            let read = (side == Side::Right)
+                .then(|| {
+                    drawn.marked_box(Rect {
+                        x0,
+                        y0: rows.0.saturating_sub(px(36.0)),
+                        x1,
+                        y1: rows.0,
+                    })
+                })
+                .flatten()
+                .filter(tall);
+            Some((time, read))
+        };
+        // The parts of one message stand right under each other. A part with no time beside
+        // it is not the last of its message: what follows closely on its side belongs to it.
         parts.sort_by_key(|(_, part)| part.frame.y0);
-        let mut groups: Vec<(Side, Vec<Part>)> = Vec::new();
+        type Timed = (Part, Option<(Rect, Option<Rect>)>);
+        let mut groups: Vec<(Side, Vec<Timed>)> = Vec::new();
         for (side, part) in parts {
+            let timed = beside_foot(side, part.frame);
             match groups.last_mut() {
                 Some((before, group))
                     if *before == side
-                        && group.last().is_some_and(|last| {
+                        && group.last().is_some_and(|(last, time)| {
+                            let _ = time;
+                            let room = 16.0;
                             part.frame.y0 + 2 >= last.frame.y1
-                                && part.frame.y0 <= last.frame.y1 + px(16.0)
+                                && part.frame.y0 <= last.frame.y1 + px(room)
                         }) =>
                 {
-                    group.push(part)
+                    group.push((part, timed))
                 }
-                _ => groups.push((side, vec![part])),
+                _ => groups.push((side, vec![(part, timed)])),
             }
         }
-        for (side, mut group) in groups {
+        for (side, group) in groups {
             let frame = Rect {
-                x0: group.iter().map(|p| p.frame.x0).min().unwrap_or(0),
-                y0: group[0].frame.y0,
-                x1: group.iter().map(|p| p.frame.x1).max().unwrap_or(0),
-                y1: group[group.len() - 1].frame.y1,
+                x0: group.iter().map(|(p, _)| p.frame.x0).min().unwrap_or(0),
+                y0: group[0].0.frame.y0,
+                x1: group.iter().map(|(p, _)| p.frame.x1).max().unwrap_or(0),
+                y1: group[group.len() - 1].0.frame.y1,
             };
             let mut message = Message {
                 side,
@@ -643,14 +1238,14 @@ impl Layout {
                 parts: Vec::new(),
                 time: None,
                 read: None,
+                time_sure: false,
                 avatar: false,
                 sender: None,
             };
-            // The time stands beside the foot of a part, outside it.
-            for at in (0..group.len()).rev() {
-                let part = group[at].frame;
+            let last = group.iter().rposition(|(_, time)| time.is_some());
+            // Where the time of a part stands, whether anything is seen there or not.
+            let beside = |part: Rect| {
                 let foot = part.y1.saturating_sub(px(11.0));
-                let rows = (foot.saturating_sub(px(34.0)), foot + px(3.0));
                 let (x0, x1) = match side {
                     Side::Left => (part.x1 + px(9.0), part.x1 + px(138.0)),
                     Side::Right => (
@@ -658,33 +1253,35 @@ impl Layout {
                         part.x0.saturating_sub(px(9.0)),
                     ),
                 };
-                let tall = |found: &Rect| found.height() >= px(10.0);
-                let time = drawn
-                    .marked_box(Rect {
-                        x0,
-                        y0: rows.0,
-                        x1,
-                        y1: rows.1,
-                    })
-                    .filter(tall);
-                let Some(time) = time else {
-                    continue;
+                (x1 <= width && x1 > x0).then_some(Rect {
+                    x0,
+                    y0: foot.saturating_sub(px(34.0)),
+                    x1,
+                    y1: foot + px(3.0),
+                })
+            };
+            if let Some(((part, _), (time, read))) =
+                last.and_then(|at| Some((&group[at], group[at].1?)))
+            {
+                // On a wallpaper with a picture what is seen of a time is not the same in
+                // every look, and it is read the same only from the same box.
+                message.time = if model.is_some() {
+                    beside(part.frame)
+                } else {
+                    Some(time)
                 };
-                message.time = Some(time);
-                if side == Side::Right {
-                    message.read = drawn
-                        .marked_box(Rect {
-                            x0,
-                            y0: rows.0.saturating_sub(px(36.0)),
-                            x1,
-                            y1: rows.0,
-                        })
-                        .filter(tall);
-                }
-                for later in &mut group[at + 1..] {
+                message.time_sure = true;
+                message.read = read;
+            } else if let Some((part, _)) = group.last() {
+                // Nothing was seen beside it (on a wallpaper with a picture, what is drawn
+                // is not always told): where the time of the last part would stand.
+                message.time = beside(part.frame);
+            }
+            let mut group: Vec<Part> = group.into_iter().map(|(part, _)| part).collect();
+            if let Some(last) = last {
+                for later in &mut group[last + 1..] {
                     later.under = true;
                 }
-                break;
             }
             if side == Side::Left {
                 let face = Rect {
@@ -693,20 +1290,151 @@ impl Layout {
                     x1: px(96.0),
                     y1: frame.y0 + px(20.0),
                 };
-                message.avatar = drawn.share(face) > 0.5;
-                if message.avatar {
-                    message.sender = drawn
-                        .marked_box(Rect {
-                            x0: px(110.0),
-                            y0: frame.y0.saturating_sub(px(55.0)),
-                            x1: width * 8 / 10,
-                            y1: frame.y0.saturating_sub(px(11.0)),
+                // A face is round: on a wallpaper that is not known there, it is told by its
+                // rim, where what is inside differs from what is outside all around.
+                let rimmed = || {
+                    let (cx, cy) = (px(60.5) as f64, frame.y0 as f64 - 14.5 * u);
+                    let differ = (0..24)
+                        .filter(|step| {
+                            let angle = *step as f64 * std::f64::consts::TAU / 24.0;
+                            let at = |r: f64| {
+                                let x = (cx + r * angle.cos()).round();
+                                let y = (cy + r * angle.sin()).round();
+                                (x >= 0.0 && y >= top as f64 && (y as usize) < bottom)
+                                    .then(|| pixel(picture, x as usize, y as usize))
+                            };
+                            match (at(29.0 * u), at(42.0 * u)) {
+                                (Some(inside), Some(outside)) => !near(inside, outside, 24),
+                                _ => false,
+                            }
                         })
-                        .filter(|name| name.height() >= px(10.0));
+                        .count();
+                    differ >= 18
+                };
+                message.avatar = drawn.share(face) > 0.5 || (model.is_some() && rimmed());
+                if message.avatar {
+                    let band = Rect {
+                        x0: px(110.0),
+                        y0: frame.y0.saturating_sub(px(55.0)),
+                        x1: width * 8 / 10,
+                        y1: frame.y0.saturating_sub(px(11.0)),
+                    };
+                    // A name begins over the left edge of the bubble and has no wide gaps:
+                    // what is drawn further right is something else.
+                    let across = runs(
+                        (band.x0..band.x1).map(|x| drawn.column_any(x, band.y0, band.y1)),
+                        px(if model.is_some() { 14.0 } else { 30.0 }),
+                    );
+                    message.sender = across
+                        .first()
+                        .filter(|(begins, _)| *begins <= px(24.0))
+                        .and_then(|(begins, ends)| {
+                            drawn.marked_box(Rect {
+                                x0: band.x0 + begins,
+                                x1: band.x0 + ends,
+                                ..band
+                            })
+                        })
+                        .filter(|name| name.height() >= px(10.0))
+                        .map(|name| match model {
+                            None => name,
+                            // The same rows in every look, whatever was seen of the name.
+                            Some(_) => Rect {
+                                y0: frame.y0.saturating_sub(px(52.0)),
+                                y1: frame.y0.saturating_sub(px(12.0)),
+                                ..name
+                            },
+                        });
                 }
             }
             message.parts = group;
             found.push(Found::Message(message));
+        }
+        // A label whose field is not to be told from the wallpaper (LINE draws none on a
+        // wallpaper with a picture, and on a dark one it is as dark): its words stand in the
+        // middle, on rows of their own.
+        {
+            let mut loose = Mask {
+                width: rest.width,
+                height: rest.height,
+                bits: rest.bits.clone(),
+            };
+            let roomy = |frame: Rect| Rect {
+                x0: frame.x0.saturating_sub(4),
+                y0: frame.y0.saturating_sub(4),
+                x1: frame.x1 + 4,
+                y1: frame.y1 + 4,
+            };
+            for one in &found {
+                if let Found::Message(message) = one {
+                    loose.clear(roomy(message.frame));
+                    for about in [message.time, message.read, message.sender]
+                        .into_iter()
+                        .flatten()
+                    {
+                        loose.clear(roomy(about));
+                    }
+                }
+            }
+            // The words of a label are light, lighter than what they stand on: what is darker
+            // there is something else, or a wallpaper that was learned wrongly.
+            let lighter = |words: Rect| {
+                let (mut light, mut all) = (0, 0);
+                for y in words.y0..words.y1 {
+                    for x in words.x0..words.x1 {
+                        if !loose.bits[y * width + x] {
+                            continue;
+                        }
+                        let under = model.and_then(|model| model.at(x, y)).unwrap_or(wall);
+                        let c = pixel(picture, x, y);
+                        all += 1;
+                        if (0..3).all(|k| c[k] as usize + 4 >= under[k] as usize)
+                            && (0..3).any(|k| c[k] as usize >= under[k] as usize + 30)
+                        {
+                            light += 1;
+                        }
+                    }
+                }
+                light * 10 >= all * 8
+            };
+            let (low, high) = (width * 12 / 100, width * 88 / 100);
+            let rows = runs(
+                (from..bottom).map(|y| loose.row_any(y, low, high)),
+                px(14.0),
+            );
+            for (y0, y1) in rows {
+                let band = Rect {
+                    x0: low,
+                    y0: y0 + from,
+                    x1: high,
+                    y1: y1 + from,
+                };
+                let Some(words) = loose.marked_box(band) else {
+                    continue;
+                };
+                let middle = (words.x0 + words.x1) / 2;
+                if middle.abs_diff(width / 2) * 25 < width
+                    && words.x0 > low + 2
+                    && words.x1 + 2 < high
+                    && words.width() >= px(40.0)
+                    && (px(16.0)..=px(220.0)).contains(&words.height())
+                    && loose.share(words) >= 0.08
+                    && lighter(words)
+                {
+                    // Room over and under the words, as a field would give them.
+                    let frame = Rect {
+                        x0: words.x0.saturating_sub(6),
+                        y0: words.y0.saturating_sub(px(14.0)).max(from),
+                        x1: words.x1 + 6,
+                        y1: (words.y1 + px(14.0)).min(bottom),
+                    };
+                    found.push(Found::Label {
+                        frame,
+                        fill: wall,
+                        ground: Ground::Bare,
+                    });
+                }
+            }
         }
         // What is drawn on no bubble and no label, square by square, each with a number for
         // what it shows: what is part of the wallpaper shows the same in the same place after
@@ -751,6 +1479,22 @@ impl Layout {
             x1: width,
             y1: bottom,
         });
+        // What looks like a label inside a message (a field of a map, of a photo) is none.
+        let messages: Vec<Rect> = found
+            .iter()
+            .filter(|one| matches!(one, Found::Message(_)))
+            .map(Found::frame)
+            .collect();
+        found.retain(|one| match one {
+            Found::Message(_) => true,
+            Found::Label { frame, .. } => !messages.iter().any(|message| {
+                let middle = (frame.y0 + frame.y1) / 2;
+                message.y0 < middle
+                    && middle < message.y1
+                    && message.x0 < (frame.x0 + frame.x1) / 2
+                    && (frame.x0 + frame.x1) / 2 < message.x1
+            }),
+        });
         found.sort_by_key(|one| one.frame().y0);
         Self {
             stray,
@@ -760,6 +1504,8 @@ impl Layout {
             top,
             bottom,
             free_from,
+            fields: every,
+            unit: u,
             to_newest,
             found,
         }
@@ -770,6 +1516,11 @@ impl Layout {
 /// picture. `step` is about how far one line is below the one before: it only says how small
 /// a gap or a stroke is; the lines need not be that far apart.
 pub fn lines_of(picture: &Picture, field: Rect, fill: Colour, step: f64) -> Vec<Rect> {
+    lines_by(field, step, |x, y| !near(pixel(picture, x, y), fill, 48))
+}
+
+/// As [`lines_of`], on any ground: `written` says of a pixel whether it is part of the words.
+pub fn lines_by(field: Rect, step: f64, written: impl Fn(usize, usize) -> bool) -> Vec<Rect> {
     let (w, h) = (field.width(), field.height());
     if w == 0 || h == 0 {
         return Vec::new();
@@ -777,7 +1528,7 @@ pub fn lines_of(picture: &Picture, field: Rect, fill: Colour, step: f64) -> Vec<
     let mut ink: Vec<bool> = Vec::with_capacity(w * h);
     for y in field.y0..field.y1 {
         for x in field.x0..field.x1 {
-            ink.push(!near(pixel(picture, x, y), fill, 48));
+            ink.push(written(x, y));
         }
     }
     // What is not the field itself is left out: the wallpaper past its round corners, from
@@ -939,9 +1690,12 @@ pub fn joined(lines: &[(Rect, String)]) -> String {
 }
 
 /// What is said of a chat whose wallpaper is not plain.
-const PICTURED: &str = "The wallpaper of this chat has a picture in it, and messages are not \
-    found on such a one by colour yet. Read this chat with --source tree, or give it a plain \
+const PICTURED: &str = "The wallpaper of this chat has a picture in it, and what the picture \
+    shows could not be told from the messages (the chat is too short to move far enough, or \
+    the picture hides too much). Read this chat with --source tree, or give it a plain \
     wallpaper in LINE (the chat's menu > Other settings > Wallpaper)";
+/// How many pictures a wallpaper is learned from at most, and at least.
+const LEARNT_FROM: (usize, usize) = (10, 4);
 /// The side of the squares what strays is compared by, in pixels.
 const SQUARE: usize = 16;
 const LIST: &str = "chathistory_message_list";
@@ -959,12 +1713,21 @@ pub struct SightPhone {
     /// The lowest bubble with text seen so far: it holds one line, and tells how far the
     /// lines of the chat are apart.
     lowest: usize,
+    /// How far the lines of the chat are apart, measured on texts of several lines.
+    pitch: Option<f64>,
     /// The latest picture, as long as nothing was done to the screen since.
     latest: Option<(Instant, Vec<u8>)>,
     /// What strayed in the look before, and in how many looks in a row much of it stood in
     /// the same place though the list had moved.
     strays: Vec<u64>,
     fixed: usize,
+    /// Whether the wallpaper of the chat being read was looked into, and what it is where
+    /// it is not plain.
+    judged: bool,
+    wallpaper: Option<Wallpaper>,
+    /// The rows of the screen the list is in, once known: what moves elsewhere (an
+    /// advertisement over the list) is not waited for.
+    list_rows: Option<(usize, usize)>,
     /// How many looks were taken, and how long taking the pictures and reading them took.
     looks: usize,
     picturing: Duration,
@@ -979,9 +1742,13 @@ impl SightPhone {
             metrics: None,
             frames: Vec::new(),
             lowest: 0,
+            pitch: None,
             latest: None,
             strays: Vec::new(),
             fixed: 0,
+            judged: false,
+            wallpaper: None,
+            list_rows: None,
             looks: 0,
             picturing: Duration::ZERO,
             reading: Duration::ZERO,
@@ -1015,7 +1782,7 @@ impl SightPhone {
         while began.elapsed() < STILL_WITHIN {
             std::thread::sleep(Duration::from_millis(120));
             let now = self.phone.screenshot()?;
-            if now == before {
+            if now == before || self.same_list(&now, &before) {
                 break;
             }
             before = now;
@@ -1025,6 +1792,123 @@ impl SightPhone {
         }
         self.picturing += began.elapsed();
         Ok(before)
+    }
+
+    /// Look into the wallpaper of the chat before it is read: move the list a little, and
+    /// see whether anything stays where it was. On a plain wallpaper nothing does. Where
+    /// something does, the list is moved further, and what stays is learned as the wallpaper.
+    /// The list is moved back towards the newest message afterwards.
+    fn judge(&mut self, list: Frame) -> Result<()> {
+        self.judged = true;
+        self.wallpaper = None;
+        let metrics = self.metrics();
+        let mut learning = Wallpaper::default();
+        let mut before: Option<Layout> = None;
+        let mut pictured = false;
+        let mut moved = 0usize;
+        let mut wall = [0; 3];
+        let mut pitches: Vec<f64> = Vec::new();
+        for look in 0..LEARNT_FROM.0 {
+            let png = self.still()?;
+            let picture = Picture::decode(&png)?;
+            let flat = Layout::of(&picture, metrics, None);
+            wall = flat.wall;
+            // How far the lines of a text are apart, where texts of several lines are seen.
+            let u = metrics.density / 420.0;
+            for one in &flat.found {
+                let Found::Message(message) = one else {
+                    continue;
+                };
+                for part in message.parts.iter().filter(|p| p.text) {
+                    let field = Rect {
+                        y0: part.text_from,
+                        ..part.frame
+                    };
+                    let lines = lines_of(&picture, field, part.fill, 56.0 * u);
+                    for pair in lines.windows(2) {
+                        let apart = (pair[1].y0 as f64 + pair[1].y1 as f64
+                            - pair[0].y0 as f64
+                            - pair[0].y1 as f64)
+                            / 2.0;
+                        if (44.0 * u..=90.0 * u).contains(&apart) {
+                            pitches.push(apart);
+                        }
+                    }
+                }
+            }
+            self.list_rows = Some((flat.free_from.max(flat.top), flat.bottom));
+            pictured |= flat.plain < 0.9;
+            pictured |= before
+                .as_ref()
+                .is_some_and(|before| stays(&before.strays, &flat.strays));
+            learning.add(&picture, &flat);
+            before = Some(flat);
+            if (look >= 1 && !pictured) || look + 1 == LEARNT_FROM.0 {
+                break;
+            }
+            self.latest = None;
+            self.phone.scroll(list, (list.height * 0.45).round())?;
+            moved += 1;
+        }
+        // Back: each move goes at most four fifths of the list, and the newest message is
+        // where the list ends.
+        for _ in 0..(moved * 45).div_ceil(80) + 1 {
+            self.latest = None;
+            self.phone.scroll(list, -list.height)?;
+        }
+        if self.pitch.is_none() && pitches.len() >= 3 {
+            pitches.sort_by(f64::total_cmp);
+            self.pitch = Some(pitches[pitches.len() / 2].round());
+            if std::env::var_os("ALETSCH_TRACE").is_some() {
+                eprintln!(
+                    "sight: lines {} apart, by {} of them",
+                    pitches[pitches.len() / 2].round(),
+                    pitches.len()
+                );
+            }
+        }
+        if pictured {
+            learning.settle();
+            let plain = learning.plain(wall);
+            if std::env::var_os("ALETSCH_TRACE").is_some() {
+                eprintln!(
+                    "sight: wallpaper learned from {} pictures, known {:.2}, of one colour {:.3}",
+                    learning.shots(),
+                    learning.known(),
+                    learning.like(wall, 12),
+                );
+            }
+            if let Some(kept) = std::env::var_os("ALETSCH_SIGHT_KEEP") {
+                let kept = std::path::PathBuf::from(kept);
+                let _ = std::fs::create_dir_all(&kept);
+                let _ = std::fs::write(kept.join("wallpaper.ppm"), learning.as_ppm());
+            }
+            if learning.shots() < LEARNT_FROM.1 || learning.known() < 0.6 {
+                bail!(PICTURED);
+            }
+            if !plain {
+                self.wallpaper = Some(learning);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether two pictures show the same where the list is.
+    fn same_list(&self, one: &[u8], other: &[u8]) -> bool {
+        let Some((from, to)) = self.list_rows else {
+            return false;
+        };
+        let (Ok(one), Ok(other)) = (Picture::decode(one), Picture::decode(other)) else {
+            return false;
+        };
+        let rows = |picture: &Picture| {
+            let width = picture.width as usize * 3;
+            picture
+                .pixels
+                .get(from * width..to * width)
+                .map(<[u8]>::to_vec)
+        };
+        one.width == other.width && rows(&one).is_some() && rows(&one) == rows(&other)
     }
 
     fn node(&mut self, role: Role, id: &str, value: String, at: Rect, children: Vec<Node>) -> Node {
@@ -1045,6 +1929,9 @@ impl SightPhone {
     /// line is as high as the line and the room over and under it.
     fn step(&self, metrics: Metrics) -> f64 {
         let u = metrics.density / 420.0;
+        if let Some(pitch) = self.pitch {
+            return pitch;
+        }
         match self.lowest {
             0 => 56.0 * u,
             lowest => (lowest as f64 - 37.0 * u).max(20.0 * u),
@@ -1052,7 +1939,13 @@ impl SightPhone {
     }
 
     /// The rows of the list as elements, read from a picture.
-    fn rows(&mut self, png: &[u8], picture: &Picture, layout: &Layout) -> Result<Vec<Node>> {
+    fn rows(
+        &mut self,
+        png: &[u8],
+        picture: &Picture,
+        layout: &Layout,
+        wallpaper: Option<&Wallpaper>,
+    ) -> Result<Vec<Node>> {
         let metrics = self.metrics();
         let u = metrics.density / 420.0;
         let px = |length: f64| (length * u).round() as usize;
@@ -1100,8 +1993,25 @@ impl SightPhone {
                 continue;
             }
             match one {
-                Found::Label { frame, fill } => {
-                    let lines = lines_of(picture, *frame, *fill, step);
+                Found::Label {
+                    frame,
+                    fill,
+                    ground,
+                } => {
+                    // The words of a label are what is not its ground.
+                    let lines = match (ground, wallpaper) {
+                        (Ground::Field, _) | (_, None) => lines_of(picture, *frame, *fill, step),
+                        (Ground::Shade, Some(model)) => lines_by(*frame, step, |x, y| {
+                            model
+                                .at(x, y)
+                                .is_some_and(|under| !near(pixel(picture, x, y), shaded(under), 40))
+                        }),
+                        (Ground::Bare, Some(model)) => lines_by(*frame, step, |x, y| {
+                            model
+                                .at(x, y)
+                                .is_some_and(|under| !near(pixel(picture, x, y), under, 24))
+                        }),
+                    };
                     for (line, piece) in lines.iter().zip(pieces_of(&lines, *frame, step)) {
                         exact.push((What::Line(at, *line), piece));
                     }
@@ -1204,7 +2114,10 @@ impl SightPhone {
                     // Of a message of somebody else whose top is at the edge of the list,
                     // the name may be past the edge: who sent it is not to be told yet.
                     let named = !senders[at].is_empty();
-                    if message.side == Side::Left && !named && message.frame.y0 < from + px(62.0) {
+                    let near_top = message.frame.y0 < from + px(62.0);
+                    // On a wallpaper with a picture a name half under the edge is still read,
+                    // as something else: such a message waits until it stands lower.
+                    if message.side == Side::Left && near_top && (!named || wallpaper.is_some()) {
                         continue;
                     }
                     let mut inside = Vec::new();
@@ -1265,9 +2178,12 @@ impl SightPhone {
                         message.frame,
                         bubble,
                     ));
-                    if let Some(time) = message.time {
-                        // A reader of lines may take the colon of a time for another sign.
-                        let told = times[at].replace(['：', '.', ';'], ":");
+                    // A reader of lines may take the colon of a time for another sign.
+                    let told = times[at].replace(['：', '.', ';'], ":");
+                    if let Some(time) = message
+                        .time
+                        .filter(|_| (message.time_sure && wallpaper.is_none()) || is_time(&told))
+                    {
                         inside.push(self.node(
                             Role::Text,
                             "chat_ui_row_timestamp",
@@ -1276,10 +2192,9 @@ impl SightPhone {
                             vec![],
                         ));
                     }
-                    let top = match (message.side, named) {
-                        (Side::Left, true) => message.frame.y0.saturating_sub(px(60.0)),
-                        _ => message.frame.y0.saturating_sub(px(11.0)),
-                    };
+                    // The same from look to look, whether the name was read or not: rows are
+                    // found again by their height.
+                    let top = message.frame.y0.saturating_sub(px(11.0));
                     let row = Rect {
                         x0: 0,
                         y0: top.max(from + 3),
@@ -1373,10 +2288,7 @@ impl Screen for SightPhone {
             self.latest = Some((Instant::now(), png));
             return Ok(self.node(Role::Window, "", String::new(), screen, vec![]));
         }
-        let layout = Layout::of(&picture, metrics);
-        if layout.plain < 0.9 {
-            bail!(PICTURED);
-        }
+        let layout = Layout::of(&picture, metrics, self.wallpaper.as_ref());
         let u = metrics.density / 420.0;
         let px = |length: f64| (length * u).round() as usize;
         let title_at = Rect {
@@ -1417,34 +2329,73 @@ impl Screen for SightPhone {
         Ok(self.node(Role::Window, "", String::new(), screen, children))
     }
 
-    fn rows_in_view(&mut self, _list: Frame) -> Result<Vec<Node>> {
+    fn rows_in_view(&mut self, list: Frame) -> Result<Vec<Node>> {
+        if !self.judged {
+            self.judge(list)?;
+        }
         let metrics = self.metrics();
         let png = self.still()?;
         let picture = Picture::decode(&png)?;
         self.frames.clear();
-        let layout = Layout::of(&picture, metrics);
-        if layout.stray > 0.25 {
-            bail!(PICTURED);
-        }
-        // A picture in the wallpaper stays where it is while the messages move over it.
-        if self.strays.len() == layout.strays.len() && self.strays != layout.strays {
-            let same = self
-                .strays
-                .iter()
-                .zip(&layout.strays)
-                .filter(|(a, b)| **a != 0 && a == b)
-                .count();
-            if same * 100 >= layout.strays.len() {
+        let wallpaper = self.wallpaper.take();
+        let layout = Layout::of(&picture, metrics, wallpaper.as_ref());
+        if wallpaper.is_none() {
+            if layout.plain < 0.9 || layout.stray > 0.25 {
+                bail!(PICTURED);
+            }
+            // A picture in the wallpaper stays where it is while the messages move over it.
+            if stays(&self.strays, &layout.strays) {
                 self.fixed += 1;
-            } else {
+            } else if self.strays != layout.strays {
                 self.fixed = 0;
             }
             if self.fixed >= 2 {
                 bail!(PICTURED);
             }
+            self.strays = layout.strays.clone();
         }
-        self.strays = layout.strays.clone();
-        self.rows(&png, &picture, &layout)
+        let rows = self.rows(&png, &picture, &layout, wallpaper.as_ref());
+        self.wallpaper = wallpaper;
+        self.list_rows = Some((layout.free_from.max(layout.top), layout.bottom));
+        // For finding out why a chat was read wrongly: every look as it was seen, with what
+        // was found on it (boxes and kinds, no words).
+        if let Some(kept) = std::env::var_os("ALETSCH_SIGHT_KEEP") {
+            let kept = std::path::PathBuf::from(kept);
+            let found = serde_json::json!({
+                "layout": layout,
+                "rows": rows.as_ref().map_or(Vec::new(), |rows| rows
+                    .iter()
+                    .map(|row| {
+                        let inside: Vec<_> = row
+                            .walk()
+                            .iter()
+                            .map(|n| {
+                                let mark = n.value.bytes().fold(0u32, |sum, b| {
+                                    sum.wrapping_mul(31).wrapping_add(b as u32)
+                                });
+                                (
+                                    n.native_role.clone(),
+                                    n.frame.x,
+                                    n.frame.y,
+                                    n.frame.width,
+                                    n.frame.height,
+                                    n.value.chars().count(),
+                                    mark & 0xffff,
+                                )
+                            })
+                            .collect();
+                        inside
+                    })
+                    .collect()),
+            });
+            let _ = std::fs::create_dir_all(&kept);
+            let _ = std::fs::write(kept.join(format!("look-{:03}.png", self.looks)), &png);
+            let _ = std::fs::write(
+                kept.join(format!("look-{:03}.json", self.looks)),
+                found.to_string(),
+            );
+        }
+        rows
     }
 
     fn press(&mut self, handle: usize) -> Result<()> {
@@ -1466,7 +2417,16 @@ impl Screen for SightPhone {
         true
     }
 
+    fn reads_pictures(&self) -> bool {
+        true
+    }
+
     fn reading_chat(&mut self, title: &str) {
+        self.judged = false;
+        self.wallpaper = None;
+        self.list_rows = None;
+        self.strays.clear();
+        self.fixed = 0;
         self.phone.reading_chat(title);
     }
 
@@ -1477,6 +2437,31 @@ impl Screen for SightPhone {
             self.recognizer.describe()
         )
     }
+}
+
+/// Whether words are a time of day as LINE writes it beside a message: hours and minutes.
+fn is_time(words: &str) -> bool {
+    let signs: Vec<char> = words.chars().collect();
+    (1..signs.len().saturating_sub(2)).any(|at| {
+        signs[at] == ':'
+            && signs[at - 1].is_ascii_digit()
+            && signs[at + 1].is_ascii_digit()
+            && signs[at + 2].is_ascii_digit()
+    }) && signs.len() <= 12
+}
+
+/// Whether much of what strayed in one look is in the same place in the next, though the list
+/// has moved between them.
+fn stays(before: &[u64], now: &[u64]) -> bool {
+    if before.len() != now.len() || before == now {
+        return false;
+    }
+    let same = before
+        .iter()
+        .zip(now)
+        .filter(|(a, b)| **a != 0 && a == b)
+        .count();
+    same * 100 >= now.len()
 }
 
 /// The name of a chat as its header shows it: without the number of its members.
@@ -1564,7 +2549,7 @@ mod tests {
             BLACK,
         );
 
-        let layout = Layout::of(&canvas.0, METRICS);
+        let layout = Layout::of(&canvas.0, METRICS, None);
         assert_eq!((layout.top, layout.bottom), (270, 2203));
         assert!(layout.plain > 0.99);
         assert_eq!(layout.found.len(), 3, "{:#?}", layout.found);
@@ -1601,9 +2586,218 @@ mod tests {
         let mut canvas = Canvas::new();
         canvas.fill(0, 270, 1080, 420, WHITE);
         canvas.bubble(114, 500, 600, 1, WHITE);
-        let layout = Layout::of(&canvas.0, METRICS);
+        let layout = Layout::of(&canvas.0, METRICS, None);
         assert_eq!(layout.free_from, 420);
         assert_eq!(layout.found.len(), 1);
+    }
+
+    /// A wallpaper with a pattern: squares of two blues, and a light picture in the middle.
+    fn patterned() -> Canvas {
+        let mut canvas = Canvas::new();
+        for y in (0..2203).step_by(40) {
+            for x in (0..1080).step_by(40) {
+                let with = if (x / 40 + y / 40) % 2 == 0 {
+                    [42, 58, 134]
+                } else {
+                    [70, 90, 170]
+                };
+                canvas.fill(x, y, x + 40, (y + 40).min(2203), with);
+            }
+        }
+        canvas.fill(400, 900, 700, 1300, [230, 200, 210]);
+        canvas
+    }
+
+    /// A day, a message of somebody else and one of one's own, from `y` down.
+    fn chat_on(canvas: &mut Canvas, y: usize) {
+        // The day: a field that darkens what is under it, with light words.
+        for row in y..y + 66 {
+            for x in 440..640 {
+                let under = pixel(&canvas.0, x, row);
+                canvas.fill(x, row, x + 1, row + 1, shaded(under));
+            }
+        }
+        for word in 0..5 {
+            canvas.fill(470 + word * 30, y + 18, 490 + word * 30, y + 48, WHITE);
+        }
+        canvas.fill(21, y + 100, 100, y + 179, [200, 90, 60]);
+        canvas.fill(116, y + 110, 260, y + 136, BLACK);
+        let foot = canvas.bubble(114, y + 149, 700, 2, WHITE);
+        canvas.fill(717, foot - 36, 803, foot - 16, BLACK);
+        let own = canvas.bubble(700, foot + 22, 1059, 1, GREEN);
+        canvas.fill(597, own - 36, 683, own - 16, BLACK);
+    }
+
+    #[test]
+    fn a_wallpaper_with_a_picture_is_learned_from_the_list_moving_over_it() {
+        let mut wallpaper = Wallpaper::default();
+        for y in [300, 520, 760, 1000, 1300, 1700] {
+            let mut canvas = patterned();
+            chat_on(&mut canvas, y);
+            let flat = Layout::of(&canvas.0, METRICS, None);
+            assert!(flat.plain < 0.9);
+            assert!(wallpaper.add(&canvas.0, &flat));
+        }
+        wallpaper.settle();
+        assert!(wallpaper.known() > 0.99, "{}", wallpaper.known());
+        assert!(!wallpaper.plain([42, 58, 134]));
+        assert_eq!(wallpaper.at(500, 1000), Some([230, 200, 210]));
+
+        // The list somewhere it was not learned at, the messages over the picture.
+        let mut canvas = patterned();
+        chat_on(&mut canvas, 850);
+        let layout = Layout::of(&canvas.0, METRICS, Some(&wallpaper));
+        assert_eq!(layout.found.len(), 3, "{:#?}", layout.found);
+        let Found::Label { frame, ground, .. } = &layout.found[0] else {
+            panic!("a label")
+        };
+        assert_eq!(*ground, Ground::Shade);
+        assert_eq!(
+            (frame.x0, frame.y0, frame.x1, frame.y1),
+            (440, 850, 640, 916)
+        );
+        let words = lines_by(*frame, 56.0, |x, y| {
+            let under = wallpaper.at(x, y).unwrap();
+            !near(pixel(&canvas.0, x, y), shaded(under), 40)
+        });
+        assert_eq!(words.len(), 1);
+        assert_eq!((words[0].x0, words[0].x1), (470, 610));
+        let Found::Message(other) = &layout.found[1] else {
+            panic!("a message")
+        };
+        assert_eq!(other.side, Side::Left);
+        assert!(other.avatar && other.sender.is_some() && other.time.is_some());
+        let Found::Message(mine) = &layout.found[2] else {
+            panic!("a message")
+        };
+        assert_eq!(mine.side, Side::Right);
+        assert!(mine.time.is_some());
+    }
+
+    #[test]
+    fn a_picture_that_shows_the_same_twice_teaches_nothing() {
+        let mut wallpaper = Wallpaper::default();
+        let mut canvas = patterned();
+        chat_on(&mut canvas, 400);
+        let flat = Layout::of(&canvas.0, METRICS, None);
+        assert!(wallpaper.add(&canvas.0, &flat));
+        assert!(!wallpaper.add(&canvas.0, &flat));
+        assert_eq!(wallpaper.shots(), 1);
+    }
+
+    #[test]
+    fn a_plain_wallpaper_is_known_as_plain() {
+        let mut wallpaper = Wallpaper::default();
+        for y in [300, 520, 760, 1000] {
+            let mut canvas = Canvas::new();
+            canvas.bubble(114, y, 700, 2, WHITE);
+            let flat = Layout::of(&canvas.0, METRICS, None);
+            wallpaper.add(&canvas.0, &flat);
+        }
+        wallpaper.settle();
+        assert!(wallpaper.plain(WALL));
+    }
+
+    #[test]
+    fn a_label_as_dark_as_the_wallpaper_is_found_by_its_words() {
+        let dark = [26, 26, 26];
+        let mut canvas = Canvas::new();
+        canvas.fill(0, 0, 1080, 2203, dark);
+        canvas.fill(0, 2203, 1080, 2400, [40, 40, 40]);
+        canvas.fill(440, 300, 640, 366, [22, 22, 22]);
+        for word in 0..5 {
+            canvas.fill(470 + word * 30, 318, 490 + word * 30, 348, [200, 200, 200]);
+        }
+        canvas.bubble(114, 500, 600, 1, [60, 60, 60]);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        assert_eq!(layout.found.len(), 2, "{:#?}", layout.found);
+        let Found::Label { frame, ground, .. } = &layout.found[0] else {
+            panic!("a label")
+        };
+        assert_eq!(*ground, Ground::Bare);
+        assert!(frame.x0 <= 470 && frame.x1 >= 610 && frame.y0 <= 318 && frame.y1 >= 348);
+        assert_eq!(lines_of(&canvas.0, *frame, dark, 56.0).len(), 1);
+    }
+
+    #[test]
+    fn a_bubble_of_one_sign_is_a_message() {
+        let mut canvas = Canvas::new();
+        canvas.fill(980, 500, 1059, 593, GREEN);
+        canvas.fill(1000, 524, 1040, 564, BLACK);
+        canvas.fill(880, 546, 966, 566, BLACK);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        assert_eq!(layout.found.len(), 1, "{:#?}", layout.found);
+        let Found::Message(mine) = &layout.found[0] else {
+            panic!("a message")
+        };
+        assert!(mine.side == Side::Right && mine.parts[0].text && mine.time.is_some());
+    }
+
+    #[test]
+    fn fields_inside_a_card_are_part_of_the_card() {
+        let mut canvas = Canvas::new();
+        // A card of one's own: a picture, with two fields of words in its right half.
+        for y in 600..900 {
+            for x in 500..1059 {
+                let with = [
+                    (60 + (x * 7 + y * 13) % 150) as u8,
+                    (40 + (x * 3 + y * 5) % 120) as u8,
+                    60,
+                ];
+                canvas.fill(x, y, x + 1, y + 1, with);
+            }
+        }
+        canvas.fill(780, 660, 1059, 790, GREEN);
+        canvas.fill(780, 850, 1059, 900, GREEN);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        assert_eq!(layout.found.len(), 1, "{:#?}", layout.found);
+        let Found::Message(card) = &layout.found[0] else {
+            panic!("a message")
+        };
+        assert_eq!(card.parts.len(), 1);
+        assert!(!card.parts[0].text);
+        assert_eq!((card.frame.y0, card.frame.y1), (600, 900));
+    }
+
+    #[test]
+    fn a_line_across_a_bubble_does_not_make_two_of_it() {
+        let mut canvas = Canvas::new();
+        // The message answered, a line, the answer: one bubble, and its words are the answer.
+        let upper = canvas.bubble(500, 600, 1059, 1, GREEN);
+        let foot = canvas.bubble(500, upper + 5, 1059, 2, GREEN);
+        canvas.fill(397, foot - 36, 483, foot - 16, BLACK);
+        // Two messages, each with its time, stay two.
+        let first = canvas.bubble(500, foot + 200, 1059, 1, GREEN);
+        canvas.fill(397, first - 36, 483, first - 16, BLACK);
+        let second = canvas.bubble(500, first + 22, 1059, 1, GREEN);
+        canvas.fill(397, second - 36, 483, second - 16, BLACK);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        assert_eq!(layout.found.len(), 3, "{:#?}", layout.found);
+        let Found::Message(whole) = &layout.found[0] else {
+            panic!("a message")
+        };
+        assert_eq!(whole.parts.len(), 1);
+        assert_eq!(whole.parts[0].text_from, upper + 5);
+        assert!(whole.time_sure);
+    }
+
+    #[test]
+    fn a_time_is_hours_and_minutes() {
+        assert!(is_time("4:59 PM"));
+        assert!(is_time("23:20"));
+        assert!(is_time("下午 3:07"));
+        assert!(!is_time("2027"));
+        assert!(!is_time("see you at 3:07 tomorrow"));
+    }
+
+    #[test]
+    fn what_lies_over_the_list_is_told_on_a_wallpaper_with_a_picture() {
+        let mut canvas = patterned();
+        // An advertisement right across, and an announcement with a margin under it.
+        canvas.fill(0, 270, 1080, 535, WHITE);
+        canvas.fill(11, 545, 1069, 665, WHITE);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        assert_eq!(layout.free_from, 665);
     }
 
     #[test]

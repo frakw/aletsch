@@ -80,6 +80,9 @@ enum Command {
         density: f64,
         #[arg(long, default_value_t = 128)]
         status_bar: usize,
+        /// Other pictures of the same chat, to learn a wallpaper that is not plain from
+        #[arg(long, num_args = 1..)]
+        wallpaper_from: Vec<PathBuf>,
     },
 }
 
@@ -210,14 +213,28 @@ fn opened_as_app() -> bool {
     }
 }
 
-fn layout(picture: &std::path::Path, density: f64, status_bar: usize) -> Result<()> {
+fn layout(
+    picture: &std::path::Path,
+    density: f64,
+    status_bar: usize,
+    wallpaper_from: &[std::path::PathBuf],
+) -> Result<()> {
+    use aletsch::sight::{Layout, Wallpaper};
     let png = std::fs::read(picture)?;
     let picture = aletsch::vlm::Picture::decode(&png)?;
     let metrics = aletsch::sight::Metrics {
         density,
         status_bar,
     };
-    let found = aletsch::sight::Layout::of(&picture, metrics);
+    // The wallpaper as other pictures of the same chat show it, the list standing elsewhere.
+    let mut wallpaper = Wallpaper::default();
+    for other in wallpaper_from {
+        let other = aletsch::vlm::Picture::decode(&std::fs::read(other)?)?;
+        wallpaper.add(&other, &Layout::of(&other, metrics, None));
+    }
+    wallpaper.settle();
+    let wallpaper = (!wallpaper_from.is_empty()).then_some(&wallpaper);
+    let found = Layout::of(&picture, metrics, wallpaper);
     println!("{}", serde_json::to_string(&found)?);
     Ok(())
 }
@@ -233,7 +250,8 @@ fn main() {
             ref picture,
             density,
             status_bar,
-        }) => layout(picture, density, status_bar),
+            ref wallpaper_from,
+        }) => layout(picture, density, status_bar, wallpaper_from),
         #[cfg(feature = "gui")]
         Some(Command::Gui) => {
             gui::run(settings(&cli));

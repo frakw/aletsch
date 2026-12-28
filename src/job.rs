@@ -173,6 +173,16 @@ fn read(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) -> Re
         reader = reader.check_with(recognizer);
     }
     let transcript = reader.read_open_chat()?;
+    // Pictures that showed nothing readable are no sign of an empty chat: a chat read from
+    // them with nothing found was not understood, and is not written as if it were whole.
+    let by_sight = cli.android.is_some() && cli.source.trim().eq_ignore_ascii_case("picture");
+    if by_sight && transcript.lines.is_empty() {
+        anyhow::bail!(
+            "Nothing could be read from the pictures of this chat: its looks (theme, font \
+             size, wallpaper) are not understood by `--source picture` yet. Read it with \
+             `--source tree`"
+        );
+    }
     let agreed = reader
         .agreement()
         .filter(|agreement| agreement.characters > 0)
