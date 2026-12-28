@@ -208,7 +208,13 @@ fn main() {
         }
         #[cfg(feature = "gui")]
         None if opened_as_app() => {
-            gui::run(settings(&cli));
+            // An app has no folder it was started in: the backups go to Documents/aletsch.
+            let mut settings = settings(&cli);
+            if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+            {
+                settings.out = PathBuf::from(home).join("Documents").join("aletsch");
+            }
+            gui::run(settings);
             Ok(())
         }
         None => run(cli),
