@@ -97,6 +97,10 @@ It writes two files named after the chat:
 
 * LINE only holds what it has fetched; a chat is read as far back as LINE gives it.
 * A message of several photos is one row on the screen; it is written as LINE describes it.
+* Text messages read the same on all three systems. What is not text (photos, stickers,
+  files) is written as LINE names it there: `[照片]`, `[貼圖]` on Android, LINE's own
+  description on a computer.
+* Times are written as LINE shows them on the device, so in the device's time zone.
 * What the text recognition misreads lowers `seen` for a message that is in fact right; the
   number says where to look, not what is wrong.
 * Not every message gets a `seen`: only those that stood whole on the screen when a picture was
