@@ -7,13 +7,16 @@
 
 use crate::line::Line;
 use crate::line::parse::{self, Item};
-use crate::ocr::{Agreement, Recognizer, TextLine, in_common};
+use crate::ocr::{Agreement, Recognizer, TextLine, in_common, measure};
 use crate::ui::{Frame, Node, Role, Screen};
 use anyhow::Result;
 use std::collections::HashMap;
 
 /// What LINE writes in place of something that is not text. Such a row is drawn as a picture,
 /// so a reader of text finds nothing of it on the screen.
+/// How often a row the picture showed little of is looked at.
+const TRIES: u8 = 3;
+
 const NOT_TEXT: [&str; 20] = [
     "照片",
     "圖片",
@@ -39,12 +42,13 @@ const NOT_TEXT: [&str; 20] = [
 
 pub struct Check {
     recognizer: Box<dyn Recognizer>,
-    agreement: Agreement,
     /// For each message looked at, by its minute and text: how many characters the app told
     /// and how many of them the picture gave.
     rows: HashMap<(String, String), (usize, usize)>,
     /// The rows looked at already, by a mark of what they say.
-    looked: std::collections::HashSet<u64>,
+    /// With how often: a row the picture showed little of is looked at again while it is in
+    /// view (the list may still have been moving), up to [`TRIES`] times.
+    looked: HashMap<u64, (u8, bool)>,
 }
 
 fn mark_of(text: &str) -> u64 {
@@ -71,14 +75,22 @@ impl Check {
     pub fn new(recognizer: Box<dyn Recognizer>) -> Self {
         Self {
             recognizer,
-            agreement: Agreement::default(),
             rows: HashMap::new(),
-            looked: std::collections::HashSet::new(),
+            looked: HashMap::new(),
         }
     }
 
+    /// Summed up over the messages looked at, each by its best look.
     pub fn agreement(&self) -> Agreement {
-        self.agreement
+        let mut sum = Agreement::default();
+        for (told, found) in self.rows.values() {
+            sum.texts += 1;
+            sum.exact += usize::from(found == told);
+            sum.characters += told;
+            sum.found += found;
+            sum.read += found;
+        }
+        sum
     }
 
     /// How many rows were laid against the picture.
@@ -93,7 +105,12 @@ impl Check {
             .iter()
             .filter(|row| row.frame.y >= list.y && row.frame.bottom() <= list.bottom())
             .filter_map(|row| Some((row, told_by(row)?)))
-            .filter(|(_, told)| !self.looked.contains(&mark_of(told)))
+            .filter(|(_, told)| {
+                !self
+                    .looked
+                    .get(&mark_of(told))
+                    .is_some_and(|(tries, good)| *good || *tries >= TRIES)
+            })
             .collect();
         if fresh.is_empty() {
             return Ok(());
@@ -117,7 +134,8 @@ impl Check {
             })
             .collect();
         for (row, told) in fresh {
-            self.looked.insert(mark_of(told));
+            let tries = self.looked.entry(mark_of(told)).or_insert((0, true));
+            tries.0 += 1;
             let Item::Message { text, time, .. } = parse::parse_row(told, &[]) else {
                 continue;
             };
@@ -135,18 +153,35 @@ impl Check {
                 })
                 .collect();
             let read = crate::ocr::written(inside);
-            self.agreement.count(&text, &read);
             // Of the message itself: its text is what the chat keeps.
             let (said, shown) = (plain(&text), plain(&read));
             let found = in_common(&said, &shown);
+            if std::env::var_os("ALETSCH_TRACE").is_some() {
+                // counts only: no word of the chat
+                eprintln!(
+                    "check: told {} read {} common {} row {:.0}x{:.0} at {:.0} of {:.0}..{:.0}",
+                    said.len(),
+                    shown.len(),
+                    found,
+                    row.frame.width,
+                    row.frame.height,
+                    row.frame.y,
+                    list.y,
+                    list.bottom()
+                );
+            }
             let entry = self
                 .rows
                 .entry((time.format("%H:%M").to_string(), text))
                 .or_insert((0, 0));
-            // Messages that say the same in the same minute share their mark: the worse one
-            // stands for both.
-            if entry.0 == 0 || found * entry.0 < entry.1 * said.len() {
-                *entry = (said.len(), found);
+            // The best of the looks at a row stands. (Messages that say the same in the same
+            // minute share their mark.)
+            let of = measure(said.len(), shown.len(), found);
+            if entry.0 == 0 || found * entry.0 > entry.1 * of {
+                *entry = (of, found);
+            }
+            if let Some(tries) = self.looked.get_mut(&mark_of(told)) {
+                tries.1 = found * 100 >= of * 80;
             }
         }
         Ok(())

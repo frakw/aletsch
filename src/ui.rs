@@ -140,6 +140,17 @@ pub trait Screen {
         Ok(None)
     }
 
+    /// How much of a message of this text the picture of the screen showed (0–100), for a
+    /// screen that lays its own pictures against what the app tells.
+    fn seen(&self, _text: &str) -> Option<u8> {
+        None
+    }
+
+    /// How far such a screen's pictures agreed with the app, summed up.
+    fn agreement(&self) -> Option<crate::ocr::Agreement> {
+        None
+    }
+
     /// How far the rows of the list had moved down the screen, by the last [`Screen::scroll`],
     /// when the screen was last looked at: where the device tells, which is more exact than
     /// what can be worked out from the rows.

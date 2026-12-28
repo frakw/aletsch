@@ -760,7 +760,10 @@ impl<'a> Reader<'a> {
 
     /// How far the picture of the screen agreed with the app, over the run.
     pub fn agreement(&self) -> Option<crate::ocr::Agreement> {
-        self.check.as_ref().map(|check| check.agreement())
+        self.check
+            .as_ref()
+            .map(|check| check.agreement())
+            .or_else(|| self.screen.agreement())
     }
 
     /// Where the messages of the chat on screen are, and its title.
@@ -805,7 +808,10 @@ impl<'a> Reader<'a> {
         let now = Progress {
             rows,
             oldest: oldest.or(self.told.oldest),
-            checked: self.check.as_ref().map_or(0, |check| check.rows()),
+            checked: match &self.check {
+                Some(check) => check.rows(),
+                None => self.screen.agreement().map_or(0, |a| a.texts),
+            },
         };
         if now != self.told {
             self.control.set_progress(rows, 0);
@@ -820,10 +826,19 @@ impl<'a> Reader<'a> {
         self.screen.begin()?;
         self.today = self.screen.today();
         let outcome = self.read_chat();
+        let mut marks = Vec::new();
+        if let Ok(transcript) = &outcome {
+            marks.extend(transcript.lines.iter().map(|l| self.screen.seen(&l.text)));
+        }
         self.screen.end();
         let mut transcript = outcome?;
         if let Some(check) = &self.check {
             check.mark(&mut transcript.lines);
+        }
+        for (line, mark) in transcript.lines.iter_mut().zip(marks) {
+            if line.seen.is_none() {
+                line.seen = mark;
+            }
         }
         Ok(transcript)
     }
@@ -831,11 +846,6 @@ impl<'a> Reader<'a> {
     fn read_chat(&mut self) -> Result<Transcript> {
         let (title, list) = self.open_chat()?;
         self.screen.reading_chat(&title);
-        let started = Instant::now();
-        let limit = self.options.limit;
-        let control = Arc::clone(&self.control);
-        let ending =
-            move || control.stopping() || limit.is_some_and(|limit| started.elapsed() > limit);
         let trace = std::env::var_os("ALETSCH_TRACE").is_some();
 
         let view = View {
@@ -852,17 +862,34 @@ impl<'a> Reader<'a> {
             bottom: false,
         };
 
-        // To the newest message first: the chat may stand further up.
+        // To the newest message first: the chat may stand further up. LINE for Android
+        // shows a button that goes there at once.
+        if let Ok(root) = self.screen.read()
+            && let Some(button) = root
+                .walk()
+                .into_iter()
+                .find(|node| node.id() == "chat_ui_scroll_to_bottom_button")
+        {
+            self.screen.press(button.handle)?;
+            self.settle();
+        }
         let mut before = Vec::new();
         for _ in 0..200 {
             let now = seen(&self.screen.rows_in_view(list)?, view, both);
-            if now == before || ending() {
+            if now == before || self.control.stopping() {
                 break;
             }
             before = now;
             self.screen.scroll(list, -list.height * 3.0)?;
             self.settle();
         }
+
+        // The time allowed is for reading: getting to the newest message is not counted.
+        let started = Instant::now();
+        let limit = self.options.limit;
+        let control = Arc::clone(&self.control);
+        let ending =
+            move || control.stopping() || limit.is_some_and(|limit| started.elapsed() > limit);
 
         // A list that tells all its rows, in view or not, is not gone through screen by
         // screen. It is only moved towards its beginning so that LINE fetches what is older,

@@ -23,10 +23,11 @@ Two ways at once, each making up for the other:
   exact text, who wrote it, when.
 * **A picture of the screen, read by text recognition**: what the app actually drew.
 
-On a Mac and on Windows the description is what is kept, and each message is laid against
+On all three the description is what is kept, and each message is laid against
 the picture: the JSON says for every message how much of it the picture showed too (`seen`,
-0–100), so a message the app described wrongly stands out. On Android the app tells where
-each message is and the picture tells what it says.
+0–100), so a message the app described wrongly stands out. A low
+mark does not say the text is wrong: mostly the recognizer read it badly (emoji, very short
+messages).
 
 | | reads | recognition | shown while it runs |
 |---|---|---|---|

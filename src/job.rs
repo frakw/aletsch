@@ -107,7 +107,7 @@ fn read(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) -> Re
             Some(serial) => {
                 let serial = (!serial.is_empty()).then(|| serial.clone());
                 let phone = crate::android::AndroidLine::connect(serial)?;
-                // On a phone the app tells where things are and the picture what they say.
+                // On a phone the app tells the chat, and the picture is what it is checked by.
                 match recognizer {
                     Some(recognizer) => (
                         Box::new(crate::ocr::HybridPhone::new(phone, recognizer)),
@@ -154,6 +154,7 @@ fn read(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) -> Re
     let agreed = reader
         .agreement()
         .filter(|agreement| agreement.characters > 0)
+        .filter(|_| !transcript.lines.is_empty())
         .map(|agreement| (agreement.found, agreement.characters));
     drop(reader);
 
