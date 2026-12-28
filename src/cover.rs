@@ -23,7 +23,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowExW, GetClientRect,
-    GetMessageW, GetWindowRect, GetWindowThreadProcessId, IDC_ARROW, IsIconic, IsWindow,
+    GetMessageW, GetWindowRect, GetWindowThreadProcessId, HWND_TOP, IDC_ARROW, IsIconic, IsWindow,
     IsWindowVisible, LoadCursorW, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
     SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetTimer,
     SetWindowPos, TranslateMessage, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONUP, WM_PAINT,
@@ -133,6 +133,7 @@ impl Cover {
         // SAFETY: the handle comes from Windows and is only passed back to it.
         unsafe { GetWindowThreadProcessId(line, Some(&mut process)) };
         LEAVING.store(false, Ordering::SeqCst);
+        OWN_RAISED.store(false, Ordering::SeqCst);
         *STATE.lock().unwrap_or_else(PoisonError::into_inner) = Some(State {
             line: line.0 as isize,
             process,
@@ -310,6 +311,10 @@ fn place(window: HWND) {
             height,
             SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOZORDER,
         );
+        if !OWN_RAISED.swap(true, Ordering::SeqCst) {
+            // SAFETY: the cover is this process's own window.
+            raise_own_window(window);
+        }
         if !shown.parked {
             // A dialog of LINE's goes behind the panel, not in front of it.
             for dialog in dialogs_of(state.process) {
@@ -327,6 +332,38 @@ fn place(window: HWND) {
         if shown != state.shown {
             state.shown = shown;
             let _ = InvalidateRect(Some(window), None, true);
+        }
+    }
+}
+
+/// Whether aletsch's own window was put in front of the cover since the cover came up.
+static OWN_RAISED: AtomicBool = AtomicBool::new(false);
+
+/// The cover comes up over LINE and over whatever lies there, the window of aletsch itself
+/// too (the one with Start and Stop): that one is put back in front, once.
+///
+/// # Safety
+/// `cover` is a window of this process.
+unsafe fn raise_own_window(cover: HWND) {
+    unsafe {
+        let mut ours = 0u32;
+        GetWindowThreadProcessId(cover, Some(&mut ours));
+        let mut after = None;
+        while let Ok(window) = FindWindowExW(None, after, w!("Zed::Window"), PCWSTR::null()) {
+            let mut process = 0u32;
+            GetWindowThreadProcessId(window, Some(&mut process));
+            if process == ours {
+                let _ = SetWindowPos(
+                    window,
+                    Some(HWND_TOP),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                );
+            }
+            after = Some(window);
         }
     }
 }
