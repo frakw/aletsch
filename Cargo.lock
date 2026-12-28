@@ -93,6 +93,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
+ "embed-resource",
  "gpui",
  "gpui_platform",
  "png",

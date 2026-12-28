@@ -32,7 +32,9 @@ jobs:
         run: Compress-Archive -Path target/release/aletsch.exe, README.md, README.en.md, LICENSE -DestinationPath ${{ matrix.name }}.zip
       - name: Pack (macOS)
         if: runner.os == 'macOS'
-        run: tar -czf ${{ matrix.name }}.tar.gz -C target/release aletsch -C ../.. README.md README.en.md LICENSE
+        run: |
+          bash assets/make_app.sh target/release/aletsch target/release
+          tar -czf ${{ matrix.name }}.tar.gz -C target/release Aletsch.app aletsch -C ../.. README.md README.en.md LICENSE
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}

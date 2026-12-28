@@ -163,6 +163,37 @@ fn run(cli: Cli) -> Result<()> {
     Ok(())
 }
 
+/// Whether the program was opened the way an app is (from the Finder, by a double click in
+/// Explorer) and not from a terminal: then it shows its window instead of starting to read.
+#[cfg(feature = "gui")]
+fn opened_as_app() -> bool {
+    if std::env::args_os().count() > 1 {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::current_exe()
+            .is_ok_and(|path| path.to_string_lossy().contains(".app/Contents/MacOS/"))
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+        // A console of its own, made for this program alone: nobody typed its name.
+        let mut ids = [0u32; 2];
+        // SAFETY: the list is ours and as long as told.
+        let alone = unsafe { GetConsoleProcessList(&mut ids) } == 1;
+        if alone {
+            // SAFETY: the console is not used any more.
+            let _ = unsafe { FreeConsole() };
+        }
+        alone
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        false
+    }
+}
+
 fn main() {
     let cli = Cli::parse();
     let outcome = match cli.command {
@@ -172,6 +203,11 @@ fn main() {
         }) => recognize(languages, apart),
         #[cfg(feature = "gui")]
         Some(Command::Gui) => {
+            gui::run(settings(&cli));
+            Ok(())
+        }
+        #[cfg(feature = "gui")]
+        None if opened_as_app() => {
             gui::run(settings(&cli));
             Ok(())
         }
