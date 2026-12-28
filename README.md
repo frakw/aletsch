@@ -1,104 +1,83 @@
-<p align="center"><img src="assets/logo.svg" width="132" alt="aletsch"></p>
-<h1 align="center">aletsch</h1>
-<p align="center">Backs up the <b>text</b> of one LINE chat: the one LINE is showing.<br>
-<a href="https://aletsch.frakw.work">aletsch.frakw.work</a></p>
+<img src="assets/logo.svg" width="76" align="left" alt="aletsch">
 
-<p align="center"><img src="assets/demo.svg" alt="aletsch reads a chat: it moves the chat back, takes the rows from the UI tree, reads the picture of the screen, lays the two on each other, and writes the transcript" width="100%"></p>
+**aletsch** 把 LINE **正在顯示**的那個聊天備份成文字。<br>
+[aletsch.frakw.work](https://aletsch.frakw.work) · [English](README.en.md)
 
-<p align="center"><sub>The chat in the demo is made up. One look at the screen, five things:
-move back → read the UI tree → read the picture → lay them together → write.</sub></p>
+<br clear="left">
 
-Open the chat in LINE, run `aletsch`, and leave LINE alone until it is done. aletsch moves
-the chat back to its beginning a part of a screen at a time, reads each screen, and joins what
-it saw into one transcript. Nothing is typed, sent or changed in LINE, and nothing leaves your
-computer.
+<p align="center"><img src="assets/demo.svg" alt="aletsch 讀取聊天的動畫：往回捲、讀畫面樹、辨識畫面、互相對照、寫出" width="100%"></p>
 
-Photos, videos, stickers and files are **not** backed up: only what LINE writes in their
-place ("Photo", a file's name).
+<p align="center"><sub>示範中的聊天是虛構的。每看一次畫面做五件事：往回捲 → 讀畫面樹 → 辨識畫面 → 互相對照 → 寫出。</sub></p>
 
-## How it reads
+在 LINE 打開要備份的聊天，執行 `aletsch`，然後先不要操作 LINE。aletsch 會把聊天一次半個畫面地往回捲到最前面，讀每一個畫面，再把看到的接成一份完整的紀錄。它不會在 LINE 裡輸入、傳送或改動任何東西，資料也不會離開你的電腦。
 
-Two ways at once, each making up for the other:
+照片、影片、貼圖、檔案**不會**備份，只會留下 LINE 寫在那個位置的字（「照片」、檔名）。
 
-* **The app's own description of its screen** (the accessibility tree a screen reader uses):
-  exact text, who wrote it, when.
-* **A picture of the screen, read by text recognition**: what the app actually drew.
+## 它怎麼讀
 
-On a Mac and on Windows the description is what is kept, and each message is laid against
-the picture: the JSON says for every message how much of it the picture showed too (`seen`,
-0–100), so a message the app described wrongly stands out. On Android the app tells where
-each message is and the picture tells what it says.
+同時用兩種方式，互相補足：
 
-| | reads | recognition | shown while it runs |
+* **App 自己對畫面的描述**（螢幕閱讀器用的畫面樹）：文字、誰說的、幾點，都是精確的。
+* **畫面的截圖，交給文字辨識**：App 實際畫出來的字。
+
+在 Mac 與 Windows 上，保留的是畫面樹的文字，每則訊息再跟截圖對照：JSON 裡每則訊息都有 `seen`（0–100），代表截圖裡也看到了多少，App 描述錯的訊息會因此浮出來。在 Android 上，由 App 說出每則訊息的位置，由截圖說出內容。
+
+| | 讀取 | 辨識 | 執行時顯示 |
 |---|---|---|---|
-| macOS | LINE for Mac, through Accessibility | Vision (built in) | a small panel beside the chat |
-| Windows 10/11 | LINE for Windows, through UI Automation | Windows.Media.Ocr (built in) | a cover over LINE's window with a Stop button |
-| Android | LINE on a device reached with `adb` | a recognition service (`--ocr http://…`) | nothing on the phone; progress in the terminal |
+| macOS | LINE for Mac，透過輔助使用 | Vision（系統內建） | 聊天旁的小面板 |
+| Windows 10/11 | LINE for Windows，透過 UI Automation | Windows.Media.Ocr（系統內建） | 蓋在 LINE 上的遮罩與「停止」鍵 |
+| Android | 用 `adb` 連上的裝置 | 辨識服務（`--ocr http://…`） | 手機上不顯示；進度在終端機 |
 
-### The recognition model
+### 辨識模型
 
-On a Mac and on Windows the text recognition the system brings along is used. For chat
-screens there is a model tuned for exactly this: **PPOCRv6_Line**, a PP-OCRv6 recognizer
-fine-tuned on LINE's screens. Run it as a service and point aletsch at it with
-`--ocr http://host:port`; on Android it is the recognizer to use.
+Mac 與 Windows 預設用系統內建的文字辨識。針對聊天畫面另有一個專門調過的模型：**PPOCRv6_Line**，以 PP-OCRv6 為基礎、用 LINE 的畫面微調的辨識模型。把它當成服務跑起來，再用 `--ocr http://host:port` 指給 aletsch；Android 上就是用它。
 
-## Use
+## 使用
 
 ```
-aletsch                      # the chat LINE shows on this computer, into the current folder
-aletsch -o ~/backups         # into another folder
-aletsch --since 2026-01-01   # only from that day on
-aletsch --android            # the chat LINE shows on the Android device connected with adb
-aletsch --ocr off            # the app's description only, no pictures
-aletsch --ocr http://host:port   # pictures read by a recognition service
+aletsch                      # LINE 在這台電腦上顯示的聊天，存到目前資料夾
+aletsch -o ~/backups         # 存到別的資料夾
+aletsch --since 2026-01-01   # 只要這一天之後的
+aletsch --android            # 用 adb 連著的 Android 裝置上 LINE 顯示的聊天
+aletsch --ocr off            # 只用畫面樹，不截圖
+aletsch --ocr http://host:port   # 截圖交給辨識服務
 ```
 
-Ctrl-C ends the run and keeps what was read.
+按 Ctrl-C 會停止並保留已讀到的部分。
 
-### With a window
+### 視窗版
 
-Built with `--features gui`, `aletsch gui` opens a small window instead: Start, Stop, how far
-the run is, and what it came to. The options above work with it too
-(`aletsch gui -o ~/backups`).
+用 `--features gui` 建置後，`aletsch gui` 會開一個小視窗：開始、停止、進度、結果。上面的選項一樣能用（`aletsch gui -o ~/backups`）。
 
-It writes two files named after the chat:
+### 輸出
 
-* `[LINE] <title>.txt` — the chat in the format LINE's own "export chat" writes, which other
-  tools read.
-* `[LINE] <title>.json` — the same with, for each message, how far the picture agreed, and for
-  the whole chat whether its beginning was reached and how often two screens could not be
-  joined (messages may be missing there).
+以聊天名稱命名的兩個檔案：
 
-### What it needs
+* `[LINE] <名稱>.txt`：LINE 自己「匯出聊天」的格式，其他工具讀得懂。
+* `[LINE] <名稱>.json`：同樣的內容，外加每則訊息與截圖相符的程度，以及整個聊天是否讀到開頭、有幾處前後畫面接不上（那裡可能少了訊息）。
 
-* **macOS**: allow the terminal under System Settings → Privacy & Security → *Accessibility*
-  (to read LINE) and *Screen & System Audio Recording* (for the pictures). The screen must
-  not be locked.
-* **Windows**: LINE's window open (it may be behind other windows, not closed to the
-  notification area).
-* **Android**: `adb` on the path, USB debugging allowed, the chat open on the phone.
+### 需要什麼
 
-## Limits
+* **macOS**：在「系統設定 → 隱私權與安全性」裡允許終端機使用*輔助使用*（讀 LINE）與*螢幕與系統錄音*（截圖）。螢幕不能是鎖定狀態。
+* **Windows**：LINE 的視窗要開著（可以在其他視窗後面，但不能收到通知區域）。
+* **Android**：`adb` 在路徑裡、已允許 USB 偵錯、手機上開著要備份的聊天。
 
-* LINE only holds what it has fetched; a chat is read as far back as LINE gives it.
-* A message of several photos is one row on the screen; it is written as LINE describes it.
-* What the text recognition misreads lowers `seen` for a message that is in fact right; the
-  number says where to look, not what is wrong.
-* A new version of LINE can change what its screen tells. aletsch is published as it is and
-  is not developed further.
+## 限制
 
-## Build
+* LINE 載入多少就只能讀多少；聊天能往回讀到 LINE 給的最前面。
+* 一次傳多張照片的訊息在畫面上是一列，會照 LINE 的描述寫下來。
+* 辨識看錯字會拉低一則其實正確的訊息的 `seen`；這個數字告訴你該看哪裡，不是告訴你哪裡錯。
+* LINE 改版後，畫面說的東西可能會變。aletsch 以現在的樣子發佈，不再繼續開發。
+
+## 建置
 
 ```
-cargo build --release                  # the command line
-cargo build --release --features gui   # with the window (GPUI)
+cargo build --release                  # 命令列
+cargo build --release --features gui   # 含視窗（GPUI）
 ```
 
-`assets/make_demo.py` draws the animated demo above; `site/` is the web page.
+`assets/make_demo.py` 產生上面的示範動畫；`site/` 是網頁。`android-helper/` 是放到 Android 裝置上快速讀取畫面的小程式，附原始碼與建置方式。
 
-`android-helper/` holds the small program that is put on an Android device to read its screen
-quickly, with its source and how to build it.
+## 授權
 
-## Licence
-
-MIT.
+MIT。與 LINE 及其公司無關；LINE 是其所有者的商標。

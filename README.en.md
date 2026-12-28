@@ -1,0 +1,106 @@
+<img src="assets/logo.svg" width="76" align="left" alt="aletsch">
+
+**aletsch** backs up the **text** of one LINE chat: the one LINE is showing.<br>
+[aletsch.frakw.work](https://aletsch.frakw.work) · [中文](README.md)
+
+<br clear="left">
+
+<p align="center"><img src="assets/demo.svg" alt="aletsch reads a chat: it moves the chat back, takes the rows from the UI tree, reads the picture of the screen, lays the two on each other, and writes the transcript" width="100%"></p>
+
+<p align="center"><sub>The chat in the demo is made up. One look at the screen, five things:
+move back → read the UI tree → read the picture → lay them together → write.</sub></p>
+
+Open the chat in LINE, run `aletsch`, and leave LINE alone until it is done. aletsch moves
+the chat back to its beginning a part of a screen at a time, reads each screen, and joins what
+it saw into one transcript. Nothing is typed, sent or changed in LINE, and nothing leaves your
+computer.
+
+Photos, videos, stickers and files are **not** backed up: only what LINE writes in their
+place ("Photo", a file's name).
+
+## How it reads
+
+Two ways at once, each making up for the other:
+
+* **The app's own description of its screen** (the accessibility tree a screen reader uses):
+  exact text, who wrote it, when.
+* **A picture of the screen, read by text recognition**: what the app actually drew.
+
+On a Mac and on Windows the description is what is kept, and each message is laid against
+the picture: the JSON says for every message how much of it the picture showed too (`seen`,
+0–100), so a message the app described wrongly stands out. On Android the app tells where
+each message is and the picture tells what it says.
+
+| | reads | recognition | shown while it runs |
+|---|---|---|---|
+| macOS | LINE for Mac, through Accessibility | Vision (built in) | a small panel beside the chat |
+| Windows 10/11 | LINE for Windows, through UI Automation | Windows.Media.Ocr (built in) | a cover over LINE's window with a Stop button |
+| Android | LINE on a device reached with `adb` | a recognition service (`--ocr http://…`) | nothing on the phone; progress in the terminal |
+
+### The recognition model
+
+On a Mac and on Windows the text recognition the system brings along is used. For chat
+screens there is a model tuned for exactly this: **PPOCRv6_Line**, a PP-OCRv6 recognizer
+fine-tuned on LINE's screens. Run it as a service and point aletsch at it with
+`--ocr http://host:port`; on Android it is the recognizer to use.
+
+## Use
+
+```
+aletsch                      # the chat LINE shows on this computer, into the current folder
+aletsch -o ~/backups         # into another folder
+aletsch --since 2026-01-01   # only from that day on
+aletsch --android            # the chat LINE shows on the Android device connected with adb
+aletsch --ocr off            # the app's description only, no pictures
+aletsch --ocr http://host:port   # pictures read by a recognition service
+```
+
+Ctrl-C ends the run and keeps what was read.
+
+### With a window
+
+Built with `--features gui`, `aletsch gui` opens a small window instead: Start, Stop, how far
+the run is, and what it came to. The options above work with it too
+(`aletsch gui -o ~/backups`).
+
+It writes two files named after the chat:
+
+* `[LINE] <title>.txt` — the chat in the format LINE's own "export chat" writes, which other
+  tools read.
+* `[LINE] <title>.json` — the same with, for each message, how far the picture agreed, and for
+  the whole chat whether its beginning was reached and how often two screens could not be
+  joined (messages may be missing there).
+
+### What it needs
+
+* **macOS**: allow the terminal under System Settings → Privacy & Security → *Accessibility*
+  (to read LINE) and *Screen & System Audio Recording* (for the pictures). The screen must
+  not be locked.
+* **Windows**: LINE's window open (it may be behind other windows, not closed to the
+  notification area).
+* **Android**: `adb` on the path, USB debugging allowed, the chat open on the phone.
+
+## Limits
+
+* LINE only holds what it has fetched; a chat is read as far back as LINE gives it.
+* A message of several photos is one row on the screen; it is written as LINE describes it.
+* What the text recognition misreads lowers `seen` for a message that is in fact right; the
+  number says where to look, not what is wrong.
+* A new version of LINE can change what its screen tells. aletsch is published as it is and
+  is not developed further.
+
+## Build
+
+```
+cargo build --release                  # the command line
+cargo build --release --features gui   # with the window (GPUI)
+```
+
+`assets/make_demo.py` draws the animated demo above; `site/` is the web page.
+
+`android-helper/` holds the small program that is put on an Android device to read its screen
+quickly, with its source and how to build it.
+
+## Licence
+
+MIT.
