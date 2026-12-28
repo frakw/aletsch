@@ -104,6 +104,27 @@ enum Command {
         #[arg(default_value = "auto")]
         colour: String,
     },
+    /// Save pictures of LINE's window with what the window tells of itself, chat by chat and
+    /// going back in each: what the layout of LINE for Windows is measured on
+    #[cfg(windows)]
+    #[command(hide = true)]
+    Collect {
+        #[arg(long)]
+        to: PathBuf,
+        /// How many chats, from the top of the chat list; none: only the window as it is.
+        #[arg(long, default_value_t = 0)]
+        chats: usize,
+        #[arg(long, default_value_t = 0)]
+        skip: usize,
+        #[arg(long, default_value_t = 20)]
+        screens: usize,
+        /// A chat whose row matches this is left alone (it has something unread).
+        #[arg(long)]
+        unread: Option<String>,
+        /// How many notches of the wheel the list is turned between two pictures.
+        #[arg(long, default_value_t = 2)]
+        notches: usize,
+    },
 }
 
 /// Set when the user asks the run to end (Ctrl-C): what was read is kept.
@@ -309,6 +330,142 @@ fn layout(
     Ok(())
 }
 
+#[cfg(windows)]
+fn told(node: &aletsch::ui::Node) -> serde_json::Value {
+    serde_json::json!({
+        "role": format!("{:?}", node.role),
+        "class": node.native_role,
+        "label": node.label,
+        "frame": [node.frame.x, node.frame.y, node.frame.width, node.frame.height],
+        "children": node.children.iter().map(told).collect::<Vec<_>>(),
+    })
+}
+
+#[cfg(windows)]
+fn collect(
+    to: &std::path::Path,
+    chats: usize,
+    skip: usize,
+    screens: usize,
+    unread: Option<&str>,
+    notches: usize,
+) -> Result<()> {
+    use aletsch::line::Window;
+    use aletsch::ui::Screen;
+    use std::time::Duration;
+    let unread = unread.map(regex::Regex::new).transpose()?;
+    let mut line = aletsch::windows::WinLine::connect()?;
+    std::fs::create_dir_all(to)?;
+    let save = |line: &mut aletsch::windows::WinLine,
+                name: &std::path::Path|
+     -> Result<(Vec<u8>, Option<aletsch::ui::Frame>)> {
+        let root = line.read()?;
+        let (png, frame) = line.window_png()?;
+        let window = Window::of(&root);
+        let list = |n: Option<&aletsch::ui::Node>| {
+            n.map(|n| vec![n.frame.x, n.frame.y, n.frame.width, n.frame.height])
+        };
+        // What the rows in view offer to be acted on with.
+        let offered: Vec<_> = window
+            .message_list
+            .map(|l| {
+                l.children
+                    .iter()
+                    .filter(|r| r.frame.bottom() > l.frame.y && r.frame.y < l.frame.bottom())
+                    .map(|r| serde_json::json!({"y": r.frame.y, "patterns": line.patterns(r.handle)}))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let tree = serde_json::json!({
+            "window": [frame.x, frame.y, frame.width, frame.height],
+            "chat_list": list(window.chat_list),
+            "message_list": list(window.message_list),
+            "title": window.title,
+            "offered": offered,
+            "root": told(&root),
+        });
+        std::fs::write(name.with_extension("json"), serde_json::to_vec(&tree)?)?;
+        std::fs::write(name.with_extension("png"), &png)?;
+        Ok((png, window.message_list.map(|n| n.frame)))
+    };
+    save(&mut line, &to.join("window"))?;
+    let mut done = 0;
+    for index in skip.. {
+        if done >= chats {
+            break;
+        }
+        let root = line.read()?;
+        let Some(chat_list) = Window::of(&root).chat_list.map(|n| n.frame) else {
+            anyhow::bail!("no chat list");
+        };
+        let rows = line.rows_in_view(chat_list)?;
+        let Some(row) = rows.get(index) else {
+            break;
+        };
+        let label = row.text().to_string();
+        if unread.as_ref().is_some_and(|u| u.is_match(&label)) {
+            eprintln!("chat {index}: left alone, by what its row tells");
+            continue;
+        }
+        line.show(row.handle)?;
+        std::thread::sleep(Duration::from_millis(500));
+        // Read again: where the row is now, and what lies over the list.
+        let root = line.read()?;
+        let rows = line.rows_in_view(chat_list)?;
+        let Some(row) = rows.get(index).filter(|r| r.text() == label) else {
+            eprintln!("chat {index}: the list changed, left alone");
+            continue;
+        };
+        let over = root
+            .walk()
+            .into_iter()
+            .find(|n| {
+                n.role == aletsch::ui::Role::Button
+                    && (n.frame.width - 60.0).abs() < 2.0
+                    && (n.frame.height - 60.0).abs() < 2.0
+                    && n.frame.x > chat_list.x
+                    && n.frame.x < chat_list.x + chat_list.width
+            })
+            .map(|n| n.frame);
+        // Under the time at the right of a row is where the number of unread messages is.
+        let mark = aletsch::ui::Frame {
+            x: row.frame.x + row.frame.width - 58.0,
+            y: row.frame.y + 32.0,
+            width: 48.0,
+            height: row.frame.height - 42.0,
+        };
+        let (drawn, all) = line.drawn_over(mark, over)?;
+        if all < 600 || drawn * 50 > all {
+            eprintln!(
+                "chat {index}: left alone, its row is not plain at the right ({drawn}/{all})"
+            );
+            continue;
+        }
+        line.press(row.handle)?;
+        std::thread::sleep(Duration::from_millis(1800));
+        let folder = to.join(format!("c{index:02}"));
+        std::fs::create_dir_all(&folder)?;
+        let mut before = Vec::new();
+        let mut same = 0;
+        for screen in 0..screens {
+            let (png, list) = save(&mut line, &folder.join(format!("s{screen:02}")))?;
+            same = if png == before { same + 1 } else { 0 };
+            if same >= 2 {
+                break;
+            }
+            before = png;
+            let Some(list) = list else {
+                break;
+            };
+            line.scroll(list, notches as f64 * 100.0 - 1.0)?;
+            std::thread::sleep(Duration::from_millis(800));
+        }
+        eprintln!("chat {index}: done");
+        done += 1;
+    }
+    Ok(())
+}
+
 fn main() {
     let cli = Cli::parse();
     if let Some(colour) = &cli.plain_background
@@ -336,6 +493,15 @@ fn main() {
             wallpaper_from,
             moved_from.as_deref(),
         ),
+        #[cfg(windows)]
+        Some(Command::Collect {
+            ref to,
+            chats,
+            skip,
+            screens,
+            ref unread,
+            notches,
+        }) => collect(to, chats, skip, screens, unread.as_deref(), notches),
         #[cfg(feature = "gui")]
         Some(Command::Gui) => {
             gui::run(settings(&cli));

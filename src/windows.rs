@@ -283,6 +283,82 @@ impl WinLine {
     }
 }
 
+impl WinLine {
+    /// The whole window as a PNG file with each of its points as it is, and where it is on
+    /// the screen: for collecting pictures to measure LINE's layout on.
+    pub fn window_png(&mut self) -> Result<(Vec<u8>, Frame)> {
+        self.show_behind();
+        let picture = crate::winocr::picture_at(self.hwnd, 1)?;
+        let frame = Frame {
+            x: f64::from(picture.place.left),
+            y: f64::from(picture.place.top),
+            width: f64::from(picture.width),
+            height: f64::from(picture.height),
+        };
+        Ok((picture.part(frame)?.png, frame))
+    }
+
+    /// Which ways of acting an element of the latest reading offers, by their numbers.
+    pub fn patterns(&self, handle: usize) -> Vec<i32> {
+        let Ok(element) = self.element(handle) else {
+            return Vec::new();
+        };
+        // SAFETY: as in `connect`.
+        (10000..10035)
+            .filter(|id| unsafe {
+                element
+                    .GetCurrentPattern(windows::Win32::UI::Accessibility::UIA_PATTERN_ID(*id))
+                    .is_ok_and(|p| !windows::core::Interface::as_raw(&p).is_null())
+            })
+            .collect()
+    }
+
+    /// Move the list an element is in until the element is in view.
+    pub fn show(&mut self, handle: usize) -> Result<bool> {
+        self.bring_into_view(handle)
+    }
+
+    /// Whether a part of the window is drawn in one colour, but for where `but` lies over it:
+    /// the share of its points that are not of its commonest colour.
+    pub fn drawn_over(&mut self, part: Frame, but: Option<Frame>) -> Result<(usize, usize)> {
+        let picture = crate::winocr::picture_at(self.hwnd, 1)?;
+        let (left, top) = (f64::from(picture.place.left), f64::from(picture.place.top));
+        let mut counts = std::collections::HashMap::new();
+        let mut all = 0;
+        for y in part.y as i64..part.bottom() as i64 {
+            for x in part.x as i64..(part.x + part.width) as i64 {
+                let (fx, fy) = (x as f64, y as f64);
+                if but.is_some_and(|b| {
+                    fx >= b.x - 2.0
+                        && fx < b.x + b.width + 2.0
+                        && fy >= b.y - 2.0
+                        && fy < b.bottom() + 2.0
+                }) {
+                    continue;
+                }
+                let (px, py) = (x - left as i64, y - top as i64);
+                if px < 0
+                    || py < 0
+                    || px >= i64::from(picture.width)
+                    || py >= i64::from(picture.height)
+                {
+                    continue;
+                }
+                let at = (py as usize * picture.width as usize + px as usize) * 4;
+                let colour = (
+                    picture.points[at],
+                    picture.points[at + 1],
+                    picture.points[at + 2],
+                );
+                *counts.entry(colour).or_insert(0usize) += 1;
+                all += 1;
+            }
+        }
+        let most = counts.values().copied().max().unwrap_or(0);
+        Ok((all - most, all))
+    }
+}
+
 impl Screen for WinLine {
     fn begin(&mut self) -> Result<()> {
         if self.front.is_none() {
