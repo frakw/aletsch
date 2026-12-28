@@ -632,6 +632,9 @@ pub struct Part {
     pub under: bool,
     /// How much of the box is drawn on: a photo fills it, a sticker does not.
     pub solid: f64,
+    /// Stands free of the edge its side begins at (a sticker): its box is what is drawn of
+    /// it, and the box LINE gives it, which its time and its sender stand by, is not seen.
+    pub loose: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, PartialEq)]
@@ -662,6 +665,9 @@ pub enum Ground {
     Bare,
 }
 
+/// What is written where the chat holds something that was not made out.
+pub const UNREAD: &str = "[未能讀出的內容]";
+
 #[derive(Debug, Clone, serde::Serialize, PartialEq)]
 pub enum Found {
     /// What stands in the middle between messages: a day, or a notice.
@@ -671,11 +677,17 @@ pub enum Found {
         ground: Ground,
     },
     Message(Message),
+    /// Something drawn in the list that is none of the above as far as could be told: it is
+    /// said to be there, not passed over.
+    Unread {
+        frame: Rect,
+    },
 }
 
 impl Found {
     pub fn frame(&self) -> Rect {
         match self {
+            Found::Unread { frame } => *frame,
             Found::Label { frame, .. } => *frame,
             Found::Message(message) => message.frame,
         }
@@ -1078,6 +1090,7 @@ impl Layout {
                             text_from,
                             under: false,
                             solid: 1.0,
+                            loose: false,
                         },
                     ));
                 }
@@ -1093,8 +1106,11 @@ impl Layout {
             }
         }
         let from = free_from.max(top);
+        // The bar that shows how far the list is scrolled stands over the right edge while
+        // the list moves and a while after: it is not what joins one thing to the next.
+        let clear_of_bar = right_edge.saturating_sub(px(8.0));
         let rows = runs(
-            (from..bottom).map(|y| rest.row_any(y, beside, width)),
+            (from..bottom).map(|y| rest.row_any(y, beside, clear_of_bar)),
             px(12.0),
         );
         for (y0, y1) in rows {
@@ -1106,14 +1122,44 @@ impl Layout {
             let Some((first, last)) = across.first().zip(across.last()) else {
                 continue;
             };
+            let mut loose = false;
             let (side, (x0, x1)) = if (first.0 + beside).abs_diff(left_edge) <= px(4.0) {
                 (Side::Left, (first.0 + beside, first.1 + beside))
             } else if (last.1 + beside).abs_diff(right_edge) <= px(4.0) {
                 (Side::Right, (last.0 + beside, last.1 + beside))
             } else {
-                continue;
+                // A sticker has nothing around it, and what is drawn of it begins somewhere
+                // inside its box: the widest thing of these rows, nearer to one side, and not
+                // in the middle, where the words of a label stand. Only where the wallpaper
+                // is of one colour is what is drawn known well enough for that.
+                let widest = across
+                    .iter()
+                    .copied()
+                    .filter(|(a, b)| b - a >= px(100.0))
+                    .max_by_key(|(a, b)| b - a);
+                let Some((a, b)) = widest.filter(|_| model.is_none()) else {
+                    continue;
+                };
+                let (x0, x1) = (a + beside, b + beside);
+                let middle = (x0 + x1) / 2;
+                loose = true;
+                if middle.abs_diff(width / 2) * 10 < width {
+                    continue;
+                } else if middle < width / 2 && x0 <= left_edge + width / 4 {
+                    (Side::Left, (x0, x1))
+                } else if middle > width / 2
+                    && x1 <= right_edge + px(4.0)
+                    && x1 + width / 4 >= right_edge
+                {
+                    (Side::Right, (x0, x1))
+                } else {
+                    continue;
+                }
             };
-            let mut down = runs((y0..y1).map(|y| rest.row_any(y, x0, x1)), px(6.0));
+            let mut down = runs(
+                (y0..y1).map(|y| rest.row_any(y, x0, x1.min(clear_of_bar).max(x0))),
+                px(6.0),
+            );
             // A name over it is not part of it.
             if side == Side::Left
                 && down.len() >= 2
@@ -1143,6 +1189,7 @@ impl Layout {
                     text_from: frame.y0,
                     under: false,
                     solid: drawn.share(frame),
+                    loose,
                 },
             ));
         }
@@ -1171,55 +1218,138 @@ impl Layout {
         });
         // The time stands beside the foot of a part, outside it; over the time of a message
         // of one's own, how many have read it.
-        let beside_foot = |side: Side, part: Rect| {
-            let foot = part.y1.saturating_sub(px(11.0));
-            let rows = (foot.saturating_sub(px(34.0)), foot + px(3.0));
-            let (x0, x1) = match side {
-                Side::Left => (part.x1 + px(9.0), part.x1 + px(138.0)),
-                Side::Right => (
-                    part.x0.saturating_sub(px(138.0)),
-                    part.x0.saturating_sub(px(9.0)),
-                ),
-            };
+        let beside_foot = |side: Side, part: &Part| {
             let tall = |found: &Rect| found.height() >= px(10.0);
-            let time = drawn
-                .marked_box(Rect {
-                    x0,
-                    y0: rows.0,
-                    x1,
-                    y1: rows.1,
-                })
-                .filter(tall)?;
-            let read = (side == Side::Right)
-                .then(|| {
-                    drawn.marked_box(Rect {
+            let strict = || {
+                let part = part.frame;
+                let foot = part.y1.saturating_sub(px(11.0));
+                let rows = (foot.saturating_sub(px(34.0)), foot + px(3.0));
+                let (x0, x1) = match side {
+                    Side::Left => (part.x1 + px(9.0), part.x1 + px(138.0)),
+                    Side::Right => (
+                        part.x0.saturating_sub(px(138.0)),
+                        part.x0.saturating_sub(px(9.0)),
+                    ),
+                };
+                let time = drawn
+                    .marked_box(Rect {
                         x0,
-                        y0: rows.0.saturating_sub(px(36.0)),
+                        y0: rows.0,
                         x1,
-                        y1: rows.0,
+                        y1: rows.1,
                     })
-                })
-                .flatten()
-                .filter(tall);
-            Some((time, read))
+                    .filter(tall)?;
+                let read = (side == Side::Right)
+                    .then(|| {
+                        drawn.marked_box(Rect {
+                            x0,
+                            y0: rows.0.saturating_sub(px(36.0)),
+                            x1,
+                            y1: rows.0,
+                        })
+                    })
+                    .flatten()
+                    .filter(tall);
+                Some((time, read))
+            };
+            // The time of a sticker stands beside the foot of its box, which is not seen:
+            // somewhere beside the foot of what is drawn or a little under it, the first
+            // line of small writing there that stands alone (over the time of one's own,
+            // how many have read it: then the second).
+            let loose = || {
+                let ink = part.frame;
+                let (x0, x1) = match side {
+                    Side::Left => (ink.x1 + px(4.0), (ink.x1 + px(300.0)).min(width)),
+                    Side::Right => (
+                        ink.x0.saturating_sub(px(300.0)).max(beside),
+                        ink.x0.saturating_sub(px(4.0)),
+                    ),
+                };
+                let (y0, y1) = (
+                    ink.y1.saturating_sub(px(60.0)).max(free_from),
+                    (ink.y1 + px(110.0)).min(bottom),
+                );
+                if x1 <= x0 || y1 <= y0 {
+                    return None;
+                }
+                let lines: Vec<Option<Rect>> = runs((y0..y1).map(|y| rest.row_any(y, x0, x1)), 1)
+                    .into_iter()
+                    .map(|(a, b)| {
+                        let small = (px(10.0)..=px(34.0)).contains(&(b - a));
+                        rest.marked_box(Rect {
+                            x0,
+                            y0: y0 + a,
+                            x1,
+                            y1: y0 + b,
+                        })
+                        .filter(|line| {
+                            small
+                                && line.x0 > x0 + 2
+                                && line.x1 + 2 < x1
+                                && line.width() <= px(138.0)
+                        })
+                    })
+                    .collect();
+                let first = lines.iter().position(Option::is_some)?;
+                let under =
+                    lines.get(first + 1).copied().flatten().filter(|next| {
+                        lines[first].is_some_and(|line| next.y0 <= line.y1 + px(16.0))
+                    });
+                match under {
+                    Some(time) => Some((time, lines[first])),
+                    None => Some((lines[first]?, None)),
+                }
+            };
+            if part.loose {
+                return loose();
+            }
+            strict().or_else(|| if part.text { None } else { loose() })
         };
         // The parts of one message stand right under each other. A part with no time beside
         // it is not the last of its message: what follows closely on its side belongs to it.
         parts.sort_by_key(|(_, part)| part.frame.y0);
         type Timed = (Part, Option<(Rect, Option<Rect>)>);
         let mut groups: Vec<(Side, Vec<Timed>)> = Vec::new();
-        for (side, part) in parts {
-            let timed = beside_foot(side, part.frame);
-            match groups.last_mut() {
-                Some((before, group))
-                    if *before == side
-                        && group.last().is_some_and(|(last, time)| {
-                            let _ = time;
-                            let room = 16.0;
-                            part.frame.y0 + 2 >= last.frame.y1
-                                && part.frame.y0 <= last.frame.y1 + px(room)
-                        }) =>
-                {
+        for (side, mut part) in parts {
+            let timed = beside_foot(side, &part);
+            let joins = groups
+                .last()
+                .filter(|(before, _)| *before == side)
+                .and_then(|(_, group)| {
+                    let (last, time) = group.last()?;
+                    // Parts of one side that reach into each other are one thing drawn.
+                    let gap = (part.frame.y0 + 2).saturating_sub(last.frame.y1);
+                    if gap <= px(16.0) + 2 {
+                        return Some(false);
+                    }
+                    // A message never stands without its time. So where a text has none
+                    // beside it and something stands as near under it as the next message
+                    // would, the two are one message: an address and the card of what lies
+                    // behind it, whose foot the time stands beside. Only the text is what
+                    // the message says.
+                    let near = gap <= px(26.0) + 2 && !last.loose && !part.loose;
+                    let one = last.text && time.is_none() && (model.is_none() || !part.text);
+                    (near && one).then_some(true)
+                });
+            match (joins, groups.last_mut()) {
+                (Some(hangs), Some((_, group))) => {
+                    // The time of a message stands beside the widest of its parts, at the
+                    // foot of the last one.
+                    let (x0, x1) = group
+                        .iter()
+                        .fold((part.frame.x0, part.frame.x1), |(x0, x1), (other, _)| {
+                            (x0.min(other.frame.x0), x1.max(other.frame.x1))
+                        });
+                    let wide = Part {
+                        frame: Rect {
+                            x0,
+                            x1,
+                            ..part.frame
+                        },
+                        ..part.clone()
+                    };
+                    let timed = beside_foot(side, &wide).or(timed);
+                    part.under = hangs || group.iter().any(|(other, _)| other.under);
                     group.push((part, timed))
                 }
                 _ => groups.push((side, vec![(part, timed)])),
@@ -1266,16 +1396,24 @@ impl Layout {
                 // On a wallpaper with a picture what is seen of a time is not the same in
                 // every look, and it is read the same only from the same box.
                 message.time = if model.is_some() {
-                    beside(part.frame)
+                    beside(Rect {
+                        x0: frame.x0,
+                        x1: frame.x1,
+                        ..part.frame
+                    })
                 } else {
                     Some(time)
                 };
-                message.time_sure = true;
+                message.time_sure = !part.loose;
                 message.read = read;
             } else if let Some((part, _)) = group.last() {
                 // Nothing was seen beside it (on a wallpaper with a picture, what is drawn
                 // is not always told): where the time of the last part would stand.
-                message.time = beside(part.frame);
+                message.time = beside(Rect {
+                    x0: frame.x0,
+                    x1: frame.x1,
+                    ..part.frame
+                });
             }
             let mut group: Vec<Part> = group.into_iter().map(|(part, _)| part).collect();
             if let Some(last) = last {
@@ -1312,7 +1450,48 @@ impl Layout {
                     differ >= 18
                 };
                 message.avatar = drawn.share(face) > 0.5 || (model.is_some() && rimmed());
-                if message.avatar {
+                if group[0].loose {
+                    // Over a sticker the name stands by the box that is not seen: the
+                    // lowest line of writing above what is drawn, beginning over its left
+                    // edge, with a face beside it.
+                    let band = Rect {
+                        x0: px(110.0),
+                        y0: frame.y0.saturating_sub(px(150.0)).max(free_from),
+                        x1: width * 8 / 10,
+                        y1: frame.y0.saturating_sub(2),
+                    };
+                    let line = runs(
+                        (band.y0..band.y1).map(|y| rest.row_any(y, band.x0, band.x0 + px(60.0))),
+                        2,
+                    )
+                    .into_iter()
+                    .rev()
+                    .find(|(a, b)| (px(12.0)..=px(40.0)).contains(&(b - a)));
+                    message.sender = line.and_then(|(a, b)| {
+                        let rows = Rect {
+                            y0: band.y0 + a,
+                            y1: band.y0 + b,
+                            ..band
+                        };
+                        let across = runs(
+                            (rows.x0..rows.x1).map(|x| rest.column_any(x, rows.y0, rows.y1)),
+                            px(30.0),
+                        );
+                        let (begins, ends) = *across.first()?;
+                        let beside = Rect {
+                            x0: px(25.0),
+                            y0: rows.y0.saturating_sub(px(12.0)),
+                            x1: px(96.0),
+                            y1: rows.y1 + px(30.0),
+                        };
+                        (begins <= px(24.0) && drawn.share(beside) > 0.5).then_some(Rect {
+                            x0: rows.x0 + begins,
+                            x1: rows.x0 + ends,
+                            ..rows
+                        })
+                    });
+                    message.avatar = message.sender.is_some() || message.avatar;
+                } else if message.avatar {
                     let band = Rect {
                         x0: px(110.0),
                         y0: frame.y0.saturating_sub(px(55.0)),
@@ -1412,10 +1591,23 @@ impl Layout {
                 let Some(words) = loose.marked_box(band) else {
                     continue;
                 };
+                // A notice may be nearly as wide as the screen: where its words run on past
+                // the middle part, its ends are looked for further out.
+                let (far_low, far_high) = (width * 3 / 100, width * 97 / 100);
+                let cut = words.x0 <= low + 2 || words.x1 + 2 >= high;
+                let wide = loose.marked_box(Rect {
+                    x0: far_low,
+                    x1: far_high,
+                    ..band
+                });
+                let words = match wide {
+                    Some(wide) if cut => wide,
+                    _ => words,
+                };
                 let middle = (words.x0 + words.x1) / 2;
                 if middle.abs_diff(width / 2) * 25 < width
-                    && words.x0 > low + 2
-                    && words.x1 + 2 < high
+                    && !(cut && (words.x0 <= far_low + 2 || words.x1 + 2 >= far_high))
+                    && (cut || (words.x0 > low + 2 && words.x1 + 2 < high))
                     && words.width() >= px(40.0)
                     && (px(16.0)..=px(220.0)).contains(&words.height())
                     && loose.share(words) >= 0.08
@@ -1449,7 +1641,11 @@ impl Layout {
                     y1: y + SQUARE,
                 };
                 let mut mark = 0u64;
-                if rest.share(square) > 0.25 {
+                // What LINE lets stand a while after the list has moved (the day floating
+                // under the top of the list, the bar at the right edge) stays in its place
+                // as a wallpaper would, and is none.
+                let fades = y < from + px(FLOATS) || x + SQUARE + px(34.0) > width;
+                if !fades && rest.share(square) > 0.25 {
                     mark = 0xcbf2_9ce4_8422_2325;
                     for row in y..y + SQUARE {
                         let at = (row * width + x) * 3;
@@ -1486,7 +1682,7 @@ impl Layout {
             .map(Found::frame)
             .collect();
         found.retain(|one| match one {
-            Found::Message(_) => true,
+            Found::Message(_) | Found::Unread { .. } => true,
             Found::Label { frame, .. } => !messages.iter().any(|message| {
                 let middle = (frame.y0 + frame.y1) / 2;
                 message.y0 < middle
@@ -1495,6 +1691,33 @@ impl Layout {
                     && (frame.x0 + frame.x1) / 2 < message.x1
             }),
         });
+        // On a wallpaper of one colour, what is drawn large and belongs to nothing found is
+        // something the chat holds and this did not make out (a card as wide as the screen,
+        // a sticker not told from its ground): it is kept as that, whole ones only.
+        if model.is_none() && plain >= 0.95 {
+            let (x0, x1) = (px(30.0), width.saturating_sub(px(30.0)));
+            let drawn_at = |y: usize| rest.row(y, x0, x1).iter().filter(|bit| **bit).count();
+            for (a, b) in runs((from..bottom).map(|y| drawn_at(y) >= px(40.0)), px(12.0)) {
+                let (y0, y1) = (from + a, from + b);
+                let wide = (y0..y1).map(drawn_at).max().unwrap_or(0);
+                if y1 - y0 < px(60.0)
+                    || wide < px(100.0)
+                    || y0 <= from.max(free_from) + px(4.0)
+                    || y1 + px(12.0) >= bottom
+                {
+                    continue;
+                }
+                if let Some(frame) = rest.marked_box(Rect { x0, y0, x1, y1 }) {
+                    found.retain(|one| match one {
+                        Found::Label { frame: label, .. } => {
+                            label.y1 <= frame.y0 || label.y0 >= frame.y1
+                        }
+                        _ => true,
+                    });
+                    found.push(Found::Unread { frame });
+                }
+            }
+        }
         found.sort_by_key(|one| one.frame().y0);
         Self {
             stray,
@@ -1662,7 +1885,23 @@ fn wide(ch: char) -> bool {
 /// The lines of a message as one text. A line that ends well before the right edge of the
 /// widest one was ended by the writer: a line break follows it. Any other was only wrapped
 /// by the screen: wrapped lines of Chinese have nothing between them, those of words a space.
-pub fn joined(lines: &[(Rect, String)]) -> String {
+/// Whether a line says a time of day and nothing else.
+fn only_a_clock(line: &str) -> bool {
+    let line = line.trim().replace(['：', '.', ';'], ":");
+    match line.split_once(':') {
+        Some((hours, minutes)) => {
+            (1..=2).contains(&hours.len())
+                && minutes.len() == 2
+                && hours
+                    .chars()
+                    .chain(minutes.chars())
+                    .all(|c| c.is_ascii_digit())
+        }
+        None => false,
+    }
+}
+
+pub fn joined(lines: &[(Rect, String)], wrapped: bool) -> String {
     const CLOSING: &str = "./?&=_#%:;,)!]}";
     let lines: Vec<(Rect, &str)> = lines
         .iter()
@@ -1675,7 +1914,7 @@ pub fn joined(lines: &[(Rect, String)]) -> String {
     for (at, line) in lines {
         if let Some(before) = before {
             let (last, first) = (text.chars().last(), line.chars().next());
-            if (right - before.x1) as f64 > before.height() as f64 * 1.5 {
+            if !wrapped || (right - before.x1) as f64 > before.height() as f64 * 1.5 {
                 text.push('\n');
             } else if let Some((last, first)) = last.zip(first)
                 && !(wide(last) || wide(first) || CLOSING.contains(first))
@@ -1702,6 +1941,9 @@ const LIST: &str = "chathistory_message_list";
 /// How long a screen that keeps moving is waited for. The effects LINE plays over a chat
 /// last a few seconds; a picture that never stops moving is taken as it is after this.
 const STILL_WITHIN: Duration = Duration::from_secs(9);
+/// How far under the top of the list the day may float that LINE shows while the list moves
+/// and a while after, in the units bubbles are measured in.
+const FLOATS: f64 = 76.0;
 
 /// LINE on an Android device, read from pictures of its screen alone.
 pub struct SightPhone {
@@ -1716,7 +1958,11 @@ pub struct SightPhone {
     /// How far the lines of the chat are apart, measured on texts of several lines.
     pitch: Option<f64>,
     /// The latest picture, as long as nothing was done to the screen since.
-    latest: Option<(Instant, Vec<u8>)>,
+    latest: Option<(Instant, Picture)>,
+    /// What each row of the list showed in the look before, as a number (see [`marks`]),
+    /// and how far the list had moved between that look and the latest, told by them.
+    marks: Vec<u64>,
+    moved: Option<f64>,
     /// What strayed in the look before, and in how many looks in a row much of it stood in
     /// the same place though the list had moved.
     strays: Vec<u64>,
@@ -1728,6 +1974,10 @@ pub struct SightPhone {
     /// The rows of the screen the list is in, once known: what moves elsewhere (an
     /// advertisement over the list) is not waited for.
     list_rows: Option<(usize, usize)>,
+    /// Whether the latest picture was taken while the day LINE shows over the top of a list
+    /// that has just moved may still have stood there: what begins under it is left for
+    /// the next look.
+    early: bool,
     /// How many looks were taken, and how long taking the pictures and reading them took.
     looks: usize,
     picturing: Duration,
@@ -1744,11 +1994,14 @@ impl SightPhone {
             lowest: 0,
             pitch: None,
             latest: None,
+            marks: Vec::new(),
+            moved: None,
             strays: Vec::new(),
             fixed: 0,
             judged: false,
             wallpaper: None,
             list_rows: None,
+            early: false,
             looks: 0,
             picturing: Duration::ZERO,
             reading: Duration::ZERO,
@@ -1771,24 +2024,34 @@ impl SightPhone {
     /// A picture of the screen once it stands still: the same twice in a row. What moves
     /// (a sticker, the effect LINE plays over the chat for a greeting) hides what is under
     /// it, so it is waited for, but not without end: see [`STILL_WITHIN`].
-    fn still(&mut self) -> Result<Vec<u8>> {
-        if let Some((at, png)) = self.latest.take()
+    fn still(&mut self) -> Result<Picture> {
+        if let Some((at, picture)) = self.latest.take()
             && at.elapsed() < Duration::from_millis(300)
         {
-            return Ok(png);
+            return Ok(picture);
         }
         let began = Instant::now();
-        let mut before = self.phone.screenshot()?;
+        self.early = false;
+        let mut before = self.phone.picture()?;
+        let mut taken = 1;
         while began.elapsed() < STILL_WITHIN {
-            std::thread::sleep(Duration::from_millis(120));
-            let now = self.phone.screenshot()?;
-            if now == before || self.same_list(&now, &before) {
+            std::thread::sleep(Duration::from_millis(80));
+            let now = self.phone.picture()?;
+            taken += 1;
+            if let Some(all) = self.same_list(&now, &before) {
+                self.early = !all;
                 break;
             }
             before = now;
         }
-        if began.elapsed() >= STILL_WITHIN && std::env::var_os("ALETSCH_TRACE").is_some() {
-            eprintln!("sight: the screen kept moving");
+        if std::env::var_os("ALETSCH_TRACE").is_some() {
+            if began.elapsed() >= STILL_WITHIN {
+                eprintln!("sight: the screen kept moving");
+            }
+            eprintln!(
+                "sight: still after {taken} pictures, {} ms",
+                began.elapsed().as_millis()
+            );
         }
         self.picturing += began.elapsed();
         Ok(before)
@@ -1809,8 +2072,7 @@ impl SightPhone {
         let mut wall = [0; 3];
         let mut pitches: Vec<f64> = Vec::new();
         for look in 0..LEARNT_FROM.0 {
-            let png = self.still()?;
-            let picture = Picture::decode(&png)?;
+            let picture = self.still()?;
             let flat = Layout::of(&picture, metrics, None);
             wall = flat.wall;
             // How far the lines of a text are apart, where texts of several lines are seen.
@@ -1856,6 +2118,9 @@ impl SightPhone {
             self.latest = None;
             self.phone.scroll(list, -list.height)?;
         }
+        // What the list showed before it was moved about says nothing of the look to come.
+        self.marks.clear();
+        self.moved = None;
         if self.pitch.is_none() && pitches.len() >= 3 {
             pitches.sort_by(f64::total_cmp);
             self.pitch = Some(pitches[pitches.len() / 2].round());
@@ -1893,22 +2158,33 @@ impl SightPhone {
         Ok(())
     }
 
-    /// Whether two pictures show the same where the list is.
-    fn same_list(&self, one: &[u8], other: &[u8]) -> bool {
-        let Some((from, to)) = self.list_rows else {
-            return false;
+    /// Whether two pictures show the same where the list is (everywhere, as long as it is
+    /// not known where the list is): `Some(true)` if so. `Some(false)` if they differ only
+    /// where LINE lets things fade for seconds after the list has moved and nothing of the
+    /// chat is told: the strip under the top of the list, where the day floats, and the
+    /// bar at the right edge that shows how far the list is scrolled.
+    fn same_list(&self, one: &Picture, other: &Picture) -> Option<bool> {
+        if one.width != other.width || one.height != other.height {
+            return None;
+        }
+        let width = one.width as usize * 3;
+        let (from, to) = self.list_rows.unwrap_or((0, one.height as usize));
+        if one.pixels.get(from * width..to * width)?
+            == other.pixels.get(from * width..to * width)?
+        {
+            return Some(true);
+        }
+        let (Some(metrics), Some(_)) = (self.metrics, self.list_rows) else {
+            return None;
         };
-        let (Ok(one), Ok(other)) = (Picture::decode(one), Picture::decode(other)) else {
-            return false;
-        };
-        let rows = |picture: &Picture| {
-            let width = picture.width as usize * 3;
-            picture
-                .pixels
-                .get(from * width..to * width)
-                .map(<[u8]>::to_vec)
-        };
-        one.width == other.width && rows(&one).is_some() && rows(&one) == rows(&other)
+        let px = |length: f64| (length * metrics.density / 420.0).round() as usize;
+        let (under, short) = (from + px(FLOATS), width.checked_sub(px(34.0) * 3)?);
+        (under < to
+            && (under..to).all(|y| {
+                one.pixels.get(y * width..y * width + short)
+                    == other.pixels.get(y * width..y * width + short)
+            }))
+        .then_some(false)
     }
 
     fn node(&mut self, role: Role, id: &str, value: String, at: Rect, children: Vec<Node>) -> Node {
@@ -1941,7 +2217,6 @@ impl SightPhone {
     /// The rows of the list as elements, read from a picture.
     fn rows(
         &mut self,
-        png: &[u8],
         picture: &Picture,
         layout: &Layout,
         wallpaper: Option<&Wallpaper>,
@@ -1957,7 +2232,7 @@ impl SightPhone {
             .iter()
             .filter_map(|one| match one {
                 Found::Message(message) => Some(message),
-                Found::Label { .. } => None,
+                Found::Label { .. } | Found::Unread { .. } => None,
             })
             .flat_map(|message| message.parts.iter())
             .filter(|p| p.text && !p.under && p.text_from == p.frame.y0)
@@ -1977,7 +2252,8 @@ impl SightPhone {
         let step = self.step(metrics);
         let from = layout.free_from.max(layout.top);
         // What the edge of the list cuts off is not whole: it is read when it is.
-        let whole = |frame: &Rect| frame.y0 > from + 2 && frame.y1 + 2 < layout.bottom;
+        let under = if self.early { px(FLOATS) } else { 2 };
+        let whole = |frame: &Rect| frame.y0 > from + under && frame.y1 + 2 < layout.bottom;
 
         // Everything to be read, asked for at once.
         enum What {
@@ -1993,6 +2269,7 @@ impl SightPhone {
                 continue;
             }
             match one {
+                Found::Unread { .. } => {}
                 Found::Label {
                     frame,
                     fill,
@@ -2041,10 +2318,10 @@ impl SightPhone {
             |all: &[(What, Rect)]| all.iter().map(|(_, at)| at.frame()).collect::<Vec<_>>();
         let no_reader = "reading a chat from pictures needs a recognition service that reads \
                          one line at a time (--ocr http://host:port)";
-        let Some(lines) = self.recognizer.texts_in(png, &frames(&exact))? else {
+        let Some(lines) = self.recognizer.texts_of(picture, &frames(&exact), 0)? else {
             bail!(no_reader);
         };
-        let Some(others) = self.recognizer.texts_at(png, &frames(&roomy))? else {
+        let Some(others) = self.recognizer.texts_of(picture, &frames(&roomy), 6)? else {
             bail!(no_reader);
         };
         self.reading += began.elapsed();
@@ -2072,8 +2349,37 @@ impl SightPhone {
                 continue;
             }
             match one {
+                Found::Unread { frame } => {
+                    if std::env::var_os("ALETSCH_TRACE").is_some() {
+                        eprintln!(
+                            "sight: something {} high at {} was not made out",
+                            frame.height(),
+                            frame.y0
+                        );
+                    }
+                    let words = self.node(
+                        Role::Text,
+                        "chat_ui_row_system_msg_text",
+                        UNREAD.to_string(),
+                        *frame,
+                        vec![],
+                    );
+                    rows.push(self.node(
+                        Role::Row,
+                        "chat_ui_row_swipeable_framelayout",
+                        String::new(),
+                        *frame,
+                        vec![words],
+                    ));
+                }
                 Found::Label { frame, .. } => {
-                    let text = joined(&texts[at]).replace('\n', " ");
+                    // A notice may have its time over it (as a line of the same field, or, in
+                    // a dark theme, as words of its own): the app tells a notice without it.
+                    let mut lines = &texts[at][..];
+                    while lines.first().is_some_and(|(_, line)| only_a_clock(line)) {
+                        lines = &lines[1..];
+                    }
+                    let text = joined(lines, true).replace('\n', " ");
                     if text.is_empty() {
                         continue;
                     }
@@ -2114,10 +2420,15 @@ impl SightPhone {
                     // Of a message of somebody else whose top is at the edge of the list,
                     // the name may be past the edge: who sent it is not to be told yet.
                     let named = !senders[at].is_empty();
-                    let near_top = message.frame.y0 < from + px(62.0);
-                    // On a wallpaper with a picture a name half under the edge is still read,
-                    // as something else: such a message waits until it stands lower.
-                    if message.side == Side::Left && near_top && (!named || wallpaper.is_some()) {
+                    // So near the edge that a name over it would be half under it, or not in
+                    // view at all: such a message waits until it stands lower, where it reads
+                    // the same in every look.
+                    let over = if message.parts.iter().any(|p| p.loose) {
+                        152.0
+                    } else {
+                        62.0
+                    };
+                    if message.side == Side::Left && message.frame.y0 < from + px(over) {
                         continue;
                     }
                     let mut inside = Vec::new();
@@ -2146,7 +2457,15 @@ impl SightPhone {
                         ));
                     }
                     let mut bubble = Vec::new();
-                    let text = joined(&texts[at]);
+                    // A text that had to be wrapped fills the widest bubble there is; in a
+                    // narrower one every line was ended by the writer.
+                    let widest = (picture.width as f64 * 0.6695).round() as usize;
+                    let wrapped = message
+                        .parts
+                        .iter()
+                        .filter(|p| p.text && !p.under)
+                        .any(|p| p.frame.width() + px(4.0) >= widest);
+                    let text = joined(&texts[at], wrapped);
                     let spoken = message.parts.iter().any(|p| p.text && !p.under);
                     if spoken && !text.is_empty() {
                         bubble.push(self.node(
@@ -2158,7 +2477,7 @@ impl SightPhone {
                         ));
                     } else if let Some(part) = message.parts.iter().find(|p| !p.text) {
                         // A photo fills its box; a sticker has the wallpaper around it.
-                        let kind = if part.solid >= 0.9 {
+                        let kind = if part.solid >= 0.9 && !part.loose {
                             "chat_ui_row_image"
                         } else {
                             "chat_ui_row_sticker"
@@ -2194,12 +2513,12 @@ impl SightPhone {
                     }
                     // The same from look to look, whether the name was read or not: rows are
                     // found again by their height.
-                    let top = message.frame.y0.saturating_sub(px(11.0));
+                    // As high as what was found, which is in view as a whole: a row that
+                    // reached to the edge of the list would be another height in each look.
                     let row = Rect {
                         x0: 0,
-                        y0: top.max(from + 3),
                         x1: picture.width as usize,
-                        y1: (message.frame.y1 + px(11.0)).min(layout.bottom.saturating_sub(3)),
+                        ..message.frame
                     };
                     rows.push(self.node(
                         Role::Row,
@@ -2273,8 +2592,7 @@ impl Screen for SightPhone {
 
     fn read(&mut self) -> Result<Node> {
         let metrics = self.metrics();
-        let png = self.still()?;
-        let picture = Picture::decode(&png)?;
+        let picture = self.still()?;
         self.frames.clear();
         let screen = Rect {
             x0: 0,
@@ -2285,7 +2603,7 @@ impl Screen for SightPhone {
         // Which screen of LINE is in front is the one thing asked of the device: a chat and
         // the list of chats are not safely told apart by their looks.
         if !self.phone.shows_chat() {
-            self.latest = Some((Instant::now(), png));
+            self.latest = Some((Instant::now(), picture));
             return Ok(self.node(Role::Window, "", String::new(), screen, vec![]));
         }
         let layout = Layout::of(&picture, metrics, self.wallpaper.as_ref());
@@ -2299,7 +2617,7 @@ impl Screen for SightPhone {
         };
         let title = self
             .recognizer
-            .texts_at(&png, &[title_at.frame()])?
+            .texts_of(&picture, &[title_at.frame()], 6)?
             .and_then(|mut texts| texts.pop())
             .unwrap_or_default();
         let mut children = vec![self.node(
@@ -2325,7 +2643,7 @@ impl Screen for SightPhone {
                 vec![],
             ));
         }
-        self.latest = Some((Instant::now(), png));
+        self.latest = Some((Instant::now(), picture));
         Ok(self.node(Role::Window, "", String::new(), screen, children))
     }
 
@@ -2334,8 +2652,7 @@ impl Screen for SightPhone {
             self.judge(list)?;
         }
         let metrics = self.metrics();
-        let png = self.still()?;
-        let picture = Picture::decode(&png)?;
+        let picture = self.still()?;
         self.frames.clear();
         let wallpaper = self.wallpaper.take();
         let layout = Layout::of(&picture, metrics, wallpaper.as_ref());
@@ -2354,7 +2671,14 @@ impl Screen for SightPhone {
             }
             self.strays = layout.strays.clone();
         }
-        let rows = self.rows(&png, &picture, &layout, wallpaper.as_ref());
+        // How far the list went since the look before, told by the pictures themselves.
+        let now = marks(&picture, &layout, wallpaper.is_some());
+        self.moved = moved_by(&self.marks, &now);
+        if std::env::var_os("ALETSCH_TRACE").is_some() {
+            eprintln!("sight: the list went {:?}", self.moved);
+        }
+        self.marks = now;
+        let rows = self.rows(&picture, &layout, wallpaper.as_ref());
         self.wallpaper = wallpaper;
         self.list_rows = Some((layout.free_from.max(layout.top), layout.bottom));
         // For finding out why a chat was read wrongly: every look as it was seen, with what
@@ -2389,7 +2713,9 @@ impl Screen for SightPhone {
                     .collect()),
             });
             let _ = std::fs::create_dir_all(&kept);
-            let _ = std::fs::write(kept.join(format!("look-{:03}.png", self.looks)), &png);
+            if let Ok(png) = crate::vlm::encode(&picture.pixels, picture.width, picture.height) {
+                let _ = std::fs::write(kept.join(format!("look-{:03}.png", self.looks)), png);
+            }
             let _ = std::fs::write(
                 kept.join(format!("look-{:03}.json", self.looks)),
                 found.to_string(),
@@ -2410,6 +2736,10 @@ impl Screen for SightPhone {
     fn scroll(&mut self, list: Frame, distance: f64) -> Result<bool> {
         self.latest = None;
         self.phone.scroll(list, distance)
+    }
+
+    fn scrolled(&self) -> Option<f64> {
+        self.moved
     }
 
     fn waits_for_rest(&self) -> bool {
@@ -2437,6 +2767,105 @@ impl Screen for SightPhone {
             self.recognizer.describe()
         )
     }
+}
+
+/// A number for what each row of the picture shows where the list is, 0 for a row that
+/// shows nothing of the chat. On a plain wallpaper a row is all of it but the right edge,
+/// where the button to the newest message lies over the list; on a wallpaper with a picture
+/// it is what lies on the fields of one colour that were found, since the wallpaper stays
+/// where it is while the chat moves.
+pub fn marks(picture: &Picture, layout: &Layout, pictured: bool) -> Vec<u64> {
+    let (width, height) = (picture.width as usize, picture.height as usize);
+    let (from, to) = (layout.free_from.max(layout.top), layout.bottom.min(height));
+    let mut all = vec![0u64; height];
+    let hashed = |mark: u64, x0: usize, x1: usize, y: usize| {
+        let at = (y * width + x0) * 3;
+        picture.pixels[at..at + (x1 - x0) * 3]
+            .iter()
+            .fold(mark, |mark, byte| {
+                (mark ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+            })
+    };
+    let until = width.saturating_sub((130.0 * layout.unit).round() as usize);
+    for (y, mark) in all.iter_mut().enumerate().take(to).skip(from) {
+        if !pictured {
+            if (0..until).any(|x| !near(pixel(picture, x, y), layout.wall, 12)) {
+                *mark = hashed(0xcbf2_9ce4_8422_2325, 0, until, y) | 1;
+            }
+            continue;
+        }
+        let mut seen = 0xcbf2_9ce4_8422_2325u64;
+        let mut any = false;
+        for field in &layout.fields {
+            let (x0, x1) = (field.x0 + 6, field.x1.saturating_sub(6).min(until));
+            if field.y0 + 4 <= y && y + 4 < field.y1 && x0 < x1 {
+                seen = hashed(seen ^ x0 as u64, x0, x1, y);
+                any = true;
+            }
+        }
+        if any {
+            *mark = seen | 1;
+        }
+    }
+    all
+}
+
+/// How far the rows went down the screen from one look to the next, told by rows that show
+/// the same in both: every such pair says a distance, and the one most of them say holds,
+/// if enough say it and no other distance is said by nearly as many. Rows that many others
+/// look like (the room inside a bubble) say nothing.
+pub fn moved_by(before: &[u64], now: &[u64]) -> Option<f64> {
+    if before.len() != now.len() || before.is_empty() {
+        return None;
+    }
+    const ALIKE: usize = 6;
+    // A list that stands shows the same in every row. Where only some rows show the same
+    // in the same place, those are what does not move with the list (the day floating
+    // under its top, a button, a wallpaper too faint to be told): they say nothing.
+    let marked = now.iter().filter(|mark| **mark != 0).count();
+    let fixed = |y: usize| before[y] != 0 && before[y] == now[y];
+    let in_place = (0..now.len()).filter(|y| fixed(*y)).count();
+    if marked >= 24 && in_place * 10 >= marked * 9 {
+        return Some(0.0);
+    }
+    let mut places: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
+    for (y, mark) in before
+        .iter()
+        .enumerate()
+        .filter(|(y, mark)| **mark != 0 && !fixed(*y))
+    {
+        places.entry(*mark).or_default().push(y);
+    }
+    let mut often: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
+    for mark in now.iter().filter(|mark| **mark != 0) {
+        *often.entry(*mark).or_default() += 1;
+    }
+    let height = now.len();
+    let mut votes = vec![0u32; 2 * height + 1];
+    for (y, mark) in now
+        .iter()
+        .enumerate()
+        .filter(|(y, mark)| **mark != 0 && !fixed(*y))
+    {
+        let Some(were) = places.get(mark) else {
+            continue;
+        };
+        if were.len() > ALIKE || often[mark] > ALIKE {
+            continue;
+        }
+        for was in were {
+            votes[y + height - was] += 1;
+        }
+    }
+    let (best, most) = votes.iter().enumerate().max_by_key(|(_, count)| **count)?;
+    let next = votes
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| at.abs_diff(best) > 2)
+        .map(|(_, count)| *count)
+        .max()
+        .unwrap_or(0);
+    (*most >= 24 && *most * 2 >= next * 3).then_some(best as f64 - height as f64)
 }
 
 /// Whether words are a time of day as LINE writes it beside a message: hours and minutes.
@@ -2554,6 +2983,7 @@ mod tests {
         assert!(layout.plain > 0.99);
         assert_eq!(layout.found.len(), 3, "{:#?}", layout.found);
         assert!(matches!(layout.found[0], Found::Label { .. }));
+        assert!(only_a_clock(" 23:02") && only_a_clock("7：18") && !only_a_clock("23:02 left"));
         let Found::Message(other) = &layout.found[1] else {
             panic!("a message")
         };
@@ -2733,6 +3163,94 @@ mod tests {
         assert!(mine.side == Side::Right && mine.parts[0].text && mine.time.is_some());
     }
 
+    /// Something drawn in many colours, as a photo or a sticker is.
+    fn drawing(canvas: &mut Canvas, x0: usize, y0: usize, x1: usize, y1: usize) {
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (across, down) = (x - x0, y - y0);
+                let with = [
+                    (60 + (across * 7 + down * 13) % 150) as u8,
+                    (40 + (across * 3 + down * 5) % 120) as u8,
+                    60,
+                ];
+                canvas.fill(x, y, x + 1, y + 1, with);
+            }
+        }
+    }
+
+    #[test]
+    fn a_sticker_with_nothing_around_it_is_a_message() {
+        let mut canvas = Canvas::new();
+        // What is drawn of it begins inside its box, and its time stands beside the box.
+        drawing(&mut canvas, 150, 600, 450, 860);
+        canvas.fill(480, 850, 560, 870, BLACK);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        assert_eq!(layout.found.len(), 1, "{:#?}", layout.found);
+        let Found::Message(sticker) = &layout.found[0] else {
+            panic!("a message")
+        };
+        assert_eq!(sticker.side, Side::Left);
+        assert!(sticker.parts[0].loose && !sticker.parts[0].text);
+        assert_eq!(sticker.time.map(|time| time.y0), Some(850));
+    }
+
+    #[test]
+    fn a_text_without_a_time_and_the_card_under_it_are_one_message() {
+        let mut canvas = Canvas::new();
+        // An address, and under it what lies behind it; the time stands beside the card.
+        let foot = canvas.bubble(114, 500, 800, 1, WHITE);
+        drawing(&mut canvas, 114, foot + 21, 640, foot + 321);
+        canvas.fill(657, foot + 285, 740, foot + 305, BLACK);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        assert_eq!(layout.found.len(), 1, "{:#?}", layout.found);
+        let Found::Message(message) = &layout.found[0] else {
+            panic!("a message")
+        };
+        assert_eq!(message.parts.len(), 2);
+        assert!(message.parts[0].text && !message.parts[0].under);
+        assert!(message.parts[1].under);
+        assert_eq!((message.frame.y0, message.frame.y1), (500, foot + 321));
+        assert!(message.time.is_some() && message.time_sure);
+    }
+
+    #[test]
+    fn what_is_drawn_and_not_made_out_is_said_to_be_there() {
+        let mut canvas = Canvas::new();
+        // A card that runs out over the edge of the screen is on neither side.
+        canvas.bubble(114, 400, 600, 1, WHITE);
+        drawing(&mut canvas, 300, 700, 1080, 1100);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        assert_eq!(layout.found.len(), 2, "{:#?}", layout.found);
+        let Found::Unread { frame } = &layout.found[1] else {
+            panic!("something not made out: {:#?}", layout.found)
+        };
+        assert_eq!((frame.y0, frame.y1), (700, 1100));
+    }
+
+    #[test]
+    fn how_far_the_list_went_is_told_by_the_pictures() {
+        let look = |y: usize| {
+            let mut canvas = Canvas::new();
+            // Something that stands where it is while the list moves: it tells nothing.
+            drawing(&mut canvas, 440, 290, 640, 350);
+            canvas.bubble(114, y, 600, 1, WHITE);
+            drawing(&mut canvas, 114, y + 150, 640, y + 450);
+            let layout = Layout::of(&canvas.0, METRICS, None);
+            marks(&canvas.0, &layout, false)
+        };
+        let (before, lower, same) = (look(500), look(800), look(500));
+        assert_eq!(moved_by(&before, &lower), Some(300.0));
+        assert_eq!(moved_by(&lower, &before), Some(-300.0));
+        assert_eq!(moved_by(&before, &same), Some(0.0));
+        // Nothing to tell it by: no word, rather than a guess.
+        let empty = marks(
+            &Canvas::new().0,
+            &Layout::of(&Canvas::new().0, METRICS, None),
+            false,
+        );
+        assert_eq!(moved_by(&empty, &empty), None);
+    }
+
     #[test]
     fn fields_inside_a_card_are_part_of_the_card() {
         let mut canvas = Canvas::new();
@@ -2814,7 +3332,7 @@ mod tests {
             (at(480, 112), "see you".to_string()),
             (at(300, 168), "there".to_string()),
         ];
-        assert_eq!(joined(&lines), "第一行寫滿了接著的字\nsee you there");
+        assert_eq!(joined(&lines, true), "第一行寫滿了接著的字\nsee you there");
     }
 
     #[test]

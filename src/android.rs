@@ -140,6 +140,9 @@ pub struct AndroidLine {
     covers: Vec<Frame>,
     /// The covers already named in the trace.
     named: std::collections::HashSet<String>,
+    /// Whether the picture of the screen comes sooner as its bare dots than as a PNG, once
+    /// both were tried on this device.
+    bare: std::cell::Cell<Option<bool>>,
 }
 
 impl AndroidLine {
@@ -158,6 +161,7 @@ impl AndroidLine {
             latest: None,
             covers: Vec::new(),
             named: std::collections::HashSet::new(),
+            bare: std::cell::Cell::new(None),
             helper: std::cell::RefCell::new(None),
             scrolled: std::cell::Cell::new(None),
             dragged: std::cell::Cell::new(false),
@@ -209,6 +213,41 @@ impl AndroidLine {
     /// The picture of the screen, as a PNG.
     pub fn screenshot(&self) -> Result<Vec<u8>> {
         self.bytes("screencap -p")
+    }
+
+    /// The picture of the screen. It can be had as its bare dots (the device has no PNG to
+    /// pack and this program none to unpack, but far more goes over the wire) or as a PNG:
+    /// which is sooner depends on the device and the wire, so the first picture is taken
+    /// both ways and the sooner way is kept. Where the bare dots come in a way that is not
+    /// understood, the PNG is taken.
+    pub fn picture(&self) -> Result<crate::vlm::Picture> {
+        let bare = || {
+            self.bytes("screencap")
+                .ok()
+                .and_then(|raw| bare_picture(&raw))
+        };
+        let packed = || crate::vlm::Picture::decode(&self.screenshot()?);
+        match self.bare.get() {
+            Some(true) => bare().map_or_else(packed, Ok),
+            Some(false) => packed(),
+            None => {
+                let began = std::time::Instant::now();
+                let dots = bare();
+                let for_dots = began.elapsed();
+                let began = std::time::Instant::now();
+                let picture = packed()?;
+                let sooner = dots.is_some() && for_dots < began.elapsed();
+                self.bare.set(Some(sooner));
+                if std::env::var_os("ALETSCH_TRACE").is_some() {
+                    eprintln!(
+                        "android: a picture as bare dots took {} ms, as a PNG {} ms",
+                        for_dots.as_millis(),
+                        began.elapsed().as_millis()
+                    );
+                }
+                Ok(picture)
+            }
+        }
     }
 
     /// How many dots the screen has to the inch, as it is set now.
@@ -446,6 +485,33 @@ pub fn parse_dump(xml: &str, frames: &mut Vec<Frame>) -> Node {
 }
 
 const LINE_PACKAGE: &str = "jp.naver.line.android";
+
+/// What `screencap` writes without `-p`: width, height and the kind of dot as numbers of four
+/// bytes (newer Androids add a fourth, the colours meant), then four bytes a dot, row by row.
+fn bare_picture(raw: &[u8]) -> Option<crate::vlm::Picture> {
+    let number = |at: usize| {
+        raw.get(at..at + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let (width, height, kind) = (number(0)?, number(4)?, number(8)?);
+    let dots = (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)?;
+    let head = raw.len().checked_sub(dots)?;
+    // Red, green, blue and how solid, a byte each.
+    if width == 0 || height == 0 || kind != 1 || !(head == 12 || head == 16) {
+        return None;
+    }
+    let mut pixels = Vec::with_capacity(dots / 4 * 3);
+    for dot in raw[head..].as_chunks::<4>().0 {
+        pixels.extend_from_slice(&dot[..3]);
+    }
+    Some(crate::vlm::Picture {
+        width,
+        height,
+        pixels,
+    })
+}
 
 impl Screen for AndroidLine {
     /// Wake the device and bring LINE to the front, as tapping its icon would.

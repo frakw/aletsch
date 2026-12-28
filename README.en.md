@@ -69,10 +69,26 @@ source to check it against (no `seen` in the JSON). What it cannot do yet:
   or messages hide too much of it), aletsch says so and stops. Where the wallpaper has exactly
   the colour of a bubble (a white picture under a white bubble, a very dark photo in dark
   mode), a bubble may not be found there.
-* When what is read does not fit together (the same message read differently in two looks),
-  aletsch stops and says so rather than give out a part of the chat as all of it; the same
-  when nothing at all could be read. Then use `--source tree`, or give the chat a plain
-  wallpaper in LINE.
+* How far the list went is measured from the two pictures themselves (where the same rows
+  of dots are found again), not from the same message reading the same twice. Where that
+  can be measured and two looks at the same stretch do not show the same messages, what
+  either of them read is kept and the place is counted among the "places that could not be
+  joined". Where it cannot be measured and the messages do not fit together either, aletsch
+  stops and says so rather than give out a part of the chat as all of it; the same when
+  nothing at all could be read. Then use `--source tree`, or give the chat a plain wallpaper
+  in LINE.
+* On a plain wallpaper, something large that is drawn in the list and is not made out as
+  any kind of message (a card as wide as the screen, say) is written as a line
+  `[未能讀出的內容]` in its place rather than passed over. On a wallpaper with a picture
+  this cannot be done yet: what is not made out there is still left out without a word.
+* Stickers (drawn inside a box that is not seen, with nothing around them) are found on
+  plain wallpapers only, and their time is looked for beside what is drawn. A message whose
+  time is not found is kept, with the time of the message before it.
+* A text and the preview card of the address in it, right under it, are one message; only
+  the text is kept.
+* Where reading stops before a day divider was seen, the messages older than the oldest
+  divider have no day and are not written; a chat in which no divider was read at all (on a
+  wallpaper with a picture they may not be found) is reported as not read.
 * Dark mode: bubbles are not found by fixed colours, and days and notices on a ground as dark
   as the wallpaper are found by their words. The layout was measured on screens of a phone in
   dark mode, but no whole chat has been read there from end to end yet.

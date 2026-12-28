@@ -150,6 +150,9 @@ struct View {
     list: Frame,
     screen_width: f64,
     today: NaiveDate,
+    /// Whether the rows are read from pictures: then a row in view as a whole shows all
+    /// there is to see of it, and a message without a time is one whose time was not found.
+    pictures: bool,
 }
 
 fn seen(rows: &[Node], view: View, edges: Edges) -> Vec<Seen> {
@@ -194,7 +197,20 @@ fn seen(rows: &[Node], view: View, edges: Edges) -> Vec<Seen> {
                 continue;
             }
             // A message whose time is not on screen (yet) is no line between messages.
-            if one.piece.is_some() && matches!(one.item, Item::Notice(_)) {
+            if let Some(piece) = one.piece.filter(|_| matches!(one.item, Item::Notice(_))) {
+                // In a picture nothing more of it will come into view: it is kept as it is.
+                if view.pictures {
+                    let item = Item::Untimed {
+                        sender: piece.sender,
+                        text: piece.text,
+                    };
+                    all.push(Seen {
+                        text: format!("{item:?}"),
+                        top: one.frame.y,
+                        height: one.frame.height,
+                        entry: Entry::Item(item),
+                    });
+                }
                 continue;
             }
             all.push(Seen {
@@ -302,9 +318,21 @@ struct Strip {
     sure: bool,
     /// How often a look shared no row with the one before, so that rows may be missing.
     gaps: usize,
+    /// Whether how far the list moved is known to the dot (from the pictures of the
+    /// screen): then no row is looked for near its place to set the place right.
+    exact: bool,
+    /// Where the last look stood in the chat.
+    last_offset: f64,
 }
 
 const SAME_PLACE: f64 = 3.0;
+
+/// Whether two rows, each from its upper to its lower edge, take the same room: more than
+/// half of the lower one of them.
+fn same_room(a: (f64, f64), b: (f64, f64)) -> bool {
+    let shared = a.1.min(b.1) - a.0.max(b.0);
+    shared * 2.0 > (a.1 - a.0).min(b.1 - b.0)
+}
 
 impl Strip {
     /// How far the rows moved down the screen between the last look and this one.
@@ -411,7 +439,7 @@ impl Strip {
         match moved {
             Some(moved) => {
                 self.offset -= moved;
-                if guessed {
+                if guessed && !self.exact {
                     self.offset += self.correction(&now);
                 }
             }
@@ -437,6 +465,39 @@ impl Strip {
                 };
             }
         }
+        // Where the pictures tell to the dot how far the list went, two looks that both
+        // cover a stretch must show the same rows in it. A row that one of them has between
+        // rows the other one read, and the other one has not, was passed over or made up by
+        // one of the two: both are kept, and the place is counted as one where the chat
+        // may not be whole.
+        if self.exact && moved.is_some() {
+            let placed = |rows: &[Seen], offset: f64| -> Vec<(f64, f64)> {
+                rows.iter()
+                    .filter(|row| row.whole())
+                    .map(|row| (row.top + offset, row.top + row.height + offset))
+                    .collect()
+            };
+            let before = placed(&self.last, self.last_offset);
+            let after = placed(&now, self.offset);
+            let alone = |rows: &[(f64, f64)], others: &[(f64, f64)]| {
+                let (Some(first), Some(last)) = (others.first(), others.last()) else {
+                    return 0;
+                };
+                rows.iter()
+                    .filter(|(top, bottom)| {
+                        *top > first.0 + SAME_PLACE
+                            && *bottom < last.1 - SAME_PLACE
+                            && !others
+                                .iter()
+                                .any(|other| same_room((*top, *bottom), *other))
+                    })
+                    .count()
+            };
+            if alone(&before, &after) + alone(&after, &before) > 0 {
+                self.gaps += 1;
+            }
+        }
+        self.last_offset = self.offset;
         let mut gained = 0;
         for row in &now {
             // A lower part is put just above its lower end: after everything above the row
@@ -446,10 +507,16 @@ impl Strip {
                 Entry::Piece { upper: false, .. } => row.top + row.height - 2.0 * SAME_PLACE,
                 _ => row.top,
             } + self.offset;
-            let known = self
-                .rows
-                .iter()
-                .position(|known| (known.at - at).abs() < SAME_PLACE);
+            // With the place known to the dot, a whole row that takes the room of a known
+            // one is that row, wherever its edges were found this time.
+            let room = (row.top + self.offset, row.top + row.height + self.offset);
+            let known = self.rows.iter().position(|known| {
+                (known.at - at).abs() < SAME_PLACE
+                    || (self.exact
+                        && row.whole()
+                        && known.whole()
+                        && same_room(room, (known.at, known.at + known.height)))
+            });
             let placed = Placed {
                 at,
                 height: row.height,
@@ -462,6 +529,13 @@ impl Strip {
                 }
                 // The whole row is worth more than a part of it seen before.
                 Some(known) if row.whole() && !self.rows[known].whole() => {
+                    self.rows[known] = placed;
+                }
+                // And a message with its time more than the same without.
+                Some(known)
+                    if matches!(self.rows[known].entry, Entry::Item(Item::Untimed { .. }))
+                        && matches!(row.entry, Entry::Item(Item::Message { .. })) =>
+                {
                     self.rows[known] = placed;
                 }
                 Some(_) => {}
@@ -582,7 +656,8 @@ pub struct Transcript {
     pub title: String,
     /// False if reading stopped before the beginning of what the app holds.
     pub reached_start: bool,
-    /// How often the list jumped while it was read, so that messages may be missing there.
+    /// How often the list jumped while it was read, or two looks at the same stretch did
+    /// not show the same rows, so that messages may be missing there.
     pub gaps: usize,
     pub lines: Vec<Line>,
 }
@@ -652,6 +727,22 @@ fn to_lines(
                 before = (!sender.is_empty()).then(|| sender.clone());
                 let Some(date) = day else { continue };
                 last_time = time.format("%H:%M").to_string();
+                lines.push(Line {
+                    date,
+                    time: last_time.clone(),
+                    sender: Some(sender),
+                    text,
+                    seen: None,
+                });
+            }
+            Item::Untimed { sender, text } => {
+                let sender = match sender {
+                    Sender::Me => String::new(),
+                    Sender::Named(name) => name,
+                    Sender::Unnamed => before.clone().unwrap_or_else(|| title.to_string()),
+                };
+                before = (!sender.is_empty()).then(|| sender.clone());
+                let Some(date) = day else { continue };
                 lines.push(Line {
                     date,
                     time: last_time.clone(),
@@ -852,6 +943,7 @@ impl<'a> Reader<'a> {
             list,
             screen_width: self.screen_width,
             today: self.today,
+            pictures: self.screen.reads_pictures(),
         };
         let both = Edges {
             top: true,
@@ -987,6 +1079,7 @@ impl<'a> Reader<'a> {
             // What the device tells is more exact than what the wheel was asked to do.
             let expected = told.unwrap_or(asked);
             strip.sure = told.is_some() && strip.begun;
+            strip.exact = strip.sure && self.screen.reads_pictures();
             // The list went further than this look can be joined to the last one (LINE put
             // older messages in, or pictures took their room): go back towards the last look
             // until one joins, then on in smaller steps, rather than lose what lies between.
@@ -1076,7 +1169,18 @@ impl<'a> Reader<'a> {
         }
 
         let gaps = strip.gaps;
+        let read = strip.rows.len();
         let lines = to_lines(strip.oldest_first(), self.options.since, self.today, &title);
+        // A message is written under its day, and the day is told by the divider over it.
+        // Pictures in which no divider was made out leave every message without one: that
+        // is said as what it is.
+        if lines.is_empty() && read > 0 && self.screen.reads_pictures() {
+            anyhow::bail!(
+                "{read} rows were read from the pictures of this chat, but no day among them \
+                 (the dividers between the days were not made out, or reading stopped before \
+                 the first one), so nothing can be written. Read it with `--source tree`"
+            );
+        }
         Ok(Transcript {
             format: FORMAT,
             source: self.source.clone(),
@@ -1258,6 +1362,32 @@ mod tests {
             (Some(0.0), 0)
         );
         assert_eq!(strip.gaps, 0);
+        assert_eq!(texts(strip), ["a", "b", "c", "d", "e"]);
+    }
+
+    #[test]
+    fn looks_that_do_not_show_the_same_rows_are_counted_and_nothing_is_dropped() {
+        // The place of each look is known to the dot, as pictures tell it.
+        let mut strip = Strip::default();
+        strip.add(look(100.0, &["c", "d", "e"]), 0.0);
+        strip.sure = true;
+        strip.exact = true;
+        // The list went down by 100, and this look passed "c" over between "b" and "d".
+        let mut now = look(100.0, &["a", "b"]);
+        now.extend(look(250.0, &["d"]));
+        assert_eq!(strip.add(now, 100.0), (Some(100.0), 2));
+        assert_eq!(strip.gaps, 1);
+        // The same place again: "c" is there, and "d" was found a little smaller. It is
+        // the row known already, not another one.
+        let mut again = look(100.0, &["a", "b", "c"]);
+        again.push(Seen {
+            text: "d".into(),
+            top: 256.0,
+            height: 44.0,
+            entry: Entry::Sentence("d".into()),
+        });
+        assert_eq!(strip.add(again, 0.0), (Some(0.0), 0));
+        assert_eq!(strip.gaps, 2);
         assert_eq!(texts(strip), ["a", "b", "c", "d", "e"]);
     }
 

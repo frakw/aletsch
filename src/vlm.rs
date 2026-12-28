@@ -158,7 +158,13 @@ impl VisionModel {
         if frames.is_empty() {
             return Ok(Vec::new());
         }
-        let picture = Picture::decode(png)?;
+        self.texts_on(&Picture::decode(png)?, frames, room)
+    }
+
+    fn texts_on(&mut self, picture: &Picture, frames: &[Frame], room: u32) -> Result<Vec<String>> {
+        if frames.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut parts = Vec::with_capacity(frames.len());
         for frame in frames {
             let left = (frame.x.max(0.0) as u32).saturating_sub(room);
@@ -171,7 +177,7 @@ impl VisionModel {
             }
             parts.push((left, top, right - left, bottom - top));
         }
-        self.read_parts(&picture, &parts)
+        self.read_parts(picture, &parts)
     }
 }
 
@@ -218,6 +224,15 @@ impl Recognizer for VisionModel {
 
     fn texts_in(&mut self, png: &[u8], frames: &[Frame]) -> Result<Option<Vec<String>>> {
         self.texts_with_room(png, frames, 0).map(Some)
+    }
+
+    fn texts_of(
+        &mut self,
+        picture: &Picture,
+        frames: &[Frame],
+        room: u32,
+    ) -> Result<Option<Vec<String>>> {
+        self.texts_on(picture, frames, room).map(Some)
     }
 
     fn describe(&self) -> String {

@@ -83,6 +83,9 @@ enum Command {
         /// Other pictures of the same chat, to learn a wallpaper that is not plain from
         #[arg(long, num_args = 1..)]
         wallpaper_from: Vec<PathBuf>,
+        /// A picture of the look before: how far the list went since is written as well
+        #[arg(long)]
+        moved_from: Option<PathBuf>,
     },
 }
 
@@ -218,6 +221,7 @@ fn layout(
     density: f64,
     status_bar: usize,
     wallpaper_from: &[std::path::PathBuf],
+    moved_from: Option<&std::path::Path>,
 ) -> Result<()> {
     use aletsch::sight::{Layout, Wallpaper};
     let png = std::fs::read(picture)?;
@@ -235,6 +239,16 @@ fn layout(
     wallpaper.settle();
     let wallpaper = (!wallpaper_from.is_empty()).then_some(&wallpaper);
     let found = Layout::of(&picture, metrics, wallpaper);
+    if let Some(before) = moved_from {
+        let before = aletsch::vlm::Picture::decode(&std::fs::read(before)?)?;
+        let was = Layout::of(&before, metrics, wallpaper);
+        let pictured = wallpaper.is_some();
+        let moved = aletsch::sight::moved_by(
+            &aletsch::sight::marks(&before, &was, pictured),
+            &aletsch::sight::marks(&picture, &found, pictured),
+        );
+        eprintln!("moved {moved:?}");
+    }
     println!("{}", serde_json::to_string(&found)?);
     Ok(())
 }
@@ -251,7 +265,14 @@ fn main() {
             density,
             status_bar,
             ref wallpaper_from,
-        }) => layout(picture, density, status_bar, wallpaper_from),
+            ref moved_from,
+        }) => layout(
+            picture,
+            density,
+            status_bar,
+            wallpaper_from,
+            moved_from.as_deref(),
+        ),
         #[cfg(feature = "gui")]
         Some(Command::Gui) => {
             gui::run(settings(&cli));

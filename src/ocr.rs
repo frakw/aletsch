@@ -39,6 +39,17 @@ pub trait Recognizer {
         self.texts_at(png, frames)
     }
 
+    /// As [`Recognizer::texts_at`], of a picture that is there as its dots already, with
+    /// `room` dots added around each place.
+    fn texts_of(
+        &mut self,
+        _picture: &crate::vlm::Picture,
+        _frames: &[Frame],
+        _room: u32,
+    ) -> Result<Option<Vec<String>>> {
+        Ok(None)
+    }
+
     fn describe(&self) -> String;
 }
 
