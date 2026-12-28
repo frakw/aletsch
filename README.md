@@ -1,9 +1,6 @@
-<img src="assets/logo.svg" width="76" align="left" alt="aletsch">
+# <img src="assets/logo.svg" width="34" height="34" align="top" alt=""> aletsch
 
-**aletsch** 把 LINE **正在顯示**的那個聊天備份成文字。<br>
-[aletsch.frakw.work](https://aletsch.frakw.work) · [English](README.en.md)
-
-<br clear="left">
+把 LINE **正在顯示**的那個聊天備份成文字。 [aletsch.frakw.work](https://aletsch.frakw.work) · [English](README.en.md)
 
 <p align="center"><img src="assets/demo.svg" alt="aletsch 讀取聊天的動畫：往回捲、讀畫面樹、辨識畫面、互相對照、寫出" width="100%"></p>
 

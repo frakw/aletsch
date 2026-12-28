@@ -1,9 +1,6 @@
-<img src="assets/logo.svg" width="76" align="left" alt="aletsch">
+# <img src="assets/logo.svg" width="34" height="34" align="top" alt=""> aletsch
 
-**aletsch** backs up the **text** of one LINE chat: the one LINE is showing.<br>
-[aletsch.frakw.work](https://aletsch.frakw.work) · [中文](README.md)
-
-<br clear="left">
+Backs up the **text** of one LINE chat: the one LINE is showing. [aletsch.frakw.work](https://aletsch.frakw.work) · [中文](README.md)
 
 <p align="center"><img src="assets/demo.svg" alt="aletsch reads a chat: it moves the chat back, takes the rows from the UI tree, reads the picture of the screen, lays the two on each other, and writes the transcript" width="100%"></p>
 
