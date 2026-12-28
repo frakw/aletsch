@@ -376,7 +376,13 @@ pub fn chinese() -> bool {
     {
         crate::macpanel::reads_chinese()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        // The language Windows itself is shown in, as the cover over LINE goes by.
+        // SAFETY: a plain call without arguments.
+        unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x04 }
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         std::env::var("LANG").is_ok_and(|lang| lang.starts_with("zh"))
     }
