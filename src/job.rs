@@ -25,6 +25,9 @@ pub struct Settings {
     pub ocr: String,
     pub languages: String,
     pub minutes: Option<u64>,
+    /// What tells the chat on an Android device: `tree` (what the app tells of its screen,
+    /// checked by pictures) or `picture` (pictures of the screen alone).
+    pub source: String,
 }
 
 impl Default for Settings {
@@ -37,6 +40,7 @@ impl Default for Settings {
             ocr: "system".to_string(),
             languages: "chi_tra+eng".to_string(),
             minutes: None,
+            source: "tree".to_string(),
         }
     }
 }
@@ -107,8 +111,26 @@ fn read(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) -> Re
             Some(serial) => {
                 let serial = (!serial.is_empty()).then(|| serial.clone());
                 let phone = crate::android::AndroidLine::connect(serial)?;
-                // On a phone the app tells the chat, and the picture is what it is checked by.
+                let by_sight = match cli.source.trim().to_lowercase().as_str() {
+                    "tree" | "" => false,
+                    "picture" => true,
+                    other => anyhow::bail!(
+                        "`--source {other}` is not known: `tree` (what the app tells of its \
+                         screen) or `picture` (pictures of the screen alone)"
+                    ),
+                };
                 match recognizer {
+                    // The pictures alone: nothing the app tells of its screen is asked for.
+                    Some(recognizer) if by_sight => (
+                        Box::new(crate::sight::SightPhone::new(phone, recognizer)),
+                        "line-android",
+                        None,
+                    ),
+                    None if by_sight => anyhow::bail!(
+                        "`--source picture` reads the chat from pictures of the screen, and \
+                         needs a recognition service to read them: --ocr http://host:port"
+                    ),
+                    // The app tells the chat, and the picture is what it is checked by.
                     Some(recognizer) => (
                         Box::new(crate::ocr::HybridPhone::new(phone, recognizer)),
                         "line-android",

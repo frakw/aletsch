@@ -41,6 +41,11 @@ struct Cli {
     /// `off` for no pictures at all
     #[arg(global = true, long, default_value = "system")]
     ocr: String,
+    /// What tells the chat on an Android device: `tree` (what the app tells of its screen,
+    /// checked against pictures of it) or `picture` (pictures of the screen alone, read by
+    /// the recognition service given with --ocr)
+    #[arg(global = true, long, default_value = "tree")]
+    source: String,
     /// The languages the chat is mostly in, the main one first
     #[arg(global = true, long, default_value = "chi_tra+eng")]
     languages: String,
@@ -65,6 +70,16 @@ enum Command {
         languages: String,
         #[arg(long)]
         apart: bool,
+    },
+    /// Take one PNG picture of a chat of LINE for Android apart and write what was found
+    /// where as JSON: boxes only, nothing is read
+    #[command(hide = true)]
+    Layout {
+        picture: PathBuf,
+        #[arg(long, default_value_t = 420.0)]
+        density: f64,
+        #[arg(long, default_value_t = 128)]
+        status_bar: usize,
     },
 }
 
@@ -104,6 +119,7 @@ fn settings(cli: &Cli) -> Settings {
         ocr: cli.ocr.clone(),
         languages: cli.languages.clone(),
         minutes: cli.minutes,
+        source: cli.source.clone(),
     }
 }
 
@@ -194,6 +210,18 @@ fn opened_as_app() -> bool {
     }
 }
 
+fn layout(picture: &std::path::Path, density: f64, status_bar: usize) -> Result<()> {
+    let png = std::fs::read(picture)?;
+    let picture = aletsch::vlm::Picture::decode(&png)?;
+    let metrics = aletsch::sight::Metrics {
+        density,
+        status_bar,
+    };
+    let found = aletsch::sight::Layout::of(&picture, metrics);
+    println!("{}", serde_json::to_string(&found)?);
+    Ok(())
+}
+
 fn main() {
     let cli = Cli::parse();
     let outcome = match cli.command {
@@ -201,6 +229,11 @@ fn main() {
             ref languages,
             apart,
         }) => recognize(languages, apart),
+        Some(Command::Layout {
+            ref picture,
+            density,
+            status_bar,
+        }) => layout(picture, density, status_bar),
         #[cfg(feature = "gui")]
         Some(Command::Gui) => {
             gui::run(settings(&cli));

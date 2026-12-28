@@ -42,6 +42,37 @@ screens there is a model tuned for exactly this: **[PPOCRv6_Line](https://github
 fine-tuned on LINE's screens. Run it as a service and point aletsch at it with
 `--ocr http://host:port`; on Android it is the recognizer to use.
 
+
+### Android: from pictures alone (`--source picture`)
+
+On Android there is a second way to read: nothing is asked of the app about its screen, only
+pictures of it are taken. aletsch takes a picture apart by what a chat looks like (a message
+stands on a bubble of one colour, the bubbles of the others on the left and your own on the
+right, a time beside the foot of each bubble, a name over it), cuts the text of a bubble into
+its lines and has the recognition service read them one by one. Moving through the chat,
+joining what was seen and writing it out are the same code as for the other way.
+
+```
+aletsch --android --source picture --ocr http://host:port
+```
+
+The service has to read a small picture as one line: with
+[PPOCRv6_Line](https://github.com/frakw/PPOCRv6_Line), start it with `PPOCR_LINE=400`.
+
+This way of reading is young, and its text comes from recognition alone, with no second
+source to check it against (no `seen` in the JSON). What it cannot do yet:
+
+* The wallpaper of the chat has to be plain. With a pattern or a photo it says so and stops:
+  use `--source tree`, or give the chat a plain wallpaper in LINE.
+* LINE's font size has to be the default; dark mode is untried.
+* Photos, stickers, videos and files are told apart by their shape only, and not well; some
+  are taken for text.
+* A message higher than the screen is not read.
+* A title too long for the header is read as the header shortens it.
+* The names of senders are read from the picture too: one person may come out spelled two ways.
+
+`--source tree` stays the default.
+
 ## Download
 
 Built programs are under [Releases](https://github.com/frakw/aletsch/releases):
@@ -66,6 +97,7 @@ aletsch --since 2026-01-01   # only from that day on
 aletsch --android            # the chat LINE shows on the Android device connected with adb
 aletsch --ocr off            # the app's description only, no pictures
 aletsch --ocr http://host:port   # pictures read by a recognition service
+aletsch --android --source picture --ocr http://host:port   # Android: pictures alone, no layout tree
 ```
 
 Ctrl-C ends the run and keeps what was read.

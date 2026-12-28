@@ -33,6 +33,12 @@ pub trait Recognizer {
     fn texts_at(&mut self, _png: &[u8], _frames: &[Frame]) -> Result<Option<Vec<String>>> {
         Ok(None)
     }
+    /// As [`Recognizer::texts_at`], but each place is read as it is given, with no room
+    /// added around it: for places that were cut to measure, one line of text each.
+    fn texts_in(&mut self, png: &[u8], frames: &[Frame]) -> Result<Option<Vec<String>>> {
+        self.texts_at(png, frames)
+    }
+
     fn describe(&self) -> String;
 }
 

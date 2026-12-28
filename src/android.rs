@@ -211,6 +211,31 @@ impl AndroidLine {
         self.bytes("screencap -p")
     }
 
+    /// How many dots the screen has to the inch, as it is set now.
+    pub fn density(&self) -> Option<f64> {
+        let told = self.shell("wm density").ok()?;
+        // `Physical density: 420`, and `Override density: 480` under it where one is set.
+        told.lines()
+            .filter_map(|line| line.rsplit(':').next()?.trim().parse::<f64>().ok())
+            .next_back()
+    }
+
+    /// How high the bar at the top of the screen is, in pixels.
+    pub fn status_bar(&self) -> Option<usize> {
+        let told = self
+            .shell("dumpsys window displays | grep -m1 statusBars")
+            .ok()?;
+        RE_STATUS_BAR.captures(&told)?[1].parse().ok()
+    }
+
+    /// Whether the screen in front is a chat of LINE, by the name Android knows it under.
+    pub fn shows_chat(&self) -> bool {
+        self.shell("dumpsys activity activities | grep -m1 ResumedActivity")
+            .is_ok_and(|front| {
+                front.contains(LINE_PACKAGE) && front.to_lowercase().contains("chathistory")
+            })
+    }
+
     /// Touch the screen at one place.
     pub fn tap(&mut self, x: f64, y: f64) -> Result<()> {
         self.latest = None;
@@ -281,6 +306,8 @@ impl AndroidLine {
 
 static RE_SCROLLED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"<hierarchy[^>]*\bscrolled="(-?\d+)""#).unwrap());
+static RE_STATUS_BAR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"frame=\[\d+,\d+\]\[\d+,(\d+)\]").unwrap());
 static RE_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<(/?)node\b([^>]*?)(/?)>").unwrap());
 static RE_ATTRIBUTE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"([\w:-]+)="([^"]*)""#).unwrap());

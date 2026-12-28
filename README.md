@@ -29,6 +29,27 @@
 
 Mac 與 Windows 預設用系統內建的文字辨識。針對聊天畫面另有一個專門調過的模型：**[PPOCRv6_Line](https://github.com/frakw/PPOCRv6_Line)**，以 PP-OCRv6 為基礎、用 LINE 的畫面微調的辨識模型。把它當成服務跑起來，再用 `--ocr http://host:port` 指給 aletsch；Android 上就是用它。
 
+### Android：只看畫面，不問 App（`--source picture`）
+
+Android 上另有一種讀法：完全不向 App 要畫面樹，只靠截圖。aletsch 依聊天畫面的樣子把截圖拆開（訊息在單色的氣泡上、別人的氣泡靠左、自己的靠右、時間在氣泡腳邊、名字在氣泡上方），把氣泡裡的字一行一行切開，交給辨識服務讀。捲動、接合、輸出與畫面樹的讀法共用同一套程式。
+
+```
+aletsch --android --source picture --ocr http://host:port
+```
+
+辨識服務要能「一張小圖當一行讀」：用 [PPOCRv6_Line](https://github.com/frakw/PPOCRv6_Line) 時，啟動服務要設 `PPOCR_LINE=400`。
+
+這種讀法還在早期，文字完全來自辨識，沒有第二個來源可對照（JSON 裡沒有 `seen`）。目前的限制：
+
+* 聊天的桌布要是單色。桌布有圖案或照片時會直接說明並停止，請改用 `--source tree`，或在 LINE 裡把這個聊天的桌布換成單色。
+* LINE 的字體大小要是預設值；深色模式還沒試過。
+* 照片、貼圖、影片、檔案只靠外形分辨，分得不準；有些會被當成文字去讀。
+* 比一個畫面還高的訊息讀不到。
+* 標題太長時畫面上本來就被截斷，讀到的是截斷後的名稱。
+* 寄件人的名字也是辨識出來的，同一個人偶爾會被讀成兩種寫法。
+
+預設仍是 `--source tree`。
+
 ## 下載
 
 編譯好的程式在 [Releases](https://github.com/frakw/aletsch/releases)：
@@ -47,6 +68,7 @@ aletsch --since 2026-01-01   # 只要這一天之後的
 aletsch --android            # 用 adb 連著的 Android 裝置上 LINE 顯示的聊天
 aletsch --ocr off            # 只用畫面樹，不截圖
 aletsch --ocr http://host:port   # 截圖交給辨識服務
+aletsch --android --source picture --ocr http://host:port   # Android：只看截圖，不用畫面樹
 ```
 
 按 Ctrl-C 會停止並保留已讀到的部分。
