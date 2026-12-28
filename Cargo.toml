@@ -1,0 +1,51 @@
+[package]
+name = "aletsch"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Backs up the text of the one chat LINE is showing, by reading LINE's screen the way a screen reader does and checking it against a picture of the screen"
+
+[lib]
+name = "aletsch"
+path = "src/lib.rs"
+
+[[bin]]
+name = "aletsch"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.5", features = ["derive", "env"] }
+regex = "1.11"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+png = "0.18"
+gpui = { version = "0.3.0", optional = true }
+# Shaders are compiled when the window opens, so building needs no Metal toolchain.
+gpui_platform = { version = "0.3.0", optional = true, features = ["runtime_shaders", "font-kit"] }
+
+[features]
+# A small window besides the command line: `aletsch gui`.
+gui = ["dep:gpui", "dep:gpui_platform"]
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
+    "Win32_Storage_Xps",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_System_Com",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }

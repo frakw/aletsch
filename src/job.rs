@@ -1,0 +1,382 @@
+//! One run of a backup, started and watched from outside: by the command line or a window.
+
+use crate::control::Control;
+use crate::line::{Options, Progress, Reader, Transcript, as_export};
+use crate::ocr::Recognizer;
+use crate::ui::{Frame, Screen};
+use anyhow::{Context, Result};
+use chrono::NaiveDate;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// What to back up and how.
+#[derive(Debug, Clone)]
+pub struct Settings {
+    /// Read LINE on an Android device reached through `adb` (empty: the only one connected),
+    /// not the LINE app of this computer.
+    pub android: Option<String>,
+    /// The folder the backup is written to.
+    pub out: PathBuf,
+    pub since: Option<NaiveDate>,
+    /// The name the user's own messages are written under in the text file.
+    pub me: String,
+    /// `system`, the address of a recognition service, or `off`.
+    pub ocr: String,
+    pub languages: String,
+    pub minutes: Option<u64>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            android: None,
+            out: PathBuf::from("."),
+            since: None,
+            me: "我".to_string(),
+            ocr: "system".to_string(),
+            languages: "chi_tra+eng".to_string(),
+            minutes: None,
+        }
+    }
+}
+
+fn recognizer(how: &str, languages: &str) -> Result<Option<Box<dyn Recognizer>>> {
+    let how = how.trim();
+    if how.eq_ignore_ascii_case("off") {
+        return Ok(None);
+    }
+    if how.starts_with("http://") || how.starts_with("https://") {
+        return Ok(Some(Box::new(crate::vlm::VisionModel::new(how)?)));
+    }
+    if how.eq_ignore_ascii_case("system") {
+        #[cfg(target_os = "macos")]
+        return Ok(Some(Box::new(crate::macocr::Vision::new(languages)?)));
+        #[cfg(windows)]
+        return Ok(Some(Box::new(crate::winocr::System::new(languages)?)));
+    }
+    let _ = languages;
+    anyhow::bail!(
+        "`--ocr {how}` is not known here: `system` (on a Mac or on Windows), the address of a \
+         recognition service (http://host:port), or `off`"
+    )
+}
+
+/// Where a run stands, shared between the reading and what shows it.
+#[derive(Default, Clone, Copy)]
+pub struct Status {
+    pub progress: Progress,
+    /// LINE's window and its list of messages, once found.
+    pub window: Option<(Frame, Frame)>,
+}
+
+/// What a run came to.
+pub struct Outcome {
+    pub transcript: Transcript,
+    pub text: PathBuf,
+    pub json: PathBuf,
+    /// Characters the app told and the picture showed too, of how many.
+    pub agreed: Option<(usize, usize)>,
+    pub reader: String,
+}
+
+/// A name for a file from the title of a chat.
+fn file_name(title: &str) -> String {
+    let name: String = title
+        .chars()
+        .map(|c| {
+            if c.is_control() || "/\\:*?\"<>|".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let name = name.trim().trim_matches('.').to_string();
+    if name.is_empty() {
+        "chat".to_string()
+    } else {
+        name
+    }
+}
+
+fn read(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) -> Result<Outcome> {
+    let recognizer = recognizer(&cli.ocr, &cli.languages)?;
+    let (mut screen, source, check): (Box<dyn Screen>, &str, Option<Box<dyn Recognizer>>) =
+        match &cli.android {
+            Some(serial) => {
+                let serial = (!serial.is_empty()).then(|| serial.clone());
+                let phone = crate::android::AndroidLine::connect(serial)?;
+                // On a phone the app tells where things are and the picture what they say.
+                match recognizer {
+                    Some(recognizer) => (
+                        Box::new(crate::ocr::HybridPhone::new(phone, recognizer)),
+                        "line-android",
+                        None,
+                    ),
+                    None => (Box::new(phone), "line-android", None),
+                }
+            }
+            None => {
+                let (screen, source) = desktop()?;
+                (screen, source, recognizer)
+            }
+        };
+    let reader_name = match &check {
+        Some(recognizer) => format!(
+            "{}, checked by {}",
+            screen.describe(),
+            recognizer.describe()
+        ),
+        None => screen.describe(),
+    };
+    let options = Options {
+        since: cli.since,
+        limit: cli.minutes.map(|minutes| Duration::from_secs(minutes * 60)),
+    };
+    let for_progress = Arc::clone(&status);
+    let for_window = Arc::clone(&status);
+    let mut reader = Reader::new(screen.as_mut(), source, options, control)
+        .on_progress(move |progress| {
+            if let Ok(mut status) = for_progress.lock() {
+                status.progress = progress;
+            }
+        })
+        .on_window(move |window, messages| {
+            if let Ok(mut status) = for_window.lock() {
+                status.window = Some((window, messages));
+            }
+        });
+    if let Some(recognizer) = check {
+        reader = reader.check_with(recognizer);
+    }
+    let transcript = reader.read_open_chat()?;
+    let agreed = reader
+        .agreement()
+        .filter(|agreement| agreement.characters > 0)
+        .map(|agreement| (agreement.found, agreement.characters));
+    drop(reader);
+
+    std::fs::create_dir_all(&cli.out)
+        .with_context(|| format!("the folder {} could not be made", cli.out.display()))?;
+    let name = file_name(&transcript.title);
+    let text = cli.out.join(format!("[LINE] {name}.txt"));
+    let json = cli.out.join(format!("[LINE] {name}.json"));
+    std::fs::write(&text, as_export(&transcript, &cli.me))?;
+    std::fs::write(&json, serde_json::to_string_pretty(&transcript)?)?;
+    Ok(Outcome {
+        transcript,
+        text,
+        json,
+        agreed,
+        reader: reader_name,
+    })
+}
+
+fn desktop() -> Result<(Box<dyn Screen>, &'static str)> {
+    #[cfg(target_os = "macos")]
+    {
+        Ok((Box::new(crate::macos::MacLine::connect()?), "line-mac"))
+    }
+    #[cfg(windows)]
+    {
+        Ok((
+            Box::new(crate::windows::WinLine::connect()?),
+            "line-windows",
+        ))
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        anyhow::bail!("LINE has no app for this system. Read LINE on an Android device (--android)")
+    }
+}
+
+/// A run that goes on by itself until it is done or asked to end.
+pub struct Job {
+    control: Arc<Control>,
+    status: Arc<Mutex<Status>>,
+    worker: Option<std::thread::JoinHandle<Result<Outcome>>>,
+}
+
+impl Job {
+    pub fn start(settings: Settings) -> Self {
+        let control = Arc::new(Control::default());
+        let status = Arc::new(Mutex::new(Status::default()));
+        let worker = {
+            let (control, status) = (Arc::clone(&control), Arc::clone(&status));
+            std::thread::spawn(move || read(&settings, control, status))
+        };
+        Self {
+            control,
+            status,
+            worker: Some(worker),
+        }
+    }
+
+    /// End the run; what was read is kept and written.
+    pub fn stop(&self) {
+        self.control.want_stop();
+    }
+
+    pub fn stopping(&self) -> bool {
+        self.control.stopping()
+    }
+
+    pub fn status(&self) -> Status {
+        self.status.lock().map(|status| *status).unwrap_or_default()
+    }
+
+    pub fn finished(&self) -> bool {
+        self.worker
+            .as_ref()
+            .is_none_or(|worker| worker.is_finished())
+    }
+
+    /// What the run came to; waits for it if it still goes.
+    pub fn outcome(&mut self) -> Result<Outcome> {
+        self.worker
+            .take()
+            .context("the run was asked for its outcome twice")?
+            .join()
+            .map_err(|_| anyhow::anyhow!("the reading broke off"))?
+    }
+}
+
+/// What a finished run is to tell the user, line by line.
+pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
+    let transcript = &outcome.transcript;
+    let days = match (transcript.lines.first(), transcript.lines.last()) {
+        (Some(first), Some(last)) => format!("{} – {}", first.date, last.date),
+        _ => "—".to_string(),
+    };
+    let seen = |least: u8| {
+        transcript
+            .lines
+            .iter()
+            .filter(|line| line.seen.is_some_and(|seen| seen < least))
+            .count()
+    };
+    let (checked, doubtful) = (seen(101), seen(80));
+    let mut lines = Vec::new();
+    if chinese {
+        lines.push(format!("讀取方式：{}", outcome.reader));
+        lines.push(format!(
+            "訊息與通知：{} 則（{days}）",
+            transcript.lines.len()
+        ));
+        lines.push(format!(
+            "是否讀到聊天開頭：{}",
+            if transcript.reached_start {
+                "是"
+            } else {
+                "否（中途停止，或 LINE 沒有再給更早的訊息）"
+            }
+        ));
+        if transcript.gaps > 0 {
+            lines.push(format!(
+                "接不上的地方：{} 處，那裡可能少了訊息",
+                transcript.gaps
+            ));
+        }
+        if let Some((found, all)) = outcome.agreed {
+            lines.push(format!(
+                "畫面對照：{checked} 則訊息對照過，文字相符 {:.1}%，其中 {doubtful} 則相符不到八成（JSON 內 seen 欄位）",
+                found as f64 * 100.0 / all as f64
+            ));
+        }
+        lines.push(format!("文字檔：{}", outcome.text.display()));
+        lines.push(format!("JSON：{}", outcome.json.display()));
+    } else {
+        lines.push(format!("Read by: {}", outcome.reader));
+        lines.push(format!(
+            "Messages and notices: {} ({days})",
+            transcript.lines.len()
+        ));
+        lines.push(format!(
+            "Reached the beginning of the chat: {}",
+            if transcript.reached_start {
+                "yes"
+            } else {
+                "no (stopped, or LINE gave nothing older)"
+            }
+        ));
+        if transcript.gaps > 0 {
+            lines.push(format!(
+                "Places that could not be joined: {}; messages may be missing there",
+                transcript.gaps
+            ));
+        }
+        if let Some((found, all)) = outcome.agreed {
+            lines.push(format!(
+                "Against the screen: {checked} messages checked, {:.1}% of their text agrees, {doubtful} agree less than 80% (`seen` in the JSON)",
+                found as f64 * 100.0 / all as f64
+            ));
+        }
+        lines.push(format!("Text: {}", outcome.text.display()));
+        lines.push(format!("JSON: {}", outcome.json.display()));
+    }
+    lines
+}
+
+/// One line of where a run stands.
+pub fn progress_line(progress: Progress, chinese: bool) -> String {
+    let oldest = progress
+        .oldest
+        .map(|day| day.format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| "…".to_string());
+    if chinese {
+        format!(
+            "已讀 {} 列，讀到 {oldest}，已對照畫面 {} 列",
+            progress.rows, progress.checked
+        )
+    } else {
+        format!(
+            "{} rows read, back to {oldest}, {} checked against the screen",
+            progress.rows, progress.checked
+        )
+    }
+}
+
+/// What the panel over LINE says while a run goes (Mac).
+pub fn panel_text(
+    progress: Progress,
+    chinese: bool,
+    ending: bool,
+    stop_hint: (&str, &str),
+) -> String {
+    let oldest = progress
+        .oldest
+        .map(|day| day.format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| "…".to_string());
+    if chinese {
+        format!(
+            "aletsch 正在備份這個聊天\n請先不要操作 LINE\n\n已讀 {} 列　讀到 {oldest}\n已對照畫面 {} 列\n\n{}",
+            progress.rows,
+            progress.checked,
+            if ending {
+                "正在結束…"
+            } else {
+                stop_hint.0
+            }
+        )
+    } else {
+        format!(
+            "aletsch is backing up this chat\nPlease leave LINE alone\n\n{} rows, back to {oldest}\n{} checked against the screen\n\n{}",
+            progress.rows,
+            progress.checked,
+            if ending { "Ending…" } else { stop_hint.1 }
+        )
+    }
+}
+
+/// Whether the user reads Chinese first.
+pub fn chinese() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macpanel::reads_chinese()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::env::var("LANG").is_ok_and(|lang| lang.starts_with("zh"))
+    }
+}

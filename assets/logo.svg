@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="aletsch">
+  <title>aletsch</title>
+  <defs>
+    <clipPath id="disc"><circle cx="256" cy="256" r="240"/></clipPath>
+  </defs>
+  <circle cx="256" cy="256" r="240" fill="#b86248"/>
+  <g clip-path="url(#disc)">
+    <!-- the mountains behind -->
+    <path d="M-10 330 L120 150 L190 235 L262 120 L350 250 L410 190 L530 340 L530 520 L-10 520 Z" fill="#d98f73"/>
+    <path d="M262 120 L300 177 L276 168 L258 196 L240 170 L224 180 Z" fill="#ffffff"/>
+    <path d="M120 150 L150 187 L128 182 L112 204 L96 183 Z" fill="#ffffff" opacity=".9"/>
+    <path d="M410 190 L438 226 L416 220 L402 240 L388 221 Z" fill="#ffffff" opacity=".9"/>
+    <path d="M-10 420 C90 380 150 400 256 392 C370 384 430 372 530 410 L530 520 L-10 520 Z" fill="#cfe6ee"/>
+
+    <!-- body -->
+    <path d="M118 540 C104 430 146 350 256 350 C366 350 408 430 394 540 Z" fill="#ffffff"/>
+    <path d="M196 540 C190 462 214 414 256 414 C298 414 322 462 316 540 Z" fill="#f6e3d6"/>
+
+    <!-- ears -->
+    <circle cx="170" cy="182" r="30" fill="#ffffff"/>
+    <circle cx="342" cy="182" r="30" fill="#ffffff"/>
+    <circle cx="171" cy="185" r="14" fill="#b86248"/>
+    <circle cx="341" cy="185" r="14" fill="#b86248"/>
+
+    <!-- head -->
+    <path d="M256 150 C338 150 384 204 384 270 C384 340 330 384 256 384 C182 384 128 340 128 270 C128 204 174 150 256 150 Z" fill="#ffffff"/>
+    <!-- the darker cap of the head -->
+    <path d="M256 150 C312 150 351 176 370 214 C338 196 300 202 256 236 C212 202 174 196 142 214 C161 176 200 150 256 150 Z" fill="#f0cdb9"/>
+
+    <!-- eyes -->
+    <circle cx="205" cy="254" r="15" fill="#3b2a24"/>
+    <circle cx="307" cy="254" r="15" fill="#3b2a24"/>
+    <circle cx="210" cy="249" r="5" fill="#ffffff"/>
+    <circle cx="312" cy="249" r="5" fill="#ffffff"/>
+
+    <!-- cheeks -->
+    <ellipse cx="216" cy="318" rx="44" ry="36" fill="#f6e3d6"/>
+    <ellipse cx="296" cy="318" rx="44" ry="36" fill="#f6e3d6"/>
+    <circle cx="164" cy="300" r="13" fill="#b86248" opacity=".28"/>
+    <circle cx="348" cy="300" r="13" fill="#b86248" opacity=".28"/>
+
+    <!-- nose and mouth -->
+    <path d="M236 286 C236 276 276 276 276 286 C276 298 262 306 256 306 C250 306 236 298 236 286 Z" fill="#3b2a24"/>
+    <path d="M256 306 L256 322" stroke="#3b2a24" stroke-width="5" stroke-linecap="round"/>
+    <path d="M232 326 C242 336 252 334 256 322 C260 334 270 336 280 326" fill="none" stroke="#3b2a24" stroke-width="5" stroke-linecap="round"/>
+    <!-- teeth -->
+    <path d="M244 331 L268 331 L268 352 C268 357 258 357 256 352 C254 357 244 357 244 352 Z" fill="#ffffff" stroke="#3b2a24" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M256 332 L256 352" stroke="#3b2a24" stroke-width="3"/>
+
+    <!-- paws held together -->
+    <ellipse cx="226" cy="430" rx="26" ry="20" fill="#ffffff" stroke="#b86248" stroke-width="6"/>
+    <ellipse cx="286" cy="430" rx="26" ry="20" fill="#ffffff" stroke="#b86248" stroke-width="6"/>
+    <path d="M216 436 L216 446 M228 438 L228 448 M276 438 L276 448 M288 436 L288 446" stroke="#b86248" stroke-width="5" stroke-linecap="round"/>
+  </g>
+  <circle cx="256" cy="256" r="240" fill="none" stroke="#ffffff" stroke-width="10"/>
+</svg>

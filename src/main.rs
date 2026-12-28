@@ -1,0 +1,201 @@
+//! aletsch: back up the text of the chat LINE is showing.
+
+#[cfg(target_os = "macos")]
+use aletsch::job::panel_text;
+use aletsch::job::{Job, Settings, chinese, progress_line, report};
+use anyhow::Result;
+use chrono::NaiveDate;
+use clap::{Parser, Subcommand};
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+#[cfg(feature = "gui")]
+mod gui;
+
+#[derive(Parser)]
+#[command(
+    name = "aletsch",
+    version,
+    about = "Backs up the text of the chat LINE is showing. Open the chat in LINE, run this, and leave LINE alone until it is done. Photos, videos and files are not backed up."
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+    /// Read LINE on an Android device connected through adb, not the LINE app of this
+    /// computer; with a serial number if several devices are connected
+    #[arg(global = true, long, value_name = "SERIAL", num_args = 0..=1, default_missing_value = "")]
+    android: Option<String>,
+    /// The folder the backup is written to
+    #[arg(global = true, short, long, default_value = ".")]
+    out: PathBuf,
+    /// Only messages from this day on (2026-01-31)
+    #[arg(global = true, long)]
+    since: Option<NaiveDate>,
+    /// The name your own messages are written under in the text file
+    #[arg(global = true, long, default_value = "我")]
+    me: String,
+    /// What reads the pictures of the screen: `system` (the text recognition of macOS or
+    /// Windows), the address of a recognition service (http://host:port), or
+    /// `off` for no pictures at all
+    #[arg(global = true, long, default_value = "system")]
+    ocr: String,
+    /// The languages the chat is mostly in, the main one first
+    #[arg(global = true, long, default_value = "chi_tra+eng")]
+    languages: String,
+    /// Stop after this many minutes, keeping what was read
+    #[arg(global = true, long)]
+    minutes: Option<u64>,
+    /// Show nothing over LINE's window while reading
+    #[arg(global = true, long)]
+    no_panel: bool,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Open a small window with a Start and a Stop button instead of running in the terminal
+    #[cfg(feature = "gui")]
+    Gui,
+    /// Read the text in one PNG picture given on standard input and write its lines as JSON:
+    /// what aletsch runs when a picture has to be read by a program of its own
+    #[command(hide = true)]
+    Recognize {
+        #[arg(long, default_value = "chi_tra+eng")]
+        languages: String,
+        #[arg(long)]
+        apart: bool,
+    },
+}
+
+/// Set when the user asks the run to end (Ctrl-C): what was read is kept.
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+fn listen_for_interrupt() {
+    unsafe extern "C" {
+        fn signal(signal: i32, handler: extern "C" fn(i32)) -> usize;
+    }
+    extern "C" fn interrupted(_: i32) {
+        INTERRUPTED.store(true, Ordering::SeqCst);
+    }
+    // SAFETY: the handler only stores a flag.
+    unsafe { signal(2, interrupted) };
+}
+
+#[cfg(windows)]
+fn listen_for_interrupt() {
+    use windows::Win32::System::Console::SetConsoleCtrlHandler;
+    use windows::core::BOOL;
+    unsafe extern "system" fn interrupted(_: u32) -> BOOL {
+        INTERRUPTED.store(true, Ordering::SeqCst);
+        BOOL(1)
+    }
+    // SAFETY: the handler only stores a flag.
+    let _ = unsafe { SetConsoleCtrlHandler(Some(interrupted), true) };
+}
+
+fn settings(cli: &Cli) -> Settings {
+    Settings {
+        android: cli.android.clone(),
+        out: cli.out.clone(),
+        since: cli.since,
+        me: cli.me.clone(),
+        ocr: cli.ocr.clone(),
+        languages: cli.languages.clone(),
+        minutes: cli.minutes,
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
+    listen_for_interrupt();
+    let chinese = chinese();
+    let with_panel = !cli.no_panel && cli.android.is_none();
+    let mut job = Job::start(settings(&cli));
+    #[cfg(target_os = "macos")]
+    let mut panel = with_panel.then(aletsch::macpanel::Panel::new).flatten();
+    #[cfg(target_os = "macos")]
+    let mut placed = None;
+    #[cfg(not(target_os = "macos"))]
+    let _ = with_panel;
+    let mut shown = String::new();
+    while !job.finished() {
+        let ending = INTERRUPTED.load(Ordering::SeqCst);
+        if ending {
+            job.stop();
+        }
+        let status = job.status();
+        #[cfg(target_os = "macos")]
+        if let Some(panel) = &mut panel {
+            if let Some((window, messages)) = status.window
+                && placed != status.window
+            {
+                panel.place(window, messages);
+                placed = status.window;
+            }
+            let hint = (
+                "要停止：在終端機按 Ctrl-C",
+                "To stop: Ctrl-C in the terminal",
+            );
+            panel.say(&panel_text(status.progress, chinese, ending, hint));
+            panel.turn(0.2);
+        } else {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        #[cfg(not(target_os = "macos"))]
+        std::thread::sleep(Duration::from_millis(200));
+        let line = progress_line(status.progress, chinese);
+        if line != shown && status.progress.rows > 0 {
+            eprint!("\r\x1b[2K{line}");
+            let _ = std::io::stderr().flush();
+            shown = line;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    drop(panel);
+    if !shown.is_empty() {
+        eprintln!();
+    }
+    let outcome = job.outcome()?;
+    for line in report(&outcome, chinese) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+fn main() {
+    let cli = Cli::parse();
+    let outcome = match cli.command {
+        Some(Command::Recognize {
+            ref languages,
+            apart,
+        }) => recognize(languages, apart),
+        #[cfg(feature = "gui")]
+        Some(Command::Gui) => {
+            gui::run(settings(&cli));
+            Ok(())
+        }
+        None => run(cli),
+    };
+    if let Err(error) = outcome {
+        eprintln!("aletsch: {error:#}");
+        std::process::exit(1);
+    }
+}
+
+fn recognize(languages: &str, apart: bool) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::io::Read;
+        let mut png = Vec::new();
+        std::io::stdin().read_to_end(&mut png)?;
+        let lines = aletsch::macocr::Vision::new(languages)?.here(&png, apart)?;
+        println!("{}", aletsch::macocr::to_json(&lines));
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (languages, apart);
+        anyhow::bail!("only on a Mac")
+    }
+}

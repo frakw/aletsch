@@ -1,0 +1,1365 @@
+//! LINE's screens, and how a chat is read off them.
+
+pub mod parse;
+pub mod phone;
+
+use crate::control::Control;
+use crate::ui::{Frame, Node, Role, Screen};
+use anyhow::{Context, Result};
+use chrono::NaiveDate;
+use parse::{Item, Sender};
+use regex::Regex;
+use serde::Serialize;
+use std::sync::{Arc, LazyLock};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+/// The parts of LINE's main window.
+pub struct Window<'a> {
+    pub chat_list: Option<&'a Node>,
+    pub message_list: Option<&'a Node>,
+    /// The title of the open chat.
+    pub title: Option<String>,
+    /// What to press to get to the chat list, where it is on a screen of its own.
+    pub chats_tab: Option<usize>,
+}
+
+static RE_TITLE_COUNT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?s)(.+?), [\d,]+ ?(?:人|名|members?)?$").unwrap());
+
+fn strip_member_count(label: &str) -> String {
+    match RE_TITLE_COUNT.captures(label) {
+        Some(c) => c[1].to_string(),
+        None => label.to_string(),
+    }
+}
+
+impl<'a> Window<'a> {
+    /// Tell the parts of the window: on a phone by the names of the elements, on a computer by
+    /// where they are (the chat list is the left list, the messages the right one, the title
+    /// the first named button above the messages).
+    pub fn of(root: &'a Node) -> Self {
+        if let Some(window) = phone::window(root) {
+            return window;
+        }
+        let all = root.walk();
+        let mut lists: Vec<&Node> = all
+            .iter()
+            .copied()
+            .filter(|n| n.role == Role::List && n.frame.width > 50.0 && n.frame.height > 50.0)
+            .collect();
+        lists.sort_by(|a, b| a.frame.x.total_cmp(&b.frame.x));
+        let chat_list = lists.first().copied();
+        // Right of the chat list a chat may have more lists than its messages (the strip with
+        // an announcement at its top is one): the messages are the highest of them.
+        let message_list = lists[lists.len().min(1)..]
+            .iter()
+            .copied()
+            .max_by(|a, b| a.frame.height.total_cmp(&b.frame.height));
+        let title = message_list.and_then(|messages| {
+            all.iter()
+                .filter(|n| {
+                    n.role == Role::Button
+                        && !n.text().is_empty()
+                        && n.frame.bottom() <= messages.frame.y + 1.0
+                        && n.frame.x >= messages.frame.x
+                })
+                .min_by(|a, b| a.frame.x.total_cmp(&b.frame.x))
+                .map(|n| strip_member_count(n.text()))
+        });
+        Self {
+            chat_list,
+            message_list,
+            title,
+            chats_tab: None,
+        }
+    }
+}
+
+/// What a row of the message list says.
+fn row_text(row: &Node) -> Option<&str> {
+    row.walk()
+        .into_iter()
+        .find(|n| n.role == Role::Text && !n.text().is_empty())
+        .map(|n| n.text())
+}
+
+/// What one row of a chat holds.
+#[derive(Debug, Clone, PartialEq)]
+enum Entry {
+    /// LINE's one-sentence description of the row, still to be taken apart.
+    Sentence(String),
+    Item(Item),
+    /// A part of a message whose row was cut off by the edge of the list: the upper part
+    /// (`upper`), with the sender, or the lower one, with the time. See [`Strip::oldest_first`].
+    Piece {
+        upper: bool,
+        piece: phone::Piece,
+    },
+}
+
+/// A row as it was seen in one look at a list.
+#[derive(Debug, Clone, PartialEq)]
+struct Seen {
+    /// What the row reads as: rows are told apart and found again by it.
+    text: String,
+    top: f64,
+    height: f64,
+    entry: Entry,
+}
+
+impl Seen {
+    /// Whether the whole row was in view. Of a row cut off by the edge of the list only one
+    /// end is where it seems to be: the upper end of an upper part, the lower end of a lower
+    /// one.
+    fn whole(&self) -> bool {
+        !matches!(self.entry, Entry::Piece { .. })
+    }
+
+    /// The end of the row that is where it seems to be.
+    fn anchor(&self) -> f64 {
+        match self.entry {
+            Entry::Piece { upper: false, .. } => self.top + self.height,
+            _ => self.top,
+        }
+    }
+
+    /// The day this row starts, if it is a day divider.
+    fn day(&self, today: NaiveDate) -> Option<NaiveDate> {
+        match &self.entry {
+            Entry::Sentence(text) => parse::parse_date(text),
+            Entry::Item(Item::Date(date)) => Some(*date),
+            Entry::Item(Item::DayWithoutYear { month, day }) => {
+                parse::latest_not_after(*month, *day, today)
+            }
+            Entry::Item(_) | Entry::Piece { .. } => None,
+        }
+    }
+}
+
+/// Which rows at the edges of a list to take.
+#[derive(Clone, Copy)]
+struct Edges {
+    top: bool,
+    bottom: bool,
+}
+
+/// What is known of the place where the rows are read.
+#[derive(Clone, Copy)]
+struct View {
+    list: Frame,
+    screen_width: f64,
+    today: NaiveDate,
+}
+
+fn seen(rows: &[Node], view: View, edges: Edges) -> Vec<Seen> {
+    let mut all = Vec::new();
+    for row in rows {
+        let found = phone::entries(row, view.today, view.screen_width);
+        if found.is_empty() {
+            // Of a phone's row too little may be in view to tell what it is (the count of
+            // its reactions alone): that is no sentence about a row.
+            if phone::is_row(row) {
+                continue;
+            }
+            if let Some(text) = row_text(row) {
+                all.push(Seen {
+                    text: text.to_string(),
+                    top: row.frame.y,
+                    height: row.frame.height,
+                    entry: Entry::Sentence(text.to_string()),
+                });
+            }
+            continue;
+        }
+        for one in found {
+            // A phone tells only the part of a row that is in view: a row cut off by the edge
+            // of the list may lack its sender or its time, and its place is not its real one.
+            let cut_at_top = one.frame.y <= view.list.y + 1.0;
+            let cut_at_bottom = one.frame.bottom() >= view.list.bottom() - 1.0;
+            if (cut_at_top && !edges.top) || (cut_at_bottom && !edges.bottom) {
+                // Of a message what is in view is kept: one higher than the list is never
+                // in view as a whole, and is put together from its parts in the end.
+                if let Some(piece) = one.piece.filter(|_| cut_at_top != cut_at_bottom) {
+                    all.push(Seen {
+                        text: format!("part of {:?}", piece.said.as_ref().unwrap_or(&piece.text)),
+                        top: one.frame.y,
+                        height: one.frame.height,
+                        entry: Entry::Piece {
+                            upper: cut_at_bottom,
+                            piece,
+                        },
+                    });
+                }
+                continue;
+            }
+            // A message whose time is not on screen (yet) is no line between messages.
+            if one.piece.is_some() && matches!(one.item, Item::Notice(_)) {
+                continue;
+            }
+            all.push(Seen {
+                text: format!("{:?}", one.item),
+                top: one.frame.y,
+                height: one.frame.height,
+                entry: Entry::Item(one.item),
+            });
+        }
+    }
+    all
+}
+
+/// A row with its place in the whole chat.
+#[derive(Debug, Clone)]
+struct Placed {
+    /// Where the row's top is, counted in the units of the screen from where the first look
+    /// had it.
+    at: f64,
+    height: f64,
+    entry: Entry,
+}
+
+impl Placed {
+    fn whole(&self) -> bool {
+        !matches!(self.entry, Entry::Piece { .. })
+    }
+}
+
+/// Lay what a list tells now over what it told before, both in the order of the chat: the
+/// rows the two have in common are found by what they read as. Whether they had any in common;
+/// if not, `now` is taken to be older, since the list is only ever moved towards its beginning.
+fn laid_over(known: Vec<Seen>, now: Vec<Seen>) -> (Vec<Seen>, bool) {
+    if known.is_empty() || now.is_empty() {
+        return (if now.is_empty() { known } else { now }, true);
+    }
+    // Every pair of rows that read the same says by how many rows `now` begins before
+    // `known`. What most pairs say holds: single rows may read differently from one time to
+    // the next (how many have read a message), and rows that read the same (photos) say
+    // several things.
+    let mut votes: std::collections::HashMap<isize, usize> = std::collections::HashMap::new();
+    let mut places: std::collections::HashMap<&str, Vec<usize>> = std::collections::HashMap::new();
+    for (at, row) in now.iter().enumerate() {
+        places.entry(row.text.as_str()).or_default().push(at);
+    }
+    for (at, row) in known.iter().enumerate() {
+        for other in places.get(row.text.as_str()).into_iter().flatten() {
+            *votes.entry(*other as isize - at as isize).or_default() += 1;
+        }
+    }
+    let best = votes
+        .iter()
+        .max_by_key(|(ahead, count)| (**count, -ahead.abs()))
+        .map(|(ahead, count)| (*ahead, *count));
+    if std::env::var_os("ALETSCH_TRACE").is_some() {
+        let mut top: Vec<_> = votes.iter().map(|(a, c)| (*c, *a)).collect();
+        top.sort_by(|a, b| b.cmp(a));
+        top.truncate(4);
+        eprintln!(
+            "laid over: known {} now {} votes {top:?}",
+            known.len(),
+            now.len()
+        );
+    }
+    if let Some((ahead, count)) = best
+        && (count >= 3 || count == known.len().min(now.len()))
+    {
+        return if ahead >= 0 {
+            // `now` begins `ahead` rows before `known`: it is taken as it is, and what
+            // `known` holds beyond its end is kept.
+            let have = now.len() - (ahead as usize).min(now.len());
+            let mut all = now;
+            all.extend(known.into_iter().skip(have));
+            (all, true)
+        } else {
+            // `now` begins later: what `known` holds before it is kept.
+            let before = ((-ahead) as usize).min(known.len());
+            let end = before + now.len();
+            let mut all: Vec<Seen> = known.iter().take(before).cloned().collect();
+            all.extend(now);
+            all.extend(known.into_iter().skip(end));
+            (all, true)
+        };
+    }
+    let mut all = now;
+    all.extend(known);
+    (all, false)
+}
+
+/// The rows of one chat, gathered from many looks at a list that is moved in between.
+///
+/// A list shows only the rows in view, and the same words may stand in several rows (three
+/// photos in a row read the same). So the looks are joined by place, not by words: rows seen in
+/// two looks tell how far the list has moved, and that puts every row of the new look in its
+/// place.
+#[derive(Default)]
+struct Strip {
+    rows: Vec<Placed>,
+    /// Added to a row's place on screen to get its place in the chat.
+    offset: f64,
+    last: Vec<Seen>,
+    /// Whether a look was taken in yet.
+    begun: bool,
+    /// Whether how far the list moved before the look to come is known from the device.
+    sure: bool,
+    /// How often a look shared no row with the one before, so that rows may be missing.
+    gaps: usize,
+}
+
+const SAME_PLACE: f64 = 3.0;
+
+impl Strip {
+    /// How far the rows moved down the screen between the last look and this one.
+    ///
+    /// Every pair of rows that read the same proposes a distance. A distance is possible if it
+    /// lays the two looks over each other without a contradiction: wherever both looks cover the
+    /// same place, they show the same row. Among the possible ones the one nearest to `expected`
+    /// wins, since rows that read the same (photos in a row) allow several.
+    fn movement(&self, now: &[Seen], expected: f64) -> Option<f64> {
+        let same = |a: &Seen, b: &Seen| match (&a.entry, &b.entry) {
+            // Parts of a row are the same if they are the same end of it; how much of the
+            // row is in view differs from look to look.
+            (Entry::Piece { upper: a_upper, .. }, Entry::Piece { upper: b_upper, .. }) => {
+                a.text == b.text && a_upper == b_upper
+            }
+            (Entry::Piece { .. }, _) | (_, Entry::Piece { .. }) => false,
+            _ => a.text == b.text && (a.height - b.height).abs() < 1.0,
+        };
+        let span = |rows: &[Seen]| {
+            let mut whole = rows.iter().filter(|r| r.whole());
+            let first = whole.next().map_or(f64::INFINITY, |r| r.top);
+            (first, whole.next_back().map_or(first, |r| r.top))
+        };
+        let (now_first, now_last) = span(now);
+        let possible = |moved: f64| {
+            self.last.iter().filter(|old| old.whole()).all(|old| {
+                let at = old.top + moved;
+                // A row that would lie outside the new look says nothing.
+                at < now_first - SAME_PLACE
+                    || at > now_last + SAME_PLACE
+                    || now
+                        .iter()
+                        .any(|new| same(old, new) && (new.top - at).abs() < SAME_PLACE)
+            })
+        };
+        let mut best: Option<f64> = None;
+        for old in &self.last {
+            for new in now.iter().filter(|new| same(old, new)) {
+                let moved = new.anchor() - old.anchor();
+                if possible(moved)
+                    && best.is_none_or(|other| (moved - expected).abs() < (other - expected).abs())
+                {
+                    best = Some(moved);
+                }
+            }
+        }
+        best
+    }
+
+    /// By how much the place of this look is off, told by rows of it that are known already:
+    /// the amount most of them agree on. Nothing if none is near where it should be.
+    fn correction(&self, now: &[Seen]) -> f64 {
+        const NEAR: f64 = 160.0;
+        let mut votes: Vec<(f64, usize)> = Vec::new();
+        for row in now.iter().filter(|row| row.whole()) {
+            let at = row.top + self.offset;
+            for known in self.rows.iter().filter(|known| {
+                known.entry == row.entry
+                    && (known.height - row.height).abs() < 1.0
+                    && (known.at - at).abs() < NEAR
+            }) {
+                let off = known.at - at;
+                match votes
+                    .iter_mut()
+                    .find(|(other, _)| (*other - off).abs() < SAME_PLACE)
+                {
+                    Some((_, count)) => *count += 1,
+                    None => votes.push((off, 1)),
+                }
+            }
+        }
+        votes
+            .into_iter()
+            .max_by(|a, b| a.1.cmp(&b.1).then(b.0.abs().total_cmp(&a.0.abs())))
+            .map_or(0.0, |(off, _)| off)
+    }
+
+    /// How far the rows moved since the last look, if this look can be joined to it.
+    fn joins(&self, now: &[Seen], expected: f64) -> Option<f64> {
+        if !self.begun {
+            return Some(0.0);
+        }
+        let whole = |rows: &[Seen]| rows.iter().any(Seen::whole);
+        self.movement(now, expected).or_else(|| {
+            // In the middle of a message higher than the list no row is in view as a whole,
+            // and nothing can be found again: the list then went as far as the finger did.
+            // And where the device itself tells how far the list went, its word holds
+            // whether rows are found again or not: rows read from a picture may read
+            // differently each time.
+            (self.sure || !whole(now) || !whole(&self.last)).then_some(expected)
+        })
+    }
+
+    /// Take in one look. `expected` is how far the list was asked to move since the last one.
+    /// Returns how far it did move (if that could be told) and how many rows are new.
+    fn add(&mut self, now: Vec<Seen>, expected: f64) -> (Option<f64>, usize) {
+        let found = self.begun.then(|| self.movement(&now, expected)).flatten();
+        let moved = self.joins(&now, expected);
+        self.begun = true;
+        // Where the way the list went was only taken from the finger, the place may be off by
+        // a little, and rows known already would be taken for new ones. They are looked for
+        // near where they should be, and the place is set right by them.
+        let guessed = moved.is_some() && found.is_none();
+        match moved {
+            Some(moved) => {
+                self.offset -= moved;
+                if guessed {
+                    self.offset += self.correction(&now);
+                }
+            }
+            None => {
+                // Nothing in common with the last look: put this one clear of everything known,
+                // on the side the list was moved to, and remember that rows may be missing.
+                self.gaps += 1;
+                if now.is_empty() {
+                    self.last = now;
+                    return (None, 0);
+                }
+                let span = now.last().map_or(0.0, |r| r.top + r.height) - now[0].top;
+                self.offset = if expected >= 0.0 {
+                    let first = self.rows.iter().map(|r| r.at).fold(f64::INFINITY, f64::min);
+                    first - span - 10_000.0 - now[0].top
+                } else {
+                    let end = self
+                        .rows
+                        .iter()
+                        .map(|r| r.at + r.height)
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    end + 10_000.0 - now[0].top
+                };
+            }
+        }
+        let mut gained = 0;
+        for row in &now {
+            // A lower part is put just above its lower end: after everything above the row
+            // and before everything below it, wherever the row begins. Not so near the end
+            // that it would be taken for the row that follows.
+            let at = match row.entry {
+                Entry::Piece { upper: false, .. } => row.top + row.height - 2.0 * SAME_PLACE,
+                _ => row.top,
+            } + self.offset;
+            let known = self
+                .rows
+                .iter()
+                .position(|known| (known.at - at).abs() < SAME_PLACE);
+            let placed = Placed {
+                at,
+                height: row.height,
+                entry: row.entry.clone(),
+            };
+            match known {
+                None => {
+                    self.rows.push(placed);
+                    gained += 1;
+                }
+                // The whole row is worth more than a part of it seen before.
+                Some(known) if row.whole() && !self.rows[known].whole() => {
+                    self.rows[known] = placed;
+                }
+                Some(_) => {}
+            }
+        }
+        self.last = now;
+        (moved, gained)
+    }
+
+    /// The rows in the order of the chat. Messages that were only seen in parts are put
+    /// together here: the upper part of a row tells who sent it, the lower part when.
+    fn oldest_first(mut self) -> Vec<Entry> {
+        self.rows.sort_by(|a, b| a.at.total_cmp(&b.at));
+        // Where rows were seen as a whole: a part that lies in one of them is that row again.
+        // A part that begins where a whole row ends is the row after it.
+        let whole: Vec<(f64, f64)> = self
+            .rows
+            .iter()
+            .filter(|row| row.whole())
+            .map(|row| (row.at, row.at + row.height))
+            .collect();
+        let inside = |at: f64| {
+            whole
+                .iter()
+                .any(|(top, bottom)| at > top - SAME_PLACE && at < bottom - SAME_PLACE)
+        };
+        let mut entries = Vec::new();
+        let mut upper: Option<phone::Piece> = None;
+        // Which of the entries were put together from parts.
+        let mut pieced: Vec<usize> = Vec::new();
+        for row in self.rows {
+            match row.entry {
+                Entry::Piece { .. } if inside(row.at) => {}
+                Entry::Piece { upper: true, piece } => upper = Some(piece),
+                Entry::Piece {
+                    upper: false,
+                    piece,
+                } => {
+                    // The part right above is the other end of the same message, unless the
+                    // two show different words: then they are parts of two messages.
+                    let above = upper
+                        .take()
+                        .filter(|above| match (&above.said, &piece.said) {
+                            (Some(above), Some(below)) => above == below,
+                            _ => true,
+                        });
+                    // Without its time a message cannot be kept; the lower part has it.
+                    let Some(time) = piece.time else {
+                        continue;
+                    };
+                    let (sender, text) = match above {
+                        Some(above) => (
+                            above.sender,
+                            above.said.or(piece.said).unwrap_or(above.text),
+                        ),
+                        None => (piece.sender, piece.said.unwrap_or(piece.text)),
+                    };
+                    pieced.push(entries.len());
+                    entries.push(Entry::Item(Item::Message { sender, text, time }));
+                }
+                entry => {
+                    upper = None;
+                    entries.push(entry);
+                }
+            }
+        }
+        // A part put a little off its place may be of a row that was seen whole as well:
+        // that message is there already, right next to it, and with the right time.
+        let words = |entry: &Entry| match entry {
+            Entry::Item(Item::Message { text, .. }) => Some(text.clone()),
+            _ => None,
+        };
+        let twice: Vec<usize> = pieced
+            .iter()
+            .copied()
+            .filter(|&at| {
+                let from = at.saturating_sub(3);
+                let to = (at + 4).min(entries.len());
+                (from..to).any(|other| {
+                    other != at
+                        && !pieced.contains(&other)
+                        && words(&entries[other]) == words(&entries[at])
+                })
+            })
+            .collect();
+        let mut at = 0;
+        entries.retain(|_| {
+            at += 1;
+            !twice.contains(&(at - 1))
+        });
+        entries
+    }
+}
+
+/// One line of a chat.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Line {
+    pub date: NaiveDate,
+    /// `HH:MM`; a notice takes the time of the message before it.
+    pub time: String,
+    /// Absent for a notice, empty for a message of the signed-in user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sender: Option<String>,
+    pub text: String,
+    /// Of a hundred characters the app told of this message, how many the picture of the
+    /// screen showed too, in the same order. Absent where the picture was not looked at, or
+    /// the row never was in view as a whole.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen: Option<u8>,
+}
+
+/// One chat, read.
+#[derive(Debug, Serialize)]
+pub struct Transcript {
+    pub format: &'static str,
+    /// Which LINE app it was read from, e.g. `line-mac`.
+    pub source: String,
+    pub title: String,
+    /// False if reading stopped before the beginning of what the app holds.
+    pub reached_start: bool,
+    /// How often the list jumped while it was read, so that messages may be missing there.
+    pub gaps: usize,
+    pub lines: Vec<Line>,
+}
+
+pub const FORMAT: &str = "aletsch-transcript/1";
+
+/// Turn the gathered rows into lines. Rows before the first day divider have no date and are
+/// left out; with `since`, so are earlier days. `title` names the sender where a chat between
+/// two people does not.
+fn to_lines(
+    entries: Vec<Entry>,
+    since: Option<NaiveDate>,
+    today: NaiveDate,
+    title: &str,
+) -> Vec<Line> {
+    let mut senders: Vec<String> = Vec::new();
+    let mut items: Vec<Item> = Vec::new();
+    for entry in entries {
+        let item = match entry {
+            Entry::Sentence(row) => parse::parse_row(&row, &senders),
+            Entry::Item(item) => item,
+            // Put together or left out before: see `Strip::oldest_first`.
+            Entry::Piece { .. } => continue,
+        };
+        if let Item::Message {
+            sender: Sender::Named(name),
+            ..
+        } = &item
+            && !senders.contains(name)
+        {
+            senders.push(name.clone());
+        }
+        items.push(item);
+    }
+    // A divider without a year is the latest such day that is not after the divider below it.
+    let mut limit = today;
+    for item in items.iter_mut().rev() {
+        match item {
+            Item::Date(date) => limit = *date,
+            Item::DayWithoutYear { month, day } => {
+                if let Some(date) = parse::latest_not_after(*month, *day, limit) {
+                    limit = date;
+                    *item = Item::Date(date);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut lines = Vec::new();
+    let mut day: Option<NaiveDate> = None;
+    let mut last_time = "00:00".to_string();
+    // Who wrote the message before, if it was not the user.
+    let mut before: Option<String> = None;
+    for item in items {
+        match item {
+            Item::Date(date) => {
+                day = Some(date);
+                last_time = "00:00".to_string();
+            }
+            Item::DayWithoutYear { .. } => {}
+            Item::Message { sender, text, time } => {
+                let sender = match sender {
+                    Sender::Me => String::new(),
+                    Sender::Named(name) => name,
+                    Sender::Unnamed => before.clone().unwrap_or_else(|| title.to_string()),
+                };
+                before = (!sender.is_empty()).then(|| sender.clone());
+                let Some(date) = day else { continue };
+                last_time = time.format("%H:%M").to_string();
+                lines.push(Line {
+                    date,
+                    time: last_time.clone(),
+                    sender: Some(sender),
+                    text,
+                    seen: None,
+                });
+            }
+            Item::Notice(text) => {
+                let Some(date) = day else { continue };
+                if text.is_empty() {
+                    continue;
+                }
+                lines.push(Line {
+                    date,
+                    time: last_time.clone(),
+                    sender: None,
+                    text,
+                    seen: None,
+                });
+            }
+        }
+    }
+    if let Some(since) = since {
+        lines.retain(|line| line.date >= since);
+    }
+    lines
+}
+
+/// What to read of the chat.
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    /// Leave out days before this one, and stop going back once they are reached.
+    pub since: Option<NaiveDate>,
+    /// Stop after this long, keeping what was read.
+    pub limit: Option<Duration>,
+}
+
+/// How far a run is, told while it goes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Progress {
+    /// Rows of the chat gathered so far (messages, days, notices).
+    pub rows: usize,
+    /// The oldest day reached.
+    pub oldest: Option<NaiveDate>,
+    /// Rows the picture of the screen was laid against.
+    pub checked: usize,
+}
+
+const SETTLE: Duration = Duration::from_millis(450);
+
+/// Reads the chat LINE shows, from its newest message back to its beginning.
+pub struct Reader<'a> {
+    screen: &'a mut dyn Screen,
+    source: String,
+    options: Options,
+    /// Lets the run be ended from outside and tells how far it is.
+    control: Arc<Control>,
+    today: NaiveDate,
+    screen_width: f64,
+    /// The picture of the screen laid against what the app tells, where that is wanted.
+    check: Option<crate::check::Check>,
+    progress: Box<dyn FnMut(Progress) + 'a>,
+    told: Progress,
+    window: Box<dyn FnMut(Frame, Frame) + 'a>,
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(
+        screen: &'a mut dyn Screen,
+        source: &str,
+        options: Options,
+        control: Arc<Control>,
+    ) -> Self {
+        Self {
+            screen,
+            source: source.to_string(),
+            options,
+            control,
+            today: chrono::Local::now().date_naive(),
+            screen_width: 0.0,
+            check: None,
+            progress: Box::new(|_| {}),
+            told: Progress::default(),
+            window: Box::new(|_, _| {}),
+        }
+    }
+
+    /// Lay the picture of the screen against what the app tells of each row.
+    pub fn check_with(mut self, recognizer: Box<dyn crate::ocr::Recognizer>) -> Self {
+        self.check = Some(crate::check::Check::new(recognizer));
+        self
+    }
+
+    /// Be told how far the run is, each time that changes.
+    pub fn on_progress(mut self, progress: impl FnMut(Progress) + 'a) -> Self {
+        self.progress = Box::new(progress);
+        self
+    }
+
+    /// Be told where LINE's window and its list of messages are, once they are found.
+    pub fn on_window(mut self, window: impl FnMut(Frame, Frame) + 'a) -> Self {
+        self.window = Box::new(window);
+        self
+    }
+
+    /// How far the picture of the screen agreed with the app, over the run.
+    pub fn agreement(&self) -> Option<crate::ocr::Agreement> {
+        self.check.as_ref().map(|check| check.agreement())
+    }
+
+    /// Where the messages of the chat on screen are, and its title.
+    fn open_chat(&mut self) -> Result<(String, Frame)> {
+        let mut root = self.screen.read()?;
+        // A notice over the screen hides everything else: close it and look again.
+        for _ in 0..3 {
+            let window = Window::of(&root);
+            if window.chat_list.is_some() || window.message_list.is_some() {
+                break;
+            }
+            let Some(button) = phone::notice_button(&root) else {
+                break;
+            };
+            self.screen.press(button)?;
+            sleep(SETTLE * 2);
+            root = self.screen.read()?;
+        }
+        self.screen_width = root.frame.width;
+        let window = Window::of(&root);
+        let list = window
+            .message_list
+            .map(|list| list.frame)
+            .context("LINE shows no chat. Open the chat to back up in LINE, then run this again")?;
+        (self.window)(root.frame, list);
+        Ok((window.title.unwrap_or_default(), list))
+    }
+
+    /// The rows in view, each laid against the picture where that is wanted.
+    fn rows(&mut self, list: Frame) -> Result<Vec<Node>> {
+        let rows = self.screen.rows_in_view(list)?;
+        if let Some(check) = &mut self.check
+            && let Err(error) = check.look(self.screen, &rows, list)
+            && std::env::var_os("ALETSCH_TRACE").is_some()
+        {
+            eprintln!("check: {error:#}");
+        }
+        Ok(rows)
+    }
+
+    fn tell(&mut self, rows: usize, oldest: Option<NaiveDate>) {
+        let now = Progress {
+            rows,
+            oldest: oldest.or(self.told.oldest),
+            checked: self.check.as_ref().map_or(0, |check| check.rows()),
+        };
+        if now != self.told {
+            self.control.set_progress(rows, 0);
+            self.told = now;
+            (self.progress)(now);
+        }
+    }
+
+    /// Read the chat LINE shows.
+    pub fn read_open_chat(&mut self) -> Result<Transcript> {
+        self.screen.attach(Arc::clone(&self.control));
+        self.screen.begin()?;
+        self.today = self.screen.today();
+        let outcome = self.read_chat();
+        self.screen.end();
+        let mut transcript = outcome?;
+        if let Some(check) = &self.check {
+            check.mark(&mut transcript.lines);
+        }
+        Ok(transcript)
+    }
+
+    fn read_chat(&mut self) -> Result<Transcript> {
+        let (title, list) = self.open_chat()?;
+        self.screen.reading_chat(&title);
+        let started = Instant::now();
+        let limit = self.options.limit;
+        let control = Arc::clone(&self.control);
+        let ending =
+            move || control.stopping() || limit.is_some_and(|limit| started.elapsed() > limit);
+        let trace = std::env::var_os("ALETSCH_TRACE").is_some();
+
+        let view = View {
+            list,
+            screen_width: self.screen_width,
+            today: self.today,
+        };
+        let both = Edges {
+            top: true,
+            bottom: true,
+        };
+        let inner = Edges {
+            top: false,
+            bottom: false,
+        };
+
+        // To the newest message first: the chat may stand further up.
+        let mut before = Vec::new();
+        for _ in 0..200 {
+            let now = seen(&self.screen.rows_in_view(list)?, view, both);
+            if now == before || ending() {
+                break;
+            }
+            before = now;
+            self.screen.scroll(list, -list.height * 3.0)?;
+            self.settle();
+        }
+
+        // A list that tells all its rows, in view or not, is not gone through screen by
+        // screen. It is only moved towards its beginning so that LINE fetches what is older,
+        // and what it tells then is laid over what it told before, by the order of the rows.
+        if self.screen.tells_all_rows() {
+            let mut all: Vec<Seen> = Vec::new();
+            let mut gaps = 0;
+            let mut still = 0;
+            let mut away = 0;
+            let mut reached_start = false;
+            loop {
+                let now = seen(&self.rows(list)?, view, both);
+                let before = all.len();
+                let oldest_day = now.iter().find_map(|row| row.day(self.today));
+                // Whether the list stands at its beginning: LINE fetches older messages only
+                // once it does, and high rows (photos) take many turns of the wheel.
+                let first_top = now.first().map(|row| row.top);
+                let at_top = first_top.is_none_or(|top| top >= list.y - 2.0);
+                let joined;
+                (all, joined) = laid_over(all, now);
+                if !joined {
+                    gaps += 1;
+                }
+                self.tell(all.len(), oldest_day);
+                if let (Some(since), Some(day)) = (self.options.since, oldest_day)
+                    && day < since
+                {
+                    break;
+                }
+                if all.len() != before {
+                    still = 0;
+                    away = 0;
+                } else if at_top {
+                    still += 1;
+                } else {
+                    away += 1;
+                }
+                // LINE takes its time to fetch older messages: a few tries before it is
+                // believed to have none.
+                if still >= 4 {
+                    // Only a list that could be read says that there is nothing older.
+                    if !self.screen.in_place() {
+                        still = 0;
+                        continue;
+                    }
+                    reached_start = true;
+                    break;
+                }
+                // A list that will not go to its beginning: what is there is kept.
+                if away >= 60 {
+                    break;
+                }
+                if ending() || !self.screen.scroll(list, list.height * 4.0)? {
+                    break;
+                }
+                sleep(if still > 0 { SETTLE * 2 } else { SETTLE });
+            }
+            let entries = all.into_iter().map(|row| row.entry).collect();
+            let lines = to_lines(entries, self.options.since, self.today, &title);
+            return Ok(Transcript {
+                format: FORMAT,
+                source: self.source.clone(),
+                title,
+                reached_start,
+                gaps,
+                lines,
+            });
+        }
+
+        // Then back in time, a part of a screen at a time, until the app has nothing older.
+        let full_step = (list.height * 0.5).round();
+        let mut step = full_step;
+        let mut strip = Strip::default();
+        let mut asked = 0.0;
+        // How far the device says the list has moved since the last look that was taken in.
+        let mut told = Some(0.0);
+        let mut reached_start = false;
+        let mut still = 0;
+        let mut still_since = Instant::now();
+        // How often in a row a look could not be joined to the one before.
+        let mut lost = 0;
+        // The list stands at its end now, so the row at its lower edge is whole.
+        let mut edges = Edges {
+            top: false,
+            bottom: true,
+        };
+        loop {
+            let now = seen(&self.rows(list)?, view, edges);
+            edges = inner;
+            told = told
+                .zip(self.screen.scrolled())
+                .map(|(before, now)| before + now);
+            // What the device tells is more exact than what the wheel was asked to do.
+            let expected = told.unwrap_or(asked);
+            strip.sure = told.is_some() && strip.begun;
+            // The list went further than this look can be joined to the last one (LINE put
+            // older messages in, or pictures took their room): go back towards the last look
+            // until one joins, then on in smaller steps, rather than lose what lies between.
+            if strip.joins(&now, expected).is_none() && lost < 6 {
+                lost += 1;
+                step = (step / 2.0).round().max((list.height * 0.15).round());
+                if trace {
+                    eprintln!("no row in common: back");
+                }
+                self.screen.scroll(list, -(list.height * 0.3).round())?;
+                self.settle();
+                asked = 0.0;
+                continue;
+            }
+            lost = 0;
+            let oldest_day_in_view = now.iter().find_map(|row| row.day(self.today));
+            let (moved, gained) = strip.add(now, expected);
+            told = Some(0.0);
+            if trace {
+                eprintln!(
+                    "moved {moved:?} of {expected} gained {gained} rows {}",
+                    strip.rows.len()
+                );
+            }
+            self.tell(strip.rows.len(), oldest_day_in_view);
+            if let (Some(since), Some(day)) = (self.options.since, oldest_day_in_view)
+                && day < since
+            {
+                break;
+            }
+            // At the beginning LINE may still be fetching older messages: give it a few tries.
+            still = if gained == 0 && moved.is_some_and(|m| m.abs() < 1.0) {
+                still + 1
+            } else {
+                0
+            };
+            if still <= 1 {
+                still_since = Instant::now();
+            }
+            // Five looks where looking is quick, three where each takes seconds.
+            if still >= 5 || (still >= 3 && still_since.elapsed() > Duration::from_secs(4)) {
+                // Only a list that could be read says that there is nothing older.
+                if !self.screen.in_place() {
+                    still = 0;
+                    asked = 0.0;
+                    continue;
+                }
+                reached_start = true;
+                // The list stands at its beginning, so the row at its upper edge is whole.
+                let top = Edges {
+                    top: true,
+                    bottom: false,
+                };
+                strip.add(seen(&self.rows(list)?, view, top), 0.0);
+                break;
+            }
+            if ending() {
+                break;
+            }
+            if moved.is_some() {
+                step = (step * 1.5).round().min(full_step);
+            }
+            asked = step;
+            self.screen.scroll(list, step)?;
+            if still > 0 {
+                // LINE may be fetching older messages: that takes its time on any screen.
+                sleep(SETTLE * 2);
+            } else {
+                self.settle();
+            }
+        }
+
+        let gaps = strip.gaps;
+        let lines = to_lines(strip.oldest_first(), self.options.since, self.today, &title);
+        Ok(Transcript {
+            format: FORMAT,
+            source: self.source.clone(),
+            title,
+            reached_start,
+            gaps,
+            lines,
+        })
+    }
+
+    /// Give a list that was moved the time to come to rest, unless the screen waits for that
+    /// itself before it is looked at.
+    fn settle(&self) {
+        if !self.screen.waits_for_rest() {
+            sleep(SETTLE);
+        }
+    }
+}
+
+/// The chat as LINE's phone apps write one out as text: a format other programs read.
+pub fn as_export(transcript: &Transcript, own_name: &str) -> String {
+    let mut out = format!("[LINE] {}的聊天記錄\n", transcript.title);
+    let mut day = None;
+    for line in &transcript.lines {
+        if day != Some(line.date) {
+            day = Some(line.date);
+            out.push_str(&format!("\n{}\n", line.date.format("%Y/%m/%d")));
+        }
+        let text = line.text.replace('\n', "\n\t\t");
+        match line.sender.as_deref() {
+            None => out.push_str(&format!("{}\t\t{text}\n", line.time)),
+            Some("") => out.push_str(&format!("{}\t{own_name}\t{text}\n", line.time)),
+            Some(sender) => out.push_str(&format!("{}\t{sender}\t{text}\n", line.time)),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A look at rows of 50 units each, the first at `top`.
+    fn look(top: f64, texts: &[&str]) -> Vec<Seen> {
+        texts
+            .iter()
+            .enumerate()
+            .map(|(i, text)| Seen {
+                text: text.to_string(),
+                top: top + 50.0 * i as f64,
+                height: 50.0,
+                entry: Entry::Sentence(text.to_string()),
+            })
+            .collect()
+    }
+
+    /// A message of which only one end is in view.
+    fn part(top: f64, height: f64, upper: bool, text: &str) -> Seen {
+        let time = chrono::NaiveTime::from_hms_opt(9, 5, 0);
+        Seen {
+            text: format!("part of {text:?}"),
+            top,
+            height,
+            entry: Entry::Piece {
+                upper,
+                piece: phone::Piece {
+                    said: upper.then(|| text.to_string()),
+                    sender: if upper {
+                        Sender::Named("甲".to_string())
+                    } else {
+                        Sender::Unnamed
+                    },
+                    // The lower part shows the preview of a link, not the text.
+                    text: if upper { text } else { "preview" }.to_string(),
+                    time: (!upper).then_some(time).flatten(),
+                },
+            },
+        }
+    }
+
+    #[test]
+    fn a_message_higher_than_the_list_is_put_together_from_its_parts() {
+        // A list 300 high that starts at 100. The message is 700 high; below it stands "end".
+        let mut strip = Strip::default();
+        let mut newest = vec![part(100.0, 250.0, false, "long")];
+        newest.extend(look(350.0, &["end"]));
+        strip.add(newest, 0.0);
+        // 200 further up: nothing but the middle of the message, which tells nothing.
+        assert_eq!(strip.add(Vec::new(), 200.0), (Some(200.0), 0));
+        // And again: the same.
+        assert_eq!(strip.add(Vec::new(), 200.0), (Some(200.0), 0));
+        // Its upper end comes into view, below an older row.
+        let mut oldest = look(100.0, &["start"]);
+        oldest.push(part(150.0, 250.0, true, "long"));
+        let (moved, gained) = strip.add(oldest, 200.0);
+        assert_eq!((moved, gained), (Some(200.0), 2));
+        assert_eq!(strip.gaps, 0);
+        let entries = strip.oldest_first();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0], Entry::Sentence("start".to_string()));
+        assert_eq!(
+            entries[1],
+            Entry::Item(Item::Message {
+                sender: Sender::Named("甲".to_string()),
+                text: "long".to_string(),
+                time: chrono::NaiveTime::from_hms_opt(9, 5, 0).unwrap(),
+            })
+        );
+        assert_eq!(entries[2], Entry::Sentence("end".to_string()));
+    }
+
+    #[test]
+    fn a_part_of_a_row_that_was_seen_whole_is_not_a_second_message() {
+        let mut strip = Strip::default();
+        // "b" is cut off at the lower edge first, then in view as a whole.
+        let mut first = look(100.0, &["a"]);
+        first.push(part(150.0, 20.0, true, "b"));
+        strip.add(first, 0.0);
+        strip.add(look(80.0, &["a", "b"]), -20.0);
+        assert_eq!(texts(strip), ["a", "b"]);
+    }
+
+    #[test]
+    fn what_a_list_tells_is_laid_over_what_it_told_before() {
+        let read = |rows: &[Seen]| rows.iter().map(|r| r.text.clone()).collect::<Vec<_>>();
+        let look = |texts: &[&str]| look(0.0, texts);
+        // Older rows were put in before the known ones.
+        let (all, joined) = laid_over(look(&["c", "d", "e"]), look(&["a", "b", "c", "d", "e"]));
+        assert!(joined);
+        assert_eq!(read(&all), ["a", "b", "c", "d", "e"]);
+        // The list dropped its newest rows as it took in older ones.
+        let (all, joined) = laid_over(
+            look(&["c", "d", "e", "f"]),
+            look(&["a", "b", "c", "d", "e"]),
+        );
+        assert!(joined);
+        assert_eq!(read(&all), ["a", "b", "c", "d", "e", "f"]);
+        // Nothing new.
+        let (all, joined) = laid_over(look(&["a", "b", "c"]), look(&["a", "b", "c"]));
+        assert!(joined);
+        assert_eq!(read(&all), ["a", "b", "c"]);
+        // A newer row came in at the end.
+        let (all, joined) = laid_over(look(&["a", "b", "c", "d"]), look(&["b", "c", "d", "e"]));
+        assert!(joined);
+        assert_eq!(read(&all), ["a", "b", "c", "d", "e"]);
+        // Nothing in common: what is told now is older.
+        let (all, joined) = laid_over(look(&["x", "y", "z"]), look(&["a", "b", "c"]));
+        assert!(!joined);
+        assert_eq!(read(&all), ["a", "b", "c", "x", "y", "z"]);
+    }
+
+    fn texts(strip: Strip) -> Vec<String> {
+        strip
+            .oldest_first()
+            .into_iter()
+            .map(|entry| match entry {
+                Entry::Sentence(text) => text,
+                Entry::Item(item) => format!("{item:?}"),
+                Entry::Piece { piece, .. } => format!("part of {}", piece.text),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn looks_at_a_moving_list_join_into_one_chat() {
+        let mut strip = Strip::default();
+        assert_eq!(
+            strip.add(look(100.0, &["c", "d", "e"]), 0.0),
+            (Some(0.0), 3)
+        );
+        // Moved down by 100: two older rows came into view.
+        assert_eq!(
+            strip.add(look(100.0, &["a", "b", "c"]), 90.0),
+            (Some(100.0), 2)
+        );
+        // Did not move: the beginning of the chat.
+        assert_eq!(
+            strip.add(look(100.0, &["a", "b", "c"]), 90.0),
+            (Some(0.0), 0)
+        );
+        assert_eq!(strip.gaps, 0);
+        assert_eq!(texts(strip), ["a", "b", "c", "d", "e"]);
+    }
+
+    #[test]
+    fn rows_that_read_the_same_are_told_apart_by_place() {
+        // Five photos in a row, three in view at a time; the list was asked to move by 100.
+        let mut strip = Strip::default();
+        strip.add(look(100.0, &["photo", "photo", "end"]), 0.0);
+        assert_eq!(
+            strip
+                .add(look(100.0, &["photo", "photo", "photo"]), 100.0)
+                .1,
+            2
+        );
+        assert_eq!(
+            strip
+                .add(look(100.0, &["start", "photo", "photo"]), 100.0)
+                .1,
+            2
+        );
+        assert_eq!(
+            texts(strip),
+            ["start", "photo", "photo", "photo", "photo", "photo", "end"]
+        );
+    }
+
+    #[test]
+    fn a_jump_without_a_common_row_is_counted() {
+        let mut strip = Strip::default();
+        strip.add(look(100.0, &["x", "y"]), 0.0);
+        assert_eq!(strip.add(look(100.0, &["a", "b"]), 100.0), (None, 2));
+        assert_eq!(strip.gaps, 1);
+        assert_eq!(texts(strip), ["a", "b", "x", "y"]);
+    }
+
+    #[test]
+    fn rows_become_dated_lines() {
+        let rows = [
+            "Alice, before any divider, 下午 1:00",
+            "2026年12月26日",
+            "Alice, old, 下午 1:00",
+            "2026年12月27日",
+            "Alice, hi, 上午 9:05",
+            "Alice已收回訊息",
+            ", mine, 上午 9:06",
+        ];
+        let day = NaiveDate::from_ymd_opt(2026, 12, 27);
+        let entries = rows
+            .into_iter()
+            .map(|row| Entry::Sentence(row.to_string()))
+            .collect();
+        let lines = to_lines(entries, day, day.unwrap(), "Alice");
+        assert_eq!(lines.len(), 3);
+        assert_eq!(
+            (lines[0].time.as_str(), lines[0].sender.as_deref()),
+            ("09:05", Some("Alice"))
+        );
+        assert_eq!(
+            (lines[1].time.as_str(), lines[1].sender.as_deref()),
+            ("09:05", None)
+        );
+        assert_eq!(lines[2].sender.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn a_phone_leaves_out_years_and_names() {
+        let at = |h| chrono::NaiveTime::from_hms_opt(h, 0, 0).unwrap();
+        let said = |sender, text: &str, h| {
+            Entry::Item(Item::Message {
+                sender,
+                text: text.to_string(),
+                time: at(h),
+            })
+        };
+        let entries = vec![
+            Entry::Item(Item::DayWithoutYear { month: 12, day: 30 }),
+            said(Sender::Named("Bob".into()), "one", 9),
+            said(Sender::Unnamed, "two", 10),
+            Entry::Item(Item::DayWithoutYear { month: 1, day: 2 }),
+            said(Sender::Me, "three", 11),
+            said(Sender::Unnamed, "four", 12),
+        ];
+        let today = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+        let lines = to_lines(entries, None, today, "Carol");
+        let got: Vec<(String, &str)> = lines
+            .iter()
+            .map(|l| (l.date.to_string(), l.sender.as_deref().unwrap()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("2025-12-30".to_string(), "Bob"),
+                ("2025-12-30".to_string(), "Bob"),
+                ("2026-01-02".to_string(), ""),
+                ("2026-01-02".to_string(), "Carol"),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_member_count_is_not_part_of_the_title() {
+        assert_eq!(strip_member_count("讀書會, 12人"), "讀書會");
+        assert_eq!(strip_member_count("Open chat, 7,819"), "Open chat");
+        assert_eq!(strip_member_count("Alice"), "Alice");
+    }
+
+    fn node(role: Role, label: &str, frame: (f64, f64, f64, f64), children: Vec<Node>) -> Node {
+        Node {
+            role,
+            native_role: String::new(),
+            label: label.to_string(),
+            value: String::new(),
+            frame: Frame {
+                x: frame.0,
+                y: frame.1,
+                width: frame.2,
+                height: frame.3,
+            },
+            handle: 0,
+            children,
+        }
+    }
+
+    #[test]
+    fn the_messages_are_not_the_strip_with_an_announcement() {
+        let root = node(
+            Role::Other,
+            "",
+            (118.0, 38.0, 1029.0, 852.0),
+            vec![
+                node(Role::List, "", (180.0, 150.0, 302.0, 739.0), vec![]),
+                node(
+                    Role::Button,
+                    "a chat, 3",
+                    (495.0, 112.0, 209.0, 20.0),
+                    vec![],
+                ),
+                node(Role::List, "", (483.0, 205.0, 664.0, 564.0), vec![]),
+                node(Role::List, "", (483.0, 149.0, 664.0, 64.0), vec![]),
+            ],
+        );
+        let window = Window::of(&root);
+        assert_eq!(window.chat_list.map(|list| list.frame.x), Some(180.0));
+        assert_eq!(
+            window.message_list.map(|list| list.frame.height),
+            Some(564.0)
+        );
+        assert!(window.title.is_some());
+    }
+}

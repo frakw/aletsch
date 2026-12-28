@@ -1,0 +1,420 @@
+//! LINE for Windows, read through UI Automation.
+//!
+//! LINE describes its window to UI Automation the way it does to a screen reader: the chat list
+//! with one sentence per chat, the open chat with one sentence per message. Elements are
+//! pressed by asking them to act (the Invoke pattern), not with the mouse, so the pointer and
+//! the keyboard stay the user's, and the window need not be in front.
+
+use crate::ui::{Frame, Node, Picture, Role, Screen};
+use anyhow::{Context, Result};
+use std::thread::sleep;
+use std::time::Duration;
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+};
+use windows::Win32::UI::Accessibility::{
+    CUIAutomation, IUIAutomation, IUIAutomationCondition, IUIAutomationElement,
+    IUIAutomationInvokePattern, TreeScope_Children, UIA_ButtonControlTypeId,
+    UIA_CheckBoxControlTypeId, UIA_EditControlTypeId, UIA_InvokePatternId, UIA_ListControlTypeId,
+    UIA_TabItemControlTypeId, UIA_TextControlTypeId, UIA_WindowControlTypeId,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindowThreadProcessId, IsIconic, PostMessageW, SW_SHOWMINNOACTIVE,
+    SW_SHOWNOACTIVATE, ShowWindow, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WindowFromPoint,
+};
+use windows::core::BSTR;
+
+/// What LINE's main window is called by the program itself.
+const MAIN_WINDOW: &str = "AllInOneWindow";
+/// With `ALETSCH_TRACE` set, the steps are told on the error output, for diagnosis.
+fn trace(step: &str) {
+    if std::env::var_os("ALETSCH_TRACE").is_some() {
+        eprintln!("windows: {step}");
+    }
+}
+
+/// LINE for Windows on this computer.
+pub struct WinLine {
+    /// Kept for as long as its elements are.
+    _automation: IUIAutomation,
+    all: IUIAutomationCondition,
+    window: IUIAutomationElement,
+    hwnd: HWND,
+    process: u32,
+    /// The elements of the latest reading, by handle.
+    handles: Vec<IUIAutomationElement>,
+    /// What lets the user pause the run, and the cover that shows it over LINE's window.
+    control: Option<std::sync::Arc<crate::control::Control>>,
+    cover: Option<crate::cover::Cover>,
+    front: Option<crate::front::Watch>,
+    /// Whether LINE's window was put away when the run found it.
+    was_small: bool,
+    /// Where the lists of the latest reading are.
+    lists: Vec<Frame>,
+    /// How high the strip at the top of the window is that holds its own buttons.
+    title_bar: f64,
+}
+
+fn text(value: windows::core::Result<BSTR>) -> String {
+    value.map(|b| b.to_string()).unwrap_or_default()
+}
+
+impl WinLine {
+    pub fn connect() -> Result<Self> {
+        // SAFETY: plain calls into COM; the interfaces are released when they are dropped.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let automation: IUIAutomation =
+                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+                    .context("UI Automation is not available on this Windows")?;
+            let all = automation.CreateTrueCondition()?;
+            let desktop = automation.GetRootElement()?;
+            let windows = desktop.FindAll(TreeScope_Children, &all)?;
+            let mut found = None;
+            for index in 0..windows.Length()? {
+                let window = windows.GetElement(index)?;
+                if text(window.CurrentClassName()) == MAIN_WINDOW {
+                    found = Some(window);
+                    break;
+                }
+            }
+            let window = found.context(
+                "LINE's window is not open. Start LINE, sign in, and leave its window open \
+                 (it may be behind other windows, but not closed to the notification area)",
+            )?;
+            let hwnd = window.CurrentNativeWindowHandle()?;
+            let process = u32::try_from(window.CurrentProcessId()?).unwrap_or(0);
+            Ok(Self {
+                _automation: automation,
+                all,
+                window,
+                hwnd,
+                process,
+                handles: Vec::new(),
+                control: None,
+                cover: None,
+                front: None,
+                was_small: false,
+                lists: Vec::new(),
+                title_bar: 0.0,
+            })
+        }
+    }
+
+    fn children(&self, element: &IUIAutomationElement) -> Vec<IUIAutomationElement> {
+        // SAFETY: as in `connect`.
+        unsafe {
+            let Ok(found) = element.FindAll(TreeScope_Children, &self.all) else {
+                return Vec::new();
+            };
+            (0..found.Length().unwrap_or(0))
+                .filter_map(|i| found.GetElement(i).ok())
+                .collect()
+        }
+    }
+
+    fn node(&mut self, element: IUIAutomationElement, depth: usize) -> Node {
+        // SAFETY: as in `connect`.
+        let (kind, class, label, frame) = unsafe {
+            let frame = element.CurrentBoundingRectangle().map_or_else(
+                |_| Frame::default(),
+                |r| Frame {
+                    x: f64::from(r.left),
+                    y: f64::from(r.top),
+                    width: f64::from(r.right - r.left),
+                    height: f64::from(r.bottom - r.top),
+                },
+            );
+            (
+                element.CurrentControlType().ok(),
+                text(element.CurrentClassName()),
+                text(element.CurrentName()),
+                frame,
+            )
+        };
+        let role = match kind {
+            Some(k) if k == UIA_ListControlTypeId => Role::List,
+            Some(k) if k == UIA_TextControlTypeId => Role::Text,
+            Some(k) if k == UIA_EditControlTypeId => Role::Edit,
+            Some(k) if k == UIA_WindowControlTypeId => Role::Window,
+            Some(k)
+                if k == UIA_ButtonControlTypeId
+                    || k == UIA_TabItemControlTypeId
+                    || k == UIA_CheckBoxControlTypeId =>
+            {
+                Role::Button
+            }
+            _ => Role::Other,
+        };
+        let handle = self.handles.len();
+        let inner = if depth < 40 {
+            self.children(&element)
+        } else {
+            Vec::new()
+        };
+        self.handles.push(element);
+        let children = inner
+            .into_iter()
+            .map(|child| self.node(child, depth + 1))
+            .collect();
+        Node {
+            role,
+            native_role: if class.is_empty() {
+                format!("{role:?}")
+            } else {
+                class
+            },
+            label,
+            value: String::new(),
+            frame,
+            handle,
+            children,
+        }
+    }
+
+    fn element(&self, handle: usize) -> Result<&IUIAutomationElement> {
+        self.handles
+            .get(handle)
+            .context("that element is from an older reading of the window")
+    }
+
+    fn click(&self, handle: usize) -> Result<()> {
+        let element = self.element(handle)?;
+        // SAFETY: as in `connect`; the handles come from Windows and are only passed back.
+        unsafe {
+            let frame = element.CurrentBoundingRectangle()?;
+            let mut at = POINT {
+                x: (frame.left + frame.right) / 2,
+                y: (frame.top + frame.bottom) / 2,
+            };
+            let mut window = WindowFromPoint(at);
+            let mut process = 0u32;
+            GetWindowThreadProcessId(window, Some(&mut process));
+            if process != self.process {
+                // Something else lies over that place: the main window takes the click.
+                window = self.hwnd;
+            }
+            let _ = ScreenToClient(window, &mut at);
+            let place = LPARAM(((at.y as isize) << 16) | (at.x as isize & 0xffff));
+            PostMessageW(Some(window), WM_MOUSEMOVE, WPARAM(0), place)?;
+            PostMessageW(Some(window), WM_LBUTTONDOWN, WPARAM(1), place)?;
+            PostMessageW(Some(window), WM_LBUTTONUP, WPARAM(0), place)?;
+        }
+        Ok(())
+    }
+
+    /// Bring an element of a list into view by turning the wheel over its list, told to LINE's
+    /// window as messages. Whether it is in view then.
+    fn bring_into_view(&self, handle: usize) -> Result<bool> {
+        let element = self.element(handle)?;
+        for _ in 0..80 {
+            // SAFETY: as in `connect`.
+            let frame = unsafe { element.CurrentBoundingRectangle()? };
+            let (x, y) = (
+                f64::from(frame.left + frame.right) / 2.0,
+                f64::from(frame.top + frame.bottom) / 2.0,
+            );
+            // The list the element is in: the one it lies in from left to right.
+            let Some(list) = self
+                .lists
+                .iter()
+                .find(|list| x >= list.x && x < list.x + list.width)
+            else {
+                return Ok(true);
+            };
+            let margin = f64::from(frame.bottom - frame.top) / 2.0;
+            let off = if y < list.y + margin {
+                y - (list.y + margin)
+            } else if y > list.bottom() - margin {
+                y - (list.bottom() - margin)
+            } else {
+                return Ok(true);
+            };
+            // One notch of the wheel moves a list by a few rows; far away, several at once.
+            let notches = (off.abs() / 150.0).ceil().clamp(1.0, 12.0) as isize;
+            let turn = if off < 0.0 { 120 } else { -120 } * notches;
+            let (cx, cy) = (
+                (list.x + list.width / 2.0) as isize,
+                (list.y + list.height / 2.0) as isize,
+            );
+            // SAFETY: as in `file_dialog`.
+            unsafe {
+                PostMessageW(
+                    Some(self.hwnd),
+                    WM_MOUSEWHEEL,
+                    WPARAM(((turn & 0xffff) << 16) as usize),
+                    LPARAM((cy << 16) | (cx & 0xffff)),
+                )?;
+            }
+            sleep(Duration::from_millis(120));
+        }
+        Ok(false)
+    }
+
+    /// A window that is put away (minimized) cannot be worked with: LINE does not open its
+    /// menus then. It is shown again, without taking the keyboard from what the user is doing,
+    /// and put away again when the run is over.
+    fn show_behind(&mut self) {
+        // SAFETY: as in `file_dialog`.
+        unsafe {
+            if IsIconic(self.hwnd).as_bool() {
+                self.was_small = true;
+                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                sleep(Duration::from_millis(500));
+            }
+        }
+    }
+
+    /// Ask an element to act, through UI Automation. LINE may come in front by that.
+    fn invoke(&self, handle: usize) -> Result<()> {
+        trace("pressed through UI Automation");
+        let element = self.element(handle)?;
+        // SAFETY: as in `connect`.
+        unsafe {
+            let pattern: IUIAutomationInvokePattern = element
+                .GetCurrentPatternAs(UIA_InvokePatternId)
+                .context("that element cannot be pressed")?;
+            pattern.Invoke()?;
+        }
+        Ok(())
+    }
+}
+
+impl Screen for WinLine {
+    fn begin(&mut self) -> Result<()> {
+        if self.front.is_none() {
+            self.front = Some(crate::front::Watch::over(
+                self.process,
+                |_| false,
+                self.control.clone(),
+            ));
+        }
+        self.show_behind();
+        if self.cover.is_none()
+            && std::env::var_os("ALETSCH_NO_COVER").is_none()
+            && let Some(control) = &self.control
+        {
+            self.cover = crate::cover::Cover::over(self.hwnd, std::sync::Arc::clone(control));
+        }
+        Ok(())
+    }
+
+    fn end(&mut self) {
+        self.cover = None;
+        // A moment more, for what LINE does after the last chat.
+        sleep(Duration::from_millis(1500));
+        self.front = None;
+        // SAFETY: as in `file_dialog`.
+        unsafe {
+            // Put away again, if it was put away and the user did not turn to it meanwhile.
+            if self.was_small && GetForegroundWindow() != self.hwnd {
+                let _ = ShowWindow(self.hwnd, SW_SHOWMINNOACTIVE);
+            }
+        }
+        self.was_small = false;
+    }
+
+    fn attach(&mut self, control: std::sync::Arc<crate::control::Control>) {
+        self.control = Some(control);
+    }
+
+    fn tells_all_rows(&self) -> bool {
+        true
+    }
+
+    fn read(&mut self) -> Result<Node> {
+        self.show_behind();
+        self.handles.clear();
+        let window = self.window.clone();
+        let mut root = self.node(window, 0);
+        root.role = Role::Window;
+        self.lists = root
+            .walk()
+            .into_iter()
+            .filter(|n| n.role == Role::List && n.frame.width > 50.0 && n.frame.height > 50.0)
+            .map(|n| n.frame)
+            .collect();
+        // The strip at the top with the buttons of the window itself stays the user's.
+        let top = root.frame.y;
+        self.title_bar = root
+            .walk()
+            .into_iter()
+            .filter(|n| n.role == Role::Button && n.frame.y - top < 12.0 && n.frame.height < 60.0)
+            .map(|n| n.frame.bottom() - top)
+            .fold(0.0, f64::max);
+        if let Some(cover) = &self.cover {
+            cover.leave_top(self.title_bar as i32);
+        }
+        Ok(root)
+    }
+
+    /// LINE for Windows tells every row of a list, also those out of view.
+    fn rows_in_view(&mut self, list: Frame) -> Result<Vec<Node>> {
+        let root = self.read()?;
+        let near = |frame: &Frame| (frame.x - list.x).abs() + (frame.y - list.y).abs();
+        let rows = root
+            .walk()
+            .into_iter()
+            .filter(|n| n.role == Role::List)
+            .min_by(|a, b| near(&a.frame).total_cmp(&near(&b.frame)))
+            .map(|n| n.children.clone())
+            .unwrap_or_default();
+        Ok(rows)
+    }
+
+    fn press(&mut self, handle: usize) -> Result<()> {
+        // As a click told to the window where that can be done: asked to act through UI
+        // Automation, LINE comes in front of what the user works in.
+        if std::env::var_os("ALETSCH_INVOKE").is_none()
+            && self.bring_into_view(handle).unwrap_or(false)
+            && self.click(handle).is_ok()
+        {
+            return Ok(());
+        }
+        self.invoke(handle)
+    }
+
+    /// A list tells all the rows it holds, in view or not. But LINE puts older messages into
+    /// a chat only as the list is moved to where they would be, so the wheel is turned over
+    /// it: told to LINE's window as messages, which leaves the pointer and the keyboard to the
+    /// user.
+    fn scroll(&mut self, list: Frame, distance: f64) -> Result<bool> {
+        let at = (
+            (list.x + list.width / 2.0) as isize,
+            (list.y + list.height / 2.0) as isize,
+        );
+        // One notch of the wheel moves a list by a few rows.
+        let mut notches = (distance.abs() / 100.0).ceil().clamp(1.0, 60.0) as isize;
+        let turn = if distance > 0.0 { 120 } else { -120 };
+        // SAFETY: as in `file_dialog`.
+        unsafe {
+            // The wheel is told where it is in the places of the screen.
+            let place = LPARAM((at.1 << 16) | (at.0 & 0xffff));
+            while notches > 0 {
+                let now = notches.min(6);
+                notches -= now;
+                PostMessageW(
+                    Some(self.hwnd),
+                    WM_MOUSEWHEEL,
+                    WPARAM((((turn * now) & 0xffff) << 16) as usize),
+                    place,
+                )?;
+                sleep(Duration::from_millis(40));
+            }
+        }
+        Ok(true)
+    }
+
+    /// The window is asked for its own picture, so it is the same whether the window is in
+    /// front, behind others or under the cover.
+    fn picture(&mut self, part: Frame) -> Result<Option<Picture>> {
+        crate::winocr::picture_of(self.hwnd)?.part(part).map(Some)
+    }
+
+    fn describe(&self) -> String {
+        "LINE for Windows".to_string()
+    }
+}

@@ -1,0 +1,630 @@
+//! LINE for Android, read over the Android Debug Bridge.
+//!
+//! The device is a phone or tablet with LINE signed in (as an additional device or as the main
+//! one), connected by USB or over the network with "USB debugging" allowed. What is on its screen
+//! is asked of Android's own layout dump; taps and swipes go through `adb shell input`. Nothing
+//! is installed on the device.
+
+use crate::ui::{Frame, Node, Role, Screen};
+use anyhow::{Context, Result, bail};
+use regex::Regex;
+use std::process::Command;
+use std::sync::LazyLock;
+
+/// The helper, as the device runs it: see `android-helper/`.
+const HELPER: &[u8] = include_bytes!("../android-helper/helper.dex");
+const HELPER_PATH: &str = "/data/local/tmp/aletsch-helper.dex";
+
+/// The helper while it runs on the device. It describes the screen in a fraction of the two
+/// seconds Android's own `uiautomator dump` takes, which is started anew for every look and
+/// then waits a full second for the screen to stand still.
+struct Helper {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    answers: std::sync::mpsc::Receiver<Result<Vec<u8>, String>>,
+}
+
+impl Helper {
+    fn start(adb: &str, serial: Option<&str>) -> Result<Self> {
+        use std::io::{BufRead, Read, Write};
+        let command = || {
+            let mut command = Command::new(adb);
+            if let Some(serial) = serial {
+                command.args(["-s", serial]);
+            }
+            command
+        };
+        // The helper goes to where the shell user may write and Android may run from.
+        let mut put = command()
+            .args(["shell", &format!("cat > {HELPER_PATH}")])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()?;
+        put.stdin
+            .take()
+            .context("no way to the device")?
+            .write_all(HELPER)?;
+        if !put.wait()?.success() {
+            bail!("the helper could not be put on the device");
+        }
+        let mut child = command()
+            .args([
+                "shell",
+                &format!("CLASSPATH={HELPER_PATH} exec app_process / aletsch.Helper"),
+            ])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()?;
+        let stdin = child.stdin.take().context("no way to the helper")?;
+        let out = child.stdout.take().context("no way back from the helper")?;
+        // Answers are waited for with a limit, so that a helper that hangs does not hold up
+        // the run: they are read on a thread of their own.
+        let (send, answers) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut out = std::io::BufReader::new(out);
+            loop {
+                let mut head = String::new();
+                let answer = match out.read_line(&mut head) {
+                    Ok(0) | Err(_) => Err("the helper on the device ended".to_string()),
+                    Ok(_) => match head.trim().strip_prefix("OK ") {
+                        Some(length) => {
+                            let mut bytes = vec![0; length.trim().parse().unwrap_or(0)];
+                            out.read_exact(&mut bytes)
+                                .map(|()| bytes)
+                                .map_err(|error| error.to_string())
+                        }
+                        None => Err(head.trim().trim_start_matches("ERR ").to_string()),
+                    },
+                };
+                let ended = answer.as_ref().is_err_and(|why| why.contains("ended"));
+                if send.send(answer).is_err() || ended {
+                    break;
+                }
+            }
+        });
+        let mut helper = Self {
+            child,
+            stdin,
+            answers,
+        };
+        helper.answer(std::time::Duration::from_secs(10))?;
+        Ok(helper)
+    }
+
+    fn answer(&mut self, limit: std::time::Duration) -> Result<Vec<u8>> {
+        match self.answers.recv_timeout(limit) {
+            Ok(Ok(bytes)) => Ok(bytes),
+            Ok(Err(why)) => bail!("{why}"),
+            Err(_) => bail!("the helper on the device did not answer"),
+        }
+    }
+
+    fn ask(&mut self, line: &str, limit: std::time::Duration) -> Result<Vec<u8>> {
+        use std::io::Write;
+        writeln!(self.stdin, "{line}")?;
+        self.stdin.flush()?;
+        self.answer(limit)
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        use std::io::Write;
+        let _ = writeln!(self.stdin, "quit");
+        let _ = self.stdin.flush();
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// LINE on one Android device.
+pub struct AndroidLine {
+    adb: String,
+    serial: Option<String>,
+    /// Where the elements of the latest reading are, by handle.
+    frames: Vec<Frame>,
+    /// The latest reading, as long as nothing was done to the screen since. Asking Android
+    /// takes two seconds, so a second look right after the first uses the same answer.
+    latest: Option<(std::time::Instant, String)>,
+    /// The helper on the device, once it was started; `Err` once it would not start or
+    /// stopped answering, after which Android's own slower means are used.
+    helper: std::cell::RefCell<Option<Result<Helper, ()>>>,
+    /// How far the device said the rows had moved when the screen was last described.
+    scrolled: std::cell::Cell<Option<f64>>,
+    /// Whether the last move of the list was one the device can tell the length of.
+    dragged: std::cell::Cell<bool>,
+    /// What lay over the list whose rows were last handed out.
+    covers: Vec<Frame>,
+    /// The covers already named in the trace.
+    named: std::collections::HashSet<String>,
+}
+
+impl AndroidLine {
+    /// What lay over the list whose rows [`Screen::rows_in_view`] last handed out.
+    pub fn covers(&self) -> &[Frame] {
+        &self.covers
+    }
+
+    /// Find the device. `serial` is needed when more than one is connected.
+    pub fn connect(serial: Option<String>) -> Result<Self> {
+        let adb = std::env::var("ALETSCH_ADB").unwrap_or_else(|_| "adb".to_string());
+        let line = Self {
+            adb,
+            serial,
+            frames: Vec::new(),
+            latest: None,
+            covers: Vec::new(),
+            named: std::collections::HashSet::new(),
+            helper: std::cell::RefCell::new(None),
+            scrolled: std::cell::Cell::new(None),
+            dragged: std::cell::Cell::new(false),
+        };
+        let state = line
+            .adb(&["get-state"])
+            .context("No Android device answers. Connect it and allow USB debugging on it")?;
+        if state.trim() != "device" {
+            bail!("The Android device is not ready ({})", state.trim());
+        }
+        Ok(line)
+    }
+
+    fn adb(&self, arguments: &[&str]) -> Result<String> {
+        let mut command = Command::new(&self.adb);
+        if let Some(serial) = &self.serial {
+            command.args(["-s", serial]);
+        }
+        let out = command
+            .args(arguments)
+            .output()
+            .with_context(|| format!("could not run {}", self.adb))?;
+        if !out.status.success() {
+            bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    }
+
+    fn shell(&self, command: &str) -> Result<String> {
+        self.adb(&["shell", command])
+    }
+
+    /// Run a command on the device and take what it writes as it is, byte for byte.
+    fn bytes(&self, command: &str) -> Result<Vec<u8>> {
+        let mut adb = Command::new(&self.adb);
+        if let Some(serial) = &self.serial {
+            adb.args(["-s", serial]);
+        }
+        let out = adb
+            .args(["exec-out", command])
+            .output()
+            .with_context(|| format!("could not run {}", self.adb))?;
+        if !out.status.success() {
+            bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+        }
+        Ok(out.stdout)
+    }
+
+    /// The picture of the screen, as a PNG.
+    pub fn screenshot(&self) -> Result<Vec<u8>> {
+        self.bytes("screencap -p")
+    }
+
+    /// Touch the screen at one place.
+    pub fn tap(&mut self, x: f64, y: f64) -> Result<()> {
+        self.latest = None;
+        self.shell(&format!("input tap {x:.0} {y:.0}")).map(drop)
+    }
+
+    /// Ask the helper on the device, starting it at the first question. `None`: there is no
+    /// helper (any more), and Android's own means have to do.
+    fn helped(&self, line: &str) -> Option<Vec<u8>> {
+        let mut helper = self.helper.borrow_mut();
+        if helper.is_none() {
+            let started = if std::env::var_os("ALETSCH_NO_HELPER").is_some() {
+                Err(anyhow::anyhow!("switched off"))
+            } else {
+                Helper::start(&self.adb, self.serial.as_deref())
+            };
+            if let Err(error) = &started
+                && std::env::var_os("ALETSCH_TRACE").is_some()
+            {
+                eprintln!("android: no helper on the device: {error:#}");
+            }
+            *helper = Some(started.map_err(drop));
+        }
+        let Some(Ok(running)) = helper.as_mut() else {
+            return None;
+        };
+        let answer = running.ask(line, std::time::Duration::from_secs(15));
+        match answer {
+            Ok(bytes) => Some(bytes),
+            Err(error) => {
+                if std::env::var_os("ALETSCH_TRACE").is_some() {
+                    eprintln!("android: the helper gave up ({error:#}); going on without it");
+                }
+                *helper = Some(Err(()));
+                None
+            }
+        }
+    }
+
+    /// The layout of the screen as Android describes it.
+    pub fn dump(&self) -> Result<String> {
+        // Once nothing has moved for a moment, or after a second and a half at most.
+        if let Some(xml) = self.helped("dump 120 1500") {
+            let xml = String::from_utf8_lossy(&xml).to_string();
+            // Android counts a list as scrolled further the further down it shows: the rows
+            // then moved up the screen.
+            let told = RE_SCROLLED
+                .captures(&xml)
+                .and_then(|found| found[1].parse::<f64>().ok())
+                .map(|down| -down);
+            self.scrolled
+                .set(self.dragged.get().then_some(told).flatten());
+            return Ok(xml);
+        }
+        self.scrolled.set(None);
+        // The dump fails while something on screen keeps moving; a second try usually works.
+        let mut last = String::new();
+        for _ in 0..4 {
+            last = self.adb(&["exec-out", "uiautomator", "dump", "/dev/tty"])?;
+            if last.contains("<hierarchy") {
+                return Ok(last);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        bail!("Android did not describe the screen: {}", last.trim())
+    }
+}
+
+static RE_SCROLLED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"<hierarchy[^>]*\bscrolled="(-?\d+)""#).unwrap());
+static RE_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<(/?)node\b([^>]*?)(/?)>").unwrap());
+static RE_ATTRIBUTE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"([\w:-]+)="([^"]*)""#).unwrap());
+static RE_BOUNDS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]").unwrap());
+
+fn unescape(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&#10;", "\n")
+        .replace("&#13;", "")
+        .replace("&amp;", "&")
+}
+
+fn role_of(class: &str) -> Role {
+    let name = class.rsplit('.').next().unwrap_or(class);
+    if name.contains("RecyclerView") || name.contains("ListView") {
+        Role::List
+    } else if name.contains("EditText") {
+        Role::Edit
+    } else if name.contains("Button") {
+        Role::Button
+    } else if name.contains("TextView") {
+        Role::Text
+    } else {
+        Role::Other
+    }
+}
+
+/// What lies over a list: in LINE an advertisement at the top of a community's chat, the bar
+/// of a new message at the bottom. Android still tells of the rows under them, where the
+/// picture of the screen shows the cover. These are the elements the app gave a name that
+/// come after the list in the tree (so are drawn later), overlap it and are not as large as
+/// it: what is as large as the list is a layer that holds such things, not one of them.
+pub fn covers_of(root: &Node, list: &Node) -> Vec<Frame> {
+    let all = root.walk();
+    let Some(at) = all.iter().position(|n| n.handle == list.handle) else {
+        return Vec::new();
+    };
+    let within = list.walk().len();
+    let l = list.frame;
+    all[at + within..]
+        .iter()
+        .filter(|n| !n.id().is_empty() && n.frame != l)
+        .map(|n| n.frame)
+        .filter(|f| f.width > 0.0 && f.height > 0.0 && overlap(f, &l))
+        .collect()
+}
+
+/// Whether two places share any of the screen.
+pub fn overlap(a: &Frame, b: &Frame) -> bool {
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.bottom() && b.y < a.bottom()
+}
+
+/// Turn Android's layout dump into the tree every reader shares.
+pub fn parse_dump(xml: &str, frames: &mut Vec<Frame>) -> Node {
+    let mut stack: Vec<Node> = vec![Node {
+        role: Role::Window,
+        native_role: "hierarchy".to_string(),
+        label: String::new(),
+        value: String::new(),
+        frame: Frame::default(),
+        handle: frames.len(),
+        children: Vec::new(),
+    }];
+    frames.push(Frame::default());
+    let close = |stack: &mut Vec<Node>| {
+        if stack.len() > 1 {
+            let node = stack.pop().expect("more than the root");
+            stack.last_mut().expect("the root").children.push(node);
+        }
+    };
+    for tag in RE_TAG.captures_iter(xml) {
+        if &tag[1] == "/" {
+            close(&mut stack);
+            continue;
+        }
+        let mut class = String::new();
+        let mut text = String::new();
+        let mut description = String::new();
+        let mut id = String::new();
+        let mut frame = Frame::default();
+        for attribute in RE_ATTRIBUTE.captures_iter(&tag[2]) {
+            let value = &attribute[2];
+            match &attribute[1] {
+                "class" => class = value.to_string(),
+                "text" => text = unescape(value),
+                "content-desc" => description = unescape(value),
+                "resource-id" => id = value.rsplit('/').next().unwrap_or(value).to_string(),
+                "bounds" => {
+                    if let Some(b) = RE_BOUNDS.captures(value) {
+                        let n = |i: usize| b[i].parse::<f64>().unwrap_or(0.0);
+                        frame = Frame {
+                            x: n(1),
+                            y: n(2),
+                            width: n(3) - n(1),
+                            height: n(4) - n(2),
+                        };
+                    }
+                }
+                _ => {}
+            }
+        }
+        let short = class.rsplit('.').next().unwrap_or(&class);
+        let node = Node {
+            role: role_of(&class),
+            // The name the app gives the element tells more than its kind.
+            native_role: if id.is_empty() {
+                short.to_string()
+            } else {
+                format!("{short}#{id}")
+            },
+            label: description,
+            value: text,
+            frame,
+            handle: frames.len(),
+            children: Vec::new(),
+        };
+        frames.push(frame);
+        stack.push(node);
+        if &tag[3] == "/" {
+            close(&mut stack);
+        }
+    }
+    while stack.len() > 1 {
+        close(&mut stack);
+    }
+    let mut root = stack.pop().expect("the root");
+    // The screen is as large as what is on it.
+    if let Some(first) = root.children.first() {
+        root.frame = first.frame;
+    }
+    root
+}
+
+const LINE_PACKAGE: &str = "jp.naver.line.android";
+
+impl Screen for AndroidLine {
+    /// Wake the device and bring LINE to the front, as tapping its icon would.
+    fn begin(&mut self) -> Result<()> {
+        self.shell("input keyevent KEYCODE_WAKEUP")?;
+        let front = self
+            .shell("dumpsys activity activities | grep -m1 ResumedActivity")
+            .unwrap_or_default();
+        if !front.contains(LINE_PACKAGE) {
+            let started = self.shell(&format!(
+                "monkey -p {LINE_PACKAGE} -c android.intent.category.LAUNCHER 1"
+            ))?;
+            if started.contains("No activities found") {
+                bail!("LINE is not installed on the Android device");
+            }
+            std::thread::sleep(std::time::Duration::from_secs(4));
+        }
+        // The chat that is open stays open: it is the one to read.
+        Ok(())
+    }
+
+    fn utc_offset_minutes(&self) -> Option<i32> {
+        // `+0800`, `-0330`.
+        let told = self.shell("date +%z").ok()?;
+        let told = told.trim();
+        let (sign, digits) = match told.split_at_checked(1)? {
+            ("+", digits) => (1, digits),
+            ("-", digits) => (-1, digits),
+            _ => return None,
+        };
+        if digits.len() != 4 {
+            return None;
+        }
+        let hours: i32 = digits[..2].parse().ok()?;
+        let minutes: i32 = digits[2..].parse().ok()?;
+        Some(sign * (hours * 60 + minutes))
+    }
+
+    fn today(&self) -> chrono::NaiveDate {
+        self.shell("date +%Y-%m-%d")
+            .ok()
+            .and_then(|out| out.trim().parse().ok())
+            .unwrap_or_else(|| chrono::Local::now().date_naive())
+    }
+
+    fn read(&mut self) -> Result<Node> {
+        let xml = self.dump()?;
+        self.frames.clear();
+        let root = parse_dump(&xml, &mut self.frames);
+        self.latest = Some((std::time::Instant::now(), xml));
+        Ok(root)
+    }
+
+    fn scrolled(&self) -> Option<f64> {
+        self.scrolled.get()
+    }
+
+    fn waits_for_rest(&self) -> bool {
+        // The helper on the device does; Android's own means do, too, for a full second.
+        true
+    }
+
+    fn rows_in_view(&mut self, list: Frame) -> Result<Vec<Node>> {
+        let root = match self.latest.take() {
+            Some((at, xml)) if at.elapsed() < std::time::Duration::from_millis(300) => {
+                self.frames.clear();
+                parse_dump(&xml, &mut self.frames)
+            }
+            _ => self.read()?,
+        };
+        // Whoever looks next wants to see what the screen has become.
+        self.latest = None;
+        let near = |frame: &Frame| (frame.x - list.x).abs() + (frame.y - list.y).abs();
+        let found = root
+            .walk()
+            .into_iter()
+            .filter(|n| n.role == Role::List)
+            // Of lists in the same place the innermost holds the rows.
+            .rev()
+            .min_by(|a, b| near(&a.frame).total_cmp(&near(&b.frame)));
+        self.covers = found.map(|list| covers_of(&root, list)).unwrap_or_default();
+        if std::env::var_os("ALETSCH_TRACE").is_some() {
+            // Each kind of cover is named once, with where it was first seen.
+            for node in root.walk() {
+                let covers = self.covers.contains(&node.frame) && !node.id().is_empty();
+                if covers && self.named.insert(node.id().to_string()) {
+                    let f = node.frame;
+                    eprintln!(
+                        "over the list: {} at {},{} {}x{}",
+                        node.id(),
+                        f.x,
+                        f.y,
+                        f.width,
+                        f.height
+                    );
+                }
+            }
+        }
+        Ok(found.map(|n| n.children.clone()).unwrap_or_default())
+    }
+
+    fn press(&mut self, handle: usize) -> Result<()> {
+        let frame = self
+            .frames
+            .get(handle)
+            .context("that element is from an older reading of the screen")?;
+        let (x, y) = (frame.x + frame.width / 2.0, frame.y + frame.height / 2.0);
+        self.tap(x, y)
+    }
+
+    fn scroll(&mut self, list: Frame, distance: f64) -> Result<bool> {
+        let x = list.x + list.width / 2.0;
+        let room = list.height * 0.8;
+        let distance = distance.clamp(-room, room);
+        let from = list.y + list.height / 2.0 - distance / 2.0;
+        let to = from + distance;
+        self.latest = None;
+        // A finger that rests before it lifts: lifted in motion, it would fling the list on by
+        // an unknown amount.
+        if self
+            .helped(&format!("drag {x:.0} {from:.0} {x:.0} {to:.0} 220 160"))
+            .is_some()
+        {
+            self.dragged.set(true);
+            return Ok(true);
+        }
+        self.dragged.set(false);
+        let at = |part: f64| format!("{x:.0} {:.0}", from + distance * part);
+        let drag = format!(
+            "input motionevent DOWN {} && sleep 0.05 && input motionevent MOVE {} && sleep 0.05 \
+             && input motionevent MOVE {} && sleep 0.05 && input motionevent MOVE {} && sleep 0.05 \
+             && input motionevent MOVE {end} && sleep 0.3 && input motionevent MOVE {end} \
+             && sleep 0.05 && input motionevent UP {end}",
+            at(0.0),
+            at(0.25),
+            at(0.5),
+            at(0.75),
+            end = at(1.0),
+        );
+        if self.shell(&drag).is_err() {
+            // An Android too old to take single touch events: a slow swipe comes nearest.
+            self.shell(&format!("input swipe {x:.0} {from:.0} {x:.0} {to:.0} 900"))?;
+        }
+        Ok(true)
+    }
+
+    fn describe(&self) -> String {
+        let model = self
+            .shell("getprop ro.product.model")
+            .map(|m| m.trim().to_string())
+            .unwrap_or_default();
+        format!("LINE for Android ({model})")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_layout_dump_becomes_a_tree() {
+        let xml = r#"<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout" content-desc="" bounds="[0,0][1080,2400]">
+<node index="0" text="" resource-id="app:id/chat_list" class="androidx.recyclerview.widget.RecyclerView" content-desc="" bounds="[0,200][1080,2300]">
+<node index="0" text="" resource-id="app:id/row" class="android.view.ViewGroup" content-desc="" bounds="[0,200][1080,400]"><node index="0" text="A &amp; B" resource-id="app:id/name" class="android.widget.TextView" content-desc="" bounds="[200,220][800,280]" /></node>
+<node index="1" text="" resource-id="app:id/row" class="android.view.ViewGroup" content-desc="second" bounds="[0,400][1080,600]" />
+</node></node></hierarchy>"#;
+        let mut frames = Vec::new();
+        let root = parse_dump(xml, &mut frames);
+        let all = root.walk();
+        assert_eq!(all.len(), 6);
+        assert_eq!(root.frame.height, 2400.0);
+        let list = all.iter().find(|n| n.role == Role::List).unwrap();
+        assert_eq!(list.native_role, "RecyclerView#chat_list");
+        assert_eq!(list.children.len(), 2);
+        assert_eq!(list.children[0].children[0].value, "A & B");
+        assert_eq!(list.children[1].label, "second");
+        assert_eq!(frames[list.children[1].handle].y, 400.0);
+    }
+
+    #[test]
+    fn what_lies_over_a_list_is_told() {
+        let xml = r#"<hierarchy rotation="0"><node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]">
+<node class="androidx.recyclerview.widget.RecyclerView" resource-id="x:id/chathistory_message_list" bounds="[0,270][1080,2203]">
+<node class="android.view.ViewGroup" bounds="[0,300][1080,400]"><node class="android.widget.TextView" resource-id="x:id/chat_ui_message_text" text="under" bounds="[100,310][500,390]" /></node>
+</node>
+<node class="android.widget.FrameLayout" resource-id="x:id/suggestion_area" bounds="[0,270][1080,2203]">
+<node class="android.widget.RelativeLayout" bounds="[0,270][1080,2203]" /></node>
+<node class="android.view.ViewGroup" resource-id="x:id/top_floating" bounds="[0,270][1080,533]">
+<node class="android.widget.TextView" resource-id="x:id/ad_title" text="buy" bounds="[273,320][985,374]" /></node>
+<node class="android.view.ViewGroup" bounds="[0,1751][1080,2203]">
+<node class="android.widget.RelativeLayout" resource-id="x:id/new_message" bounds="[0,2095][1080,2203]" /></node>
+<node class="android.widget.EditText" resource-id="x:id/input" bounds="[0,2203][1080,2400]" />
+</node></hierarchy>"#;
+        let mut frames = Vec::new();
+        let root = parse_dump(xml, &mut frames);
+        let list = root
+            .walk()
+            .into_iter()
+            .find(|n| n.role == Role::List)
+            .unwrap();
+        let covers = covers_of(&root, list);
+        // The layer as large as the list, the nameless holder and the field under the list
+        // are no covers; the advertisement, its title and the bar of a new message are.
+        let tops: Vec<f64> = covers.iter().map(|f| f.y).collect();
+        assert_eq!(tops, vec![270.0, 320.0, 2095.0]);
+        assert_eq!(covers[0].height, 263.0);
+    }
+}
