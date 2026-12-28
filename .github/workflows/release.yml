@@ -1,0 +1,48 @@
+# Builds aletsch (with its window) for Windows and macOS when a version tag is pushed, and
+# attaches the programs to the release of that tag. A tag with a hyphen (v0.1.0-rc.1) makes a
+# pre-release.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: aletsch-windows-x64
+          - os: macos-latest
+            name: aletsch-macos-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked --features gui
+      - run: cargo test --release --locked
+        env:
+          TZ: UTC
+      - name: Pack (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path target/release/aletsch.exe, README.md, README.en.md, LICENSE -DestinationPath ${{ matrix.name }}.zip
+      - name: Pack (macOS)
+        if: runner.os == 'macOS'
+        run: tar -czf ${{ matrix.name }}.tar.gz -C target/release aletsch -C ../.. README.md README.en.md LICENSE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            ${{ matrix.name }}.zip
+            ${{ matrix.name }}.tar.gz
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            ${{ matrix.name }}.zip
+            ${{ matrix.name }}.tar.gz
