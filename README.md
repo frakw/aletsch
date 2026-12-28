@@ -29,6 +29,15 @@
 
 Mac 與 Windows 預設用系統內建的文字辨識。針對聊天畫面另有一個專門調過的模型：**[PPOCRv6_Line](https://github.com/frakw/PPOCRv6_Line)**，以 PP-OCRv6 為基礎、用 LINE 的畫面微調的辨識模型。把它當成服務跑起來，再用 `--ocr http://host:port` 指給 aletsch；Android 上就是用它。
 
+## 下載
+
+編譯好的程式在 [Releases](https://github.com/frakw/aletsch/releases)：
+
+* **Windows**：`aletsch-windows-x64.zip`。解壓縮後雙擊 `aletsch.exe` 會開視窗；在終端機裡執行則是命令列。第一次執行 Windows 可能會警告程式來源不明（沒有簽章），選「其他資訊 → 仍要執行」。
+* **macOS（Apple 晶片）**：`aletsch-macos-arm64.tar.gz`，裡面有 `Aletsch.app`（視窗）與 `aletsch`（命令列）。程式沒有 Apple 開發者簽章，第一次開啟前先執行 `xattr -dr com.apple.quarantine Aletsch.app aletsch`，否則系統會擋下。
+
+用視窗開啟時，備份存到「文件／aletsch」。
+
 ## 使用
 
 ```
@@ -44,7 +53,7 @@ aletsch --ocr http://host:port   # 截圖交給辨識服務
 
 ### 視窗版
 
-用 `--features gui` 建置後，`aletsch gui` 會開一個小視窗：開始、停止、進度、結果。上面的選項一樣能用（`aletsch gui -o ~/backups`）。
+下載的程式已含視窗：雙擊開啟，或執行 `aletsch gui`，會有一個小視窗：開始、停止、進度、結果。上面的選項一樣能用（`aletsch gui -o ~/backups`）。自己建置時要加 `--features gui`。
 
 ### 輸出
 
@@ -55,7 +64,7 @@ aletsch --ocr http://host:port   # 截圖交給辨識服務
 
 ### 需要什麼
 
-* **macOS**：在「系統設定 → 隱私權與安全性」裡允許終端機使用*輔助使用*（讀 LINE）與*螢幕與系統錄音*（截圖）。螢幕不能是鎖定狀態。
+* **macOS**：在「系統設定 → 隱私權與安全性」裡允許終端機（用 `Aletsch.app` 的話就是允許它）使用*輔助使用*（讀 LINE）與*螢幕與系統錄音*（截圖）。螢幕不能是鎖定狀態。
 * **Windows**：LINE 的視窗要開著（可以在其他視窗後面，但不能收到通知區域）。
 * **Android**：`adb` 在路徑裡、已允許 USB 偵錯、手機上開著要備份的聊天。
 

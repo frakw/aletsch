@@ -42,6 +42,21 @@ screens there is a model tuned for exactly this: **[PPOCRv6_Line](https://github
 fine-tuned on LINE's screens. Run it as a service and point aletsch at it with
 `--ocr http://host:port`; on Android it is the recognizer to use.
 
+## Download
+
+Built programs are under [Releases](https://github.com/frakw/aletsch/releases):
+
+* **Windows**: `aletsch-windows-x64.zip`. Unpack it and double-click `aletsch.exe` for the
+  window; run it in a terminal for the command line. The program is not signed, so Windows may
+  warn the first time: "More info → Run anyway".
+* **macOS (Apple silicon)**: `aletsch-macos-arm64.tar.gz` holds `Aletsch.app` (the window) and
+  `aletsch` (the command line). It has no Apple developer signature: run
+  `xattr -dr com.apple.quarantine Aletsch.app aletsch` before opening it the first time, or
+  macOS refuses it. `Aletsch.app` itself then has to be allowed Accessibility and Screen
+  Recording.
+
+Opened with its window, backups go to Documents/aletsch.
+
 ## Use
 
 ```
@@ -57,9 +72,9 @@ Ctrl-C ends the run and keeps what was read.
 
 ### With a window
 
-Built with `--features gui`, `aletsch gui` opens a small window instead: Start, Stop, how far
-the run is, and what it came to. The options above work with it too
-(`aletsch gui -o ~/backups`).
+The downloaded programs have a window: a double click, or `aletsch gui`, opens a small one
+with Start, Stop, how far the run is, and what it came to. The options above work with it too
+(`aletsch gui -o ~/backups`). Building it yourself takes `--features gui`.
 
 It writes two files named after the chat:
 
