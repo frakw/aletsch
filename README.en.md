@@ -84,6 +84,10 @@ It writes two files named after the chat:
 * A message of several photos is one row on the screen; it is written as LINE describes it.
 * What the text recognition misreads lowers `seen` for a message that is in fact right; the
   number says where to look, not what is wrong.
+* Not every message gets a `seen`: only those that stood whole on the screen when a picture was
+  taken. On Windows the list is moved several screens at a time, so far fewer messages have
+  one than on a Mac. A run stopped in its first ten seconds or so may have read nothing yet.
+* On Android checking makes a run several times slower (one more screenshot per screen).
 * A new version of LINE can change what its screen tells. aletsch is published as it is and
   is not developed further.
 
