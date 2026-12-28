@@ -1,6 +1,6 @@
 # <img src="assets/logo.svg" width="34" height="34" align="top" alt=""> aletsch
 
-Backs up the **text** of one LINE chat: the one LINE is showing. [aletsch.frakw.work](https://aletsch.frakw.work) · [中文](README.md)
+Backs up the **text** of one LINE chat: the one LINE is showing. In Chinese: 阿萊奇備份器. [aletsch.frakw.work](https://aletsch.frakw.work) · [中文](README.md)
 
 <p align="center"><img src="assets/demo.svg" alt="aletsch reads a chat: it moves the chat back, takes the rows from the UI tree, reads the picture of the screen, lays the two on each other, and writes the transcript" width="100%"></p>
 
@@ -37,7 +37,7 @@ each message is and the picture tells what it says.
 ### The recognition model
 
 On a Mac and on Windows the text recognition the system brings along is used. For chat
-screens there is a model tuned for exactly this: **PPOCRv6_Line**, a PP-OCRv6 recognizer
+screens there is a model tuned for exactly this: **[PPOCRv6_Line](https://github.com/frakw/PPOCRv6_Line)**, a PP-OCRv6 recognizer
 fine-tuned on LINE's screens. Run it as a service and point aletsch at it with
 `--ocr http://host:port`; on Android it is the recognizer to use.
 

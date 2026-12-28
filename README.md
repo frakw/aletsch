@@ -1,6 +1,6 @@
-# <img src="assets/logo.svg" width="34" height="34" align="top" alt=""> aletsch
+# <img src="assets/logo.svg" width="34" height="34" align="top" alt=""> aletsch 阿萊奇備份器
 
-把 LINE **正在顯示**的那個聊天備份成文字。 [aletsch.frakw.work](https://aletsch.frakw.work) · [English](README.en.md)
+**阿萊奇備份器**（aletsch）把 LINE **正在顯示**的那個聊天備份成文字。 [aletsch.frakw.work](https://aletsch.frakw.work) · [English](README.en.md)
 
 <p align="center"><img src="assets/demo.svg" alt="aletsch 讀取聊天的動畫：往回捲、讀畫面樹、辨識畫面、互相對照、寫出" width="100%"></p>
 
@@ -27,7 +27,7 @@
 
 ### 辨識模型
 
-Mac 與 Windows 預設用系統內建的文字辨識。針對聊天畫面另有一個專門調過的模型：**PPOCRv6_Line**，以 PP-OCRv6 為基礎、用 LINE 的畫面微調的辨識模型。把它當成服務跑起來，再用 `--ocr http://host:port` 指給 aletsch；Android 上就是用它。
+Mac 與 Windows 預設用系統內建的文字辨識。針對聊天畫面另有一個專門調過的模型：**[PPOCRv6_Line](https://github.com/frakw/PPOCRv6_Line)**，以 PP-OCRv6 為基礎、用 LINE 的畫面微調的辨識模型。把它當成服務跑起來，再用 `--ocr http://host:port` 指給 aletsch；Android 上就是用它。
 
 ## 使用
 
