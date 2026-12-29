@@ -62,40 +62,42 @@ The service has to read a small picture as one line: with
 This way of reading is young, and its text comes from recognition alone, with no second
 source to check it against (no `seen` in the JSON). What it cannot do yet:
 
-* A chat whose wallpaper has a pattern or a photo: before it is read, the chat is moved back
-  a few screens and forth again, and the wallpaper is learned from that (messages move, the
-  wallpaper stands still; about half a minute more for each chat). Only then can it be told
-  what is drawn on the wallpaper. Where it cannot be learned (the chat is too short to move,
-  or messages hide too much of it), aletsch says so and stops. Where the wallpaper has exactly
-  the colour of a bubble (a white picture under a white bubble, a very dark photo in dark
-  mode), a bubble may not be found there.
+* **Only chats on a background of one colour are read.** Where the background of a chat
+  has a pattern or a photo (an OpenChat shows the cover its admin chose by default), aletsch
+  says so within the first looks and stops, rather than read it badly. There are two ways
+  out: set a plain colour as the background of that chat in LINE (in the chat's own
+  settings; this changes what your device shows and nothing for anybody else, and aletsch
+  never changes it for you), or use `--source tree`. How it is judged: the left edge of the
+  list is not of one colour, or something stays where it is twice in a row while the list
+  moves. Measured on the screens collected from a phone and an emulator: all 21 chats with
+  a picture in the background were told within the first three looks, and none of 16 chats
+  on a plain background was taken for one. The plain backgrounds measured are the default
+  ones of the dark and the light theme; other plain colours a user may pick have unit tests
+  only. Setting `ALETSCH_SIGHT_PICTURED=1` makes aletsch try such a chat all the same (it
+  moves the chat a few screens back and forth to learn the picture first). That is an
+  experiment: much is missed or misread there, and nothing takes that path by default.
 * How far the list went is measured from the two pictures themselves (where the same rows
   of dots are found again), not from the same message reading the same twice. Where that
   can be measured and two looks at the same stretch do not show the same messages, what
   either of them read is kept and the place is counted among the "places that could not be
   joined". Where it cannot be measured and the messages do not fit together either, aletsch
   stops and says so rather than give out a part of the chat as all of it; the same when
-  nothing at all could be read. Then use `--source tree`, or give the chat a plain wallpaper
-  in LINE.
-* On a plain wallpaper, something large that is drawn in the list and is not made out as
-  any kind of message (a card as wide as the screen, say) is written as a line
-  `[未能讀出的內容]` in its place rather than passed over. On a wallpaper with a picture
-  this cannot be done yet: what is not made out there is still left out without a word.
-* Stickers (drawn inside a box that is not seen, with nothing around them) are found on
-  plain wallpapers only, and their time is looked for beside what is drawn. A message whose
+  nothing at all could be read. Then use `--source tree`.
+* Something large that is drawn in the list and is not made out as any kind of message (a
+  card as wide as the screen, say) is written as a line `[未能讀出的內容]` in its place
+  rather than passed over.
+* The time of a sticker (drawn inside a box that is not seen, with nothing around it) is
+  looked for beside what is drawn. A message whose
   time is not found is kept, with the time of the message before it.
 * A text and the preview card of the address in it, right under it, are one message; only
   the text is kept.
 * Where reading stops before a day divider was seen, the messages older than the oldest
-  divider have no day and are not written; a chat in which no divider was read at all (on a
-  wallpaper with a picture they may not be found) is reported as not read.
+  divider have no day and are not written; a chat in which no divider was read at all is reported as not read.
 * Dark mode: bubbles are not found by fixed colours, and days and notices on a ground as dark
-  as the wallpaper are found by their words. The layout was measured on screens of a phone in
-  dark mode, but no whole chat has been read there from end to end yet.
-* Times and names: on a wallpaper with a picture, a time is read from the fixed place beside
-  the foot of the bubble and counts only if what is read is a time; a name still has to be
-  seen on the wallpaper first, and one the wallpaper hides is missed (the message then has no
-  sender).
+  as the background are found by their words. Four chats on plain backgrounds were read on a
+  phone in dark mode and compared with `--source tree`: of 464 messages both read, 1 had
+  another time, 19 another day (all in one chat) and 4 another sender; 93 to 99 % of the
+  characters of the texts were the same, and about half of the photos were taken for text.
 * With a font size in LINE other than the default, how far lines are apart is measured on
   the screen, but times and names are still looked for where the default size puts them.
 * Photos, stickers, videos and files are told apart by their shape only, and not well; some

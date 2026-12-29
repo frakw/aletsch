@@ -237,8 +237,15 @@ fn layout(
         wallpaper.add(&other, &Layout::of(&other, metrics, None));
     }
     wallpaper.settle();
+    // For study: the wallpaper as it was learned, as a picture.
+    if let Some(to) = std::env::var_os("ALETSCH_SIGHT_WALLPAPER") {
+        std::fs::write(to, wallpaper.as_ppm())?;
+    }
     let wallpaper = (!wallpaper_from.is_empty()).then_some(&wallpaper);
     let found = Layout::of(&picture, metrics, wallpaper);
+    if std::env::var_os("ALETSCH_TRACE").is_some() {
+        eprintln!("fields {:?}", found.fields);
+    }
     if let Some(before) = moved_from {
         let before = aletsch::vlm::Picture::decode(&std::fs::read(before)?)?;
         let was = Layout::of(&before, metrics, wallpaper);
@@ -248,6 +255,14 @@ fn layout(
             &aletsch::sight::marks(&picture, &found, pictured),
         );
         eprintln!("moved {moved:?}");
+        // What the reader goes by when it judges whether the background has a picture.
+        eprintln!(
+            "stays {}",
+            aletsch::sight::stays(
+                &Layout::of(&before, metrics, None).strays,
+                &Layout::of(&picture, metrics, None).strays
+            )
+        );
     }
     println!("{}", serde_json::to_string(&found)?);
     Ok(())
