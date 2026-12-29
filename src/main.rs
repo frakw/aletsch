@@ -41,9 +41,9 @@ struct Cli {
     /// `off` for no pictures at all
     #[arg(global = true, long, default_value = "system")]
     ocr: String,
-    /// What tells the chat on an Android device: `tree` (what the app tells of its screen,
-    /// checked against pictures of it) or `picture` (pictures of the screen alone, read by
-    /// the recognition service given with --ocr)
+    /// What tells the chat: `tree` (what the app tells of its screen, checked against
+    /// pictures of it) or `picture` (pictures of the screen alone, read by the recognition
+    /// service given with --ocr: LINE on an Android device, or LINE for Windows)
     #[arg(global = true, long, default_value = "tree")]
     source: String,
     /// The languages the chat is mostly in, the main one first
@@ -93,6 +93,26 @@ enum Command {
         /// A picture of the look before: how far the list went since is written as well
         #[arg(long)]
         moved_from: Option<PathBuf>,
+        /// The pictures are of LINE's window on a computer, drawn this much larger than at
+        /// 100 %, not of a phone
+        #[arg(long)]
+        desk: Option<f64>,
+    },
+    /// Read one kept picture of a chat as `--source picture` would, the wallpaper learned
+    /// from the other pictures given, and write what was found with its words as JSON: for
+    /// measuring the reading against a chat that is known
+    #[command(hide = true)]
+    Look {
+        picture: PathBuf,
+        /// Other pictures of the same chat, the list standing elsewhere
+        #[arg(long, num_args = 1..)]
+        others: Vec<PathBuf>,
+        /// What the pictures are of: `desk`, `desk:1.25`, `phone:420:128`
+        #[arg(long, default_value = "desk")]
+        kind: String,
+        /// The day the pictures were taken on
+        #[arg(long)]
+        today: Option<NaiveDate>,
     },
     /// Set the background of the chat LINE shows on an Android device (`--android`) to one
     /// of the colours LINE offers, through LINE's own screens, found by what they tell of
@@ -284,19 +304,33 @@ fn layout(
     status_bar: usize,
     wallpaper_from: &[std::path::PathBuf],
     moved_from: Option<&std::path::Path>,
+    desk: Option<f64>,
 ) -> Result<()> {
-    use aletsch::sight::{Layout, Wallpaper};
-    let png = std::fs::read(picture)?;
-    let picture = aletsch::vlm::Picture::decode(&png)?;
-    let metrics = aletsch::sight::Metrics {
-        density,
-        status_bar,
+    use aletsch::sight::{Desk, Layout, Measures, Metrics, Wallpaper};
+    use anyhow::Context;
+    // A picture and the lengths its chat is laid out by: of a window, the chat cut out.
+    let open = |path: &std::path::Path| -> Result<(aletsch::vlm::Picture, Measures)> {
+        let whole = aletsch::vlm::Picture::decode(&std::fs::read(path)?)?;
+        match desk {
+            None => Ok((
+                whole,
+                Measures::phone(Metrics {
+                    density,
+                    status_bar,
+                }),
+            )),
+            Some(scale) => {
+                let at = Desk::of(&whole).context("the window shows no chat")?;
+                Ok((at.cut(&whole), Measures::desk(&at, scale)))
+            }
+        }
     };
+    let (picture, metrics) = open(picture)?;
     // The wallpaper as other pictures of the same chat show it, the list standing elsewhere.
     let mut wallpaper = Wallpaper::default();
     for other in wallpaper_from {
-        let other = aletsch::vlm::Picture::decode(&std::fs::read(other)?)?;
-        wallpaper.add(&other, &Layout::of(&other, metrics, None));
+        let (other, metrics) = open(other)?;
+        wallpaper.add(&other, &Layout::by(&other, &metrics, None));
     }
     wallpaper.settle();
     // For study: the wallpaper as it was learned, as a picture.
@@ -304,13 +338,13 @@ fn layout(
         std::fs::write(to, wallpaper.as_ppm())?;
     }
     let wallpaper = (!wallpaper_from.is_empty()).then_some(&wallpaper);
-    let found = Layout::of(&picture, metrics, wallpaper);
+    let found = Layout::by(&picture, &metrics, wallpaper);
     if std::env::var_os("ALETSCH_TRACE").is_some() {
         eprintln!("fields {:?}", found.fields);
     }
     if let Some(before) = moved_from {
-        let before = aletsch::vlm::Picture::decode(&std::fs::read(before)?)?;
-        let was = Layout::of(&before, metrics, wallpaper);
+        let (before, metrics) = open(before)?;
+        let was = Layout::by(&before, &metrics, wallpaper);
         let pictured = wallpaper.is_some();
         let moved = aletsch::sight::moved_by(
             &aletsch::sight::marks(&before, &was, pictured),
@@ -321,12 +355,65 @@ fn layout(
         eprintln!(
             "stays {}",
             aletsch::sight::stays(
-                &Layout::of(&before, metrics, None).strays,
-                &Layout::of(&picture, metrics, None).strays
+                &Layout::by(&before, &metrics, None).strays,
+                &Layout::by(&picture, &metrics, None).strays
             )
         );
     }
     println!("{}", serde_json::to_string(&found)?);
+    Ok(())
+}
+
+/// See [`Command::Look`].
+fn look(
+    cli: &Cli,
+    picture: &std::path::Path,
+    others: &[PathBuf],
+    kind: &str,
+    today: Option<NaiveDate>,
+) -> Result<()> {
+    use aletsch::sight::{Replay, Sight};
+    use aletsch::ui::{Role, Screen};
+    use anyhow::Context;
+    let recognizer = aletsch::job::reader_of_pictures(&cli.ocr, &cli.languages)?
+        .context("reading a picture needs a recognition service: --ocr http://host:port")?;
+    let mut files = vec![picture.to_path_buf()];
+    files.extend(others.iter().cloned());
+    let today = today.unwrap_or_else(|| chrono::Local::now().date_naive());
+    let mut sight = Sight::new(
+        Replay::new(files, aletsch::job::kind_of(kind)?, today),
+        recognizer,
+    );
+    let window = sight.read()?;
+    let all = window.walk();
+    let list = all
+        .iter()
+        .find(|node| node.role == Role::List)
+        .context("the picture shows no chat")?;
+    let title = all
+        .iter()
+        .find(|node| node.id() == "header_title")
+        .map(|node| node.value.clone());
+    let rows = sight.rows_in_view(list.frame)?;
+    let told: Vec<Vec<serde_json::Value>> = rows
+        .iter()
+        .map(|row| {
+            row.walk()
+                .iter()
+                .map(|node| {
+                    serde_json::json!({
+                        "id": node.id(),
+                        "frame": [node.frame.x, node.frame.y, node.frame.width, node.frame.height],
+                        "value": node.value,
+                    })
+                })
+                .collect()
+        })
+        .collect();
+    println!(
+        "{}",
+        serde_json::json!({ "title": title, "layout": sight.seen(), "rows": told })
+    );
     Ok(())
 }
 
@@ -389,23 +476,24 @@ fn collect(
         Ok((png, window.message_list.map(|n| n.frame)))
     };
     save(&mut line, &to.join("window"))?;
-    let mut done = 0;
-    for index in skip.. {
-        if done >= chats {
-            break;
-        }
+    enum Step {
+        Done,
+        Left,
+        End,
+    }
+    let chat = |line: &mut aletsch::windows::WinLine, index: usize| -> Result<Step> {
         let root = line.read()?;
         let Some(chat_list) = Window::of(&root).chat_list.map(|n| n.frame) else {
             anyhow::bail!("no chat list");
         };
         let rows = line.rows_in_view(chat_list)?;
         let Some(row) = rows.get(index) else {
-            break;
+            return Ok(Step::End);
         };
         let label = row.text().to_string();
         if unread.as_ref().is_some_and(|u| u.is_match(&label)) {
             eprintln!("chat {index}: left alone, by what its row tells");
-            continue;
+            return Ok(Step::Left);
         }
         line.show(row.handle)?;
         std::thread::sleep(Duration::from_millis(500));
@@ -414,7 +502,7 @@ fn collect(
         let rows = line.rows_in_view(chat_list)?;
         let Some(row) = rows.get(index).filter(|r| r.text() == label) else {
             eprintln!("chat {index}: the list changed, left alone");
-            continue;
+            return Ok(Step::Left);
         };
         let over = root
             .walk()
@@ -439,7 +527,7 @@ fn collect(
             eprintln!(
                 "chat {index}: left alone, its row is not plain at the right ({drawn}/{all})"
             );
-            continue;
+            return Ok(Step::Left);
         }
         line.press(row.handle)?;
         std::thread::sleep(Duration::from_millis(1800));
@@ -448,7 +536,7 @@ fn collect(
         let mut before = Vec::new();
         let mut same = 0;
         for screen in 0..screens {
-            let (png, list) = save(&mut line, &folder.join(format!("s{screen:02}")))?;
+            let (png, list) = save(line, &folder.join(format!("s{screen:02}")))?;
             same = if png == before { same + 1 } else { 0 };
             if same >= 2 {
                 break;
@@ -460,8 +548,31 @@ fn collect(
             line.scroll(list, notches as f64 * 100.0 - 1.0)?;
             std::thread::sleep(Duration::from_millis(800));
         }
-        eprintln!("chat {index}: done");
-        done += 1;
+        Ok(Step::Done)
+    };
+    let mut done = 0;
+    'chats: for index in skip.. {
+        if done >= chats {
+            break;
+        }
+        // The window may say once that something it told of is gone (while LINE draws its
+        // lists anew): the chat is tried again, and left out if that does not help.
+        for attempt in 1..=3 {
+            match chat(&mut line, index) {
+                Ok(Step::Done) => {
+                    eprintln!("chat {index}: done");
+                    done += 1;
+                    break;
+                }
+                Ok(Step::Left) => break,
+                Ok(Step::End) => break 'chats,
+                Err(error) if attempt < 3 => {
+                    eprintln!("chat {index}: {error:#}, tried again");
+                    std::thread::sleep(Duration::from_millis(1500));
+                }
+                Err(error) => eprintln!("chat {index}: {error:#}, left out"),
+            }
+        }
     }
     Ok(())
 }
@@ -486,13 +597,21 @@ fn main() {
             status_bar,
             ref wallpaper_from,
             ref moved_from,
+            desk,
         }) => layout(
             picture,
             density,
             status_bar,
             wallpaper_from,
             moved_from.as_deref(),
+            desk,
         ),
+        Some(Command::Look {
+            ref picture,
+            ref others,
+            ref kind,
+            today,
+        }) => look(&cli, picture, others, kind, today),
         #[cfg(windows)]
         Some(Command::Collect {
             ref to,

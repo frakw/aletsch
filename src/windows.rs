@@ -46,6 +46,8 @@ pub struct WinLine {
     process: u32,
     /// The elements of the latest reading, by handle.
     handles: Vec<IUIAutomationElement>,
+    /// Of each element of the latest reading: its class, its words and where it is.
+    told: Vec<(String, String, Frame)>,
     /// What lets the user pause the run, and the cover that shows it over LINE's window.
     control: Option<std::sync::Arc<crate::control::Control>>,
     cover: Option<crate::cover::Cover>,
@@ -94,6 +96,7 @@ impl WinLine {
                 hwnd,
                 process,
                 handles: Vec::new(),
+                told: Vec::new(),
                 control: None,
                 cover: None,
                 front: None,
@@ -156,6 +159,7 @@ impl WinLine {
             Vec::new()
         };
         self.handles.push(element);
+        self.told.push((class.clone(), label.clone(), frame));
         let children = inner
             .into_iter()
             .map(|child| self.node(child, depth + 1))
@@ -266,6 +270,45 @@ impl WinLine {
                 sleep(Duration::from_millis(500));
             }
         }
+    }
+
+    /// Look in a new reading of the window for what an element of the latest one told of:
+    /// the same kind and words, nearest to where it was. The other elements stay as read.
+    fn find_again(&mut self, handle: usize) {
+        let Some((class, label, frame)) = self.told.get(handle).cloned() else {
+            return;
+        };
+        let handles = std::mem::take(&mut self.handles);
+        let told = std::mem::take(&mut self.told);
+        let read = self.read().is_ok();
+        let new_handles = std::mem::replace(&mut self.handles, handles);
+        let new_told = std::mem::replace(&mut self.told, told);
+        if !read {
+            return;
+        }
+        let far = |other: &Frame| (other.x - frame.x).abs() + (other.y - frame.y).abs();
+        let found = new_told
+            .iter()
+            .enumerate()
+            .filter(|(_, (c, l, _))| *c == class && *l == label)
+            .min_by(|(_, a), (_, b)| far(&a.2).total_cmp(&far(&b.2)))
+            .map(|(at, _)| at);
+        if let Some(at) = found {
+            self.handles[handle] = new_handles[at].clone();
+            self.told[handle] = new_told[at].clone();
+        }
+    }
+
+    fn press_once(&mut self, handle: usize) -> Result<()> {
+        // As a click told to the window where that can be done: asked to act through UI
+        // Automation, LINE comes in front of what the user works in.
+        if std::env::var_os("ALETSCH_INVOKE").is_none()
+            && self.bring_into_view(handle).unwrap_or(false)
+            && self.click(handle).is_ok()
+        {
+            return Ok(());
+        }
+        self.invoke(handle)
     }
 
     /// Ask an element to act, through UI Automation. LINE may come in front by that.
@@ -404,6 +447,7 @@ impl Screen for WinLine {
     fn read(&mut self) -> Result<Node> {
         self.show_behind();
         self.handles.clear();
+        self.told.clear();
         let window = self.window.clone();
         let mut root = self.node(window, 0);
         root.role = Role::Window;
@@ -442,15 +486,21 @@ impl Screen for WinLine {
     }
 
     fn press(&mut self, handle: usize) -> Result<()> {
-        // As a click told to the window where that can be done: asked to act through UI
-        // Automation, LINE comes in front of what the user works in.
-        if std::env::var_os("ALETSCH_INVOKE").is_none()
-            && self.bring_into_view(handle).unwrap_or(false)
-            && self.click(handle).is_ok()
-        {
-            return Ok(());
+        // LINE may draw a list anew between the reading and the pressing: then what was
+        // told of is gone, and Windows says so. It is looked for in a new reading.
+        let mut tries = 0;
+        loop {
+            match self.press_once(handle) {
+                Ok(()) => return Ok(()),
+                Err(error) if tries >= 3 => return Err(error),
+                Err(_) => {
+                    tries += 1;
+                    trace("what was to be pressed is gone, the window is read again");
+                    sleep(Duration::from_millis(300));
+                    self.find_again(handle);
+                }
+            }
         }
-        self.invoke(handle)
     }
 
     /// A list tells all the rows it holds, in view or not. But LINE puts older messages into
@@ -492,5 +542,117 @@ impl Screen for WinLine {
 
     fn describe(&self) -> String {
         "LINE for Windows".to_string()
+    }
+}
+
+impl WinLine {
+    /// How much larger than at 100 % Windows draws the window.
+    pub fn scale(&self) -> f64 {
+        // SAFETY: as in `file_dialog`.
+        let dots = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(self.hwnd) };
+        if dots == 0 {
+            1.0
+        } else {
+            f64::from(dots) / 96.0
+        }
+    }
+
+    /// Click at a place of the screen, told to LINE's window as messages.
+    pub fn click_at(&self, x: f64, y: f64) -> Result<()> {
+        let mut at = POINT {
+            x: x.round() as i32,
+            y: y.round() as i32,
+        };
+        // SAFETY: as in `click`.
+        unsafe {
+            let _ = ScreenToClient(self.hwnd, &mut at);
+            let place = LPARAM(((at.y as isize) << 16) | (at.x as isize & 0xffff));
+            PostMessageW(Some(self.hwnd), WM_MOUSEMOVE, WPARAM(0), place)?;
+            PostMessageW(Some(self.hwnd), WM_LBUTTONDOWN, WPARAM(1), place)?;
+            PostMessageW(Some(self.hwnd), WM_LBUTTONUP, WPARAM(0), place)?;
+        }
+        Ok(())
+    }
+}
+
+/// LINE's window as what shows a chat to [`crate::sight::Sight`]: pictures of the window,
+/// and the wheel turned over its list. Nothing the window tells of itself is asked for.
+pub struct WinGlass {
+    line: WinLine,
+    /// Where the window was on the screen when its picture was last taken, and where the
+    /// chat is in it.
+    place: Frame,
+    desk: Option<crate::sight::Desk>,
+}
+
+impl WinGlass {
+    pub fn new(line: WinLine) -> Self {
+        Self {
+            line,
+            place: Frame::default(),
+            desk: None,
+        }
+    }
+
+    /// A place of the picture of the chat as a place of the screen.
+    fn on_screen(&self, x: f64, y: f64) -> (f64, f64) {
+        let left = self.desk.map_or(0, |desk| desk.left) as f64;
+        (self.place.x + left + x, self.place.y + y)
+    }
+}
+
+impl crate::sight::Glass for WinGlass {
+    fn begin(&mut self) -> Result<()> {
+        Screen::begin(&mut self.line)
+    }
+
+    fn end(&mut self) {
+        Screen::end(&mut self.line)
+    }
+
+    fn today(&self) -> chrono::NaiveDate {
+        Screen::today(&self.line)
+    }
+
+    fn utc_offset_minutes(&self) -> Option<i32> {
+        Screen::utc_offset_minutes(&self.line)
+    }
+
+    fn picture(&mut self) -> Result<crate::vlm::Picture> {
+        let (png, place) = self.line.window_png()?;
+        let whole = crate::vlm::Picture::decode(&png)?;
+        self.place = place;
+        self.desk = crate::sight::Desk::of(&whole);
+        Ok(match &self.desk {
+            Some(desk) => desk.cut(&whole),
+            None => whole,
+        })
+    }
+
+    fn shows_chat(&mut self) -> bool {
+        self.desk.is_some()
+    }
+
+    fn measures(&mut self, picture: &crate::vlm::Picture) -> crate::sight::Measures {
+        let desk = self.desk.unwrap_or(crate::sight::Desk {
+            left: 0,
+            line: 0,
+            bottom: picture.height as usize,
+        });
+        crate::sight::Measures::desk(&desk, self.line.scale())
+    }
+
+    fn tap(&mut self, x: f64, y: f64) -> Result<()> {
+        let (x, y) = self.on_screen(x, y);
+        self.line.click_at(x, y)
+    }
+
+    fn scroll(&mut self, list: Frame, distance: f64) -> Result<bool> {
+        let (x, y) = self.on_screen(list.x, list.y);
+        Screen::scroll(&mut self.line, Frame { x, y, ..list }, distance)
+    }
+
+    fn describe(&self) -> String {
+        Screen::describe(&self.line)
     }
 }

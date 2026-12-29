@@ -108,6 +108,57 @@ fn file_name(title: &str) -> String {
     }
 }
 
+/// Pictures kept in a folder to be read in place of a device (`ALETSCH_REPLAY`), in the order
+/// of their names, the newest end of the chat first. `ALETSCH_REPLAY_KIND` says what they
+/// are of: `desk` or `desk:1.25` (LINE's window on a computer, and how much larger than at
+/// 100 % it is drawn) or `phone:420:128` (dots to the inch, and the height of the bar at the
+/// top); `ALETSCH_REPLAY_TODAY` the day they were taken on.
+pub fn kept_pictures() -> Result<Option<crate::sight::Replay>> {
+    let Some(folder) = std::env::var_os("ALETSCH_REPLAY") else {
+        return Ok(None);
+    };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&folder)
+        .with_context(|| format!("the folder {} could not be read", folder.display()))?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| path.extension().is_some_and(|ending| ending == "png"))
+        .collect();
+    files.sort();
+    let kind = std::env::var("ALETSCH_REPLAY_KIND").unwrap_or_else(|_| "desk".to_string());
+    let today = match std::env::var("ALETSCH_REPLAY_TODAY") {
+        Ok(day) => day.trim().parse()?,
+        Err(_) => chrono::Local::now().date_naive(),
+    };
+    Ok(Some(crate::sight::Replay::new(
+        files,
+        kind_of(&kind)?,
+        today,
+    )))
+}
+
+/// What kept pictures are of, as it is written (see [`kept_pictures`]).
+pub fn kind_of(kind: &str) -> Result<crate::sight::Kind> {
+    let mut parts = kind.trim().split(':');
+    let number = |part: Option<&str>, or: f64| -> Result<f64> {
+        Ok(match part {
+            Some(part) => part.trim().parse()?,
+            None => or,
+        })
+    };
+    match parts.next() {
+        Some("desk") => Ok(crate::sight::Kind::Desk(number(parts.next(), 1.0)?)),
+        Some("phone") => Ok(crate::sight::Kind::Phone(crate::sight::Metrics {
+            density: number(parts.next(), 420.0)?,
+            status_bar: number(parts.next(), 63.0)? as usize,
+        })),
+        _ => anyhow::bail!("pictures are of `desk` or of `phone`, not of `{kind}`"),
+    }
+}
+
+/// What reads the pictures, as `--ocr` names it.
+pub fn reader_of_pictures(how: &str, languages: &str) -> Result<Option<Box<dyn Recognizer>>> {
+    recognizer(how, languages)
+}
+
 fn read(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) -> Result<Outcome> {
     let by_sight = cli.source.trim().eq_ignore_ascii_case("picture");
     let Some(colour) = cli.plain_background else {
@@ -142,19 +193,36 @@ fn read(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) -> Re
 
 fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) -> Result<Outcome> {
     let recognizer = recognizer(&cli.ocr, &cli.languages)?;
+    let by_sight = match cli.source.trim().to_lowercase().as_str() {
+        "tree" | "" => false,
+        "picture" => true,
+        other => anyhow::bail!(
+            "`--source {other}` is not known: `tree` (what the app tells of its \
+             screen) or `picture` (pictures of the screen alone)"
+        ),
+    };
+    let no_reader = "`--source picture` reads the chat from pictures of the screen, and \
+                     needs a recognition service to read them: --ocr http://host:port";
+    let kept = if by_sight { kept_pictures()? } else { None };
     let (mut screen, source, check): (Box<dyn Screen>, &str, Option<Box<dyn Recognizer>>) =
         match &cli.android {
+            _ if kept.is_some() => {
+                let kept = kept.context("kept pictures")?;
+                let recognizer = recognizer.context(no_reader)?;
+                let source = if cli.android.is_some() {
+                    "line-android"
+                } else {
+                    "line-windows"
+                };
+                (
+                    Box::new(crate::sight::Sight::new(kept, recognizer)),
+                    source,
+                    None,
+                )
+            }
             Some(serial) => {
                 let serial = (!serial.is_empty()).then(|| serial.clone());
                 let phone = crate::android::AndroidLine::connect(serial)?;
-                let by_sight = match cli.source.trim().to_lowercase().as_str() {
-                    "tree" | "" => false,
-                    "picture" => true,
-                    other => anyhow::bail!(
-                        "`--source {other}` is not known: `tree` (what the app tells of its \
-                         screen) or `picture` (pictures of the screen alone)"
-                    ),
-                };
                 match recognizer {
                     // The pictures alone: nothing the app tells of its screen is asked for.
                     Some(recognizer) if by_sight => (
@@ -162,10 +230,7 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
                         "line-android",
                         None,
                     ),
-                    None if by_sight => anyhow::bail!(
-                        "`--source picture` reads the chat from pictures of the screen, and \
-                         needs a recognition service to read them: --ocr http://host:port"
-                    ),
+                    None if by_sight => anyhow::bail!(no_reader),
                     // The app tells the chat, and the picture is what it is checked by.
                     Some(recognizer) => (
                         Box::new(crate::ocr::HybridPhone::new(phone, recognizer)),
@@ -174,6 +239,10 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
                     ),
                     None => (Box::new(phone), "line-android", None),
                 }
+            }
+            None if by_sight => {
+                let (screen, source) = desktop_by_sight(recognizer.context(no_reader)?)?;
+                (screen, source, None)
             }
             None => {
                 let (screen, source) = desktop()?;
@@ -211,7 +280,6 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     let transcript = reader.read_open_chat()?;
     // Pictures that showed nothing readable are no sign of an empty chat: a chat read from
     // them with nothing found was not understood, and is not written as if it were whole.
-    let by_sight = cli.android.is_some() && cli.source.trim().eq_ignore_ascii_case("picture");
     if by_sight && transcript.lines.is_empty() {
         anyhow::bail!(
             "Nothing could be read from the pictures of this chat: its looks (theme, font \
@@ -257,6 +325,26 @@ fn desktop() -> Result<(Box<dyn Screen>, &'static str)> {
     #[cfg(not(any(target_os = "macos", windows)))]
     {
         anyhow::bail!("LINE has no app for this system. Read LINE on an Android device (--android)")
+    }
+}
+
+/// LINE's window on this computer, read from pictures of it alone.
+fn desktop_by_sight(recognizer: Box<dyn Recognizer>) -> Result<(Box<dyn Screen>, &'static str)> {
+    #[cfg(windows)]
+    {
+        let glass = crate::windows::WinGlass::new(crate::windows::WinLine::connect()?);
+        Ok((
+            Box::new(crate::sight::Sight::new(glass, recognizer)),
+            "line-windows",
+        ))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = recognizer;
+        anyhow::bail!(
+            "`--source picture` reads LINE on an Android device (--android) or LINE for \
+             Windows; on this system the app is read with `--source tree`"
+        )
     }
 }
 

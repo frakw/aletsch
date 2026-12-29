@@ -213,6 +213,27 @@ aletsch --android background 3
 * aletsch reads one chat a run: a run that refuses a chat for its background ends with
   that reason, and a caller that reads many chats can tell this refusal from a failure
   (the error `NotPlain`) and list the chats left out.
+### Windows: from pictures of LINE's window alone (`--source picture`)
+
+The same way of reading works on the window of LINE for Windows:
+
+```
+aletsch --source picture --ocr http://host:port
+```
+
+The lengths of the layout were measured on LINE's dark theme at a display scaling of 100 %.
+It was verified on kept pictures of the window, not yet by reading a chat from start to end
+on a running LINE for Windows. What differs from Android:
+
+* Only chats on a background of one colour are read. Whether it is one is told by moving the
+  chat back ten screens and seeing what stays in its place (a few seconds before each chat),
+  never by one picture. A chat on a background with a picture is refused with the way out:
+  set a plain colour for the chat in LINE, or use `--source tree`.
+* Of several messages of one minute LINE shows the time at the last one only; the others
+  are given that time.
+* Call records, stickers, photos and other messages without text are told as a message,
+  not by their kind.
+* A light theme and other scalings were not measured.
 
 ## Download
 
