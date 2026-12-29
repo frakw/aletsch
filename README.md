@@ -134,7 +134,7 @@ aletsch --source picture --ocr http://host:port background 7   # 只換背景：
 
 LINE 的聊天清單上方有「全部／好友／群組／社群／官方帳號」的分頁。`--chat-kind` 會在開始讀之前逐一切到每個分頁，看目前開著的聊天列在哪一個底下，把種類寫進報告與 JSON（`kind`：`friend`、`group`、`community`、`official`），最後切回「全部」。`--no-official` 則是遇到官方帳號就不讀（判斷不出種類時也不讀，並說明）。`aletsch kinds` 只數每一種有幾個聊天（加 `--titles` 列出名稱）。這些都要靠 LINE 視窗自己說的內容，所以只能配 `--source tree`；只看畫面的模式不提供。
 
-### Mac：只看 LINE 視窗的畫面（`--source picture`，尚未在 LINE 上實跑）
+### Mac：只看 LINE 視窗的畫面（`--source picture`，實驗性，尚未在 LINE 上實跑）
 
 Mac 上也接上了同一種讀法：
 

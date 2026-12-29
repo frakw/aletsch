@@ -310,7 +310,7 @@ cannot be told, and says so). `aletsch kinds` counts the chats of each kind (`--
 lists them). All of this goes by what LINE's window tells of itself, so it works with
 `--source tree` only, not from pictures alone.
 
-### Mac: from pictures of LINE's window alone (`--source picture`, not yet run on a LINE)
+### Mac: from pictures of LINE's window alone (`--source picture`, experimental, not yet run on a LINE)
 
 The same way of reading is wired up on a Mac:
 

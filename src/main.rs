@@ -119,8 +119,8 @@ enum Command {
         #[arg(long, num_args = 1..)]
         others: Vec<PathBuf>,
         /// What the pictures are of: `desk`, `desk:1.25`, `phone:420:128`
-        #[arg(long = "of", default_value = "desk")]
-        of: String,
+        #[arg(long, default_value = "desk")]
+        kind: String,
         /// The day the pictures were taken on
         #[arg(long)]
         today: Option<NaiveDate>,
@@ -723,9 +723,9 @@ fn main() {
         Some(Command::Look {
             ref picture,
             ref others,
-            ref of,
+            ref kind,
             today,
-        }) => look(&cli, picture, others, of, today),
+        }) => look(&cli, picture, others, kind, today),
         #[cfg(windows)]
         Some(Command::Kinds { titles }) => kinds(titles),
         #[cfg(windows)]
