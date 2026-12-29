@@ -1637,7 +1637,10 @@ impl Layout {
                     differ >= 18
                 };
                 message.avatar = drawn.share(face) > 0.5 || (model.is_some() && rimmed());
-                if group[0].loose {
+                // A sticker does not fill its box, whether it was found standing free or at
+                // the edge where bubbles begin: its name is not where a bubble's would be.
+                let boxless = group[0].loose || (!group[0].text && group[0].solid < 0.9);
+                if (boxless && model.is_none()) || group[0].loose {
                     // Over a sticker the name stands by the box that is not seen: the
                     // lowest line of writing above what is drawn, beginning over its left
                     // edge, with a face beside it.
@@ -2834,7 +2837,11 @@ impl SightPhone {
                 let bottom = frame.y1 + px(20.0) < layout.bottom;
                 // So near the edge that a name over it would be half under it, or not in
                 // view at all: who sent it is not to be told yet.
-                let over = if message.parts.iter().any(|p| p.loose) {
+                let over = if message
+                    .parts
+                    .iter()
+                    .any(|p| p.loose || (!p.text && p.solid < 0.9))
+                {
                     152.0
                 } else {
                     62.0
@@ -4188,6 +4195,31 @@ mod tests {
         assert_eq!(sticker.side, Side::Left);
         assert!(sticker.parts[0].loose && !sticker.parts[0].text);
         assert_eq!(sticker.time.map(|time| time.y0), Some(850));
+    }
+
+    #[test]
+    fn the_name_over_a_sticker_at_the_edge_of_the_bubbles_is_found() {
+        let mut canvas = Canvas::new();
+        // The face and the name stand by the box of the sticker, which is not seen: what
+        // is drawn of it begins lower, here at the very edge where bubbles begin.
+        canvas.fill(21, 605, 100, 684, [200, 90, 60]);
+        canvas.fill(116, 615, 260, 641, BLACK);
+        drawing(&mut canvas, 114, 700, 300, 900);
+        drawing(&mut canvas, 300, 800, 420, 900);
+        canvas.fill(450, 880, 530, 900, BLACK);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        let stickers: Vec<&Message> = layout
+            .found
+            .iter()
+            .filter_map(|one| match one {
+                Found::Message(message) if !message.parts[0].text => Some(message),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(stickers.len(), 1, "{:#?}", layout.found);
+        assert!(!stickers[0].parts[0].loose, "{:#?}", stickers[0]);
+        assert!(stickers[0].avatar);
+        assert_eq!(stickers[0].sender.map(|name| name.y0), Some(615));
     }
 
     #[test]

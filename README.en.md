@@ -123,7 +123,8 @@ source to check it against (no `seen` in the JSON). What it cannot do yet:
 * Dark mode: bubbles are not found by fixed colours, and days and notices on a ground as dark
   as the background are found by their words. The looks kept from reading five chats on plain
   backgrounds on a phone in dark mode were read again and compared with `--source tree`: of
-  537 messages both read, 1 had another time, none another day and 2 another sender; 89 to
+  537 messages both read, none had another time or day and 1 another sender (the
+  punctuation at the end of a name misread); 89 to
   99 % of the characters of the texts were the same. Of 77 photos, videos and stickers 16
   were told as something else (5 photos or videos as text, 4 stickers as text or as a photo,
   1 photo as a sticker; the other 6 are ones the tree itself can only call "photo, sticker
