@@ -55,8 +55,9 @@ public final class RehearsalActivity extends Activity {
             row.own = random.nextInt(3) == 0;
             row.sender = row.own ? "" : "Sender " + (at / 6 % 3 + 1);
             row.time = String.format(java.util.Locale.ROOT, "%d:%02d", minute / 60, minute % 60);
-            // Now and then a message higher than the screen.
-            row.lines = kind == 9 ? 60 + random.nextInt(40) : 1 + random.nextInt(5);
+            // Now and then a message higher than the screen. (This list does not say how far it
+            // moved, as LINE's does; so these are kept under three screens.)
+            row.lines = kind == 9 ? 40 + random.nextInt(30) : 1 + random.nextInt(5);
             StringBuilder text = new StringBuilder("message " + at);
             for (int line = 1; line < row.lines; line++) {
                 text.append("\nline ").append(line).append(" of message ").append(at);

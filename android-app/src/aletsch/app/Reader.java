@@ -106,14 +106,27 @@ final class Reader {
 
         // To the newest message first: the chat may stand further up.
         String before = null;
+        int same = 0;
         for (int tries = 0; tries < 5000; tries++) {
             List<Strip.Seen> now = rows(true, true);
             if (now == null) {
                 throw new NoChat();
             }
             String reads = told(now);
-            if (reads.equals(before) || screen.stopping()) {
+            Double went = tries == 0 ? null : screen.scrolled();
+            if (screen.stopping()) {
                 break;
+            }
+            // The same rows at the same places: the list is at its end, unless the device
+            // says it moved. Inside one message higher than the list every look is the same
+            // while the list moves, so one such row alone is believed only after many looks.
+            if (reads.equals(before) && (went == null || Math.abs(went) < 1.0)) {
+                same += 1;
+                if (now.size() > 1 || same >= 12) {
+                    break;
+                }
+            } else {
+                same = 0;
             }
             before = reads;
             scroll(-listHeight * 3.0);

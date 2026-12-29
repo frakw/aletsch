@@ -68,8 +68,13 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         lastEvent = SystemClock.uptimeMillis();
         try {
             if (event.getEventType() == VIEW_SCROLLED) {
-                scrolled.addAndGet(event.getScrollDeltaY());
-                told = true;
+                // A list that tells of moving without saying how far (the older kinds of
+                // list say 0) has told nothing.
+                int went = event.getScrollDeltaY();
+                if (went != 0) {
+                    scrolled.addAndGet(went);
+                    told = true;
+                }
             }
         } catch (Throwable none) {
             // An event that does not tell: the rows themselves will.
@@ -162,6 +167,9 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
             rehearsed = got.equals(expected)
                     ? "OK " + got.size() + " of " + expected.size()
                     : "DIFFERENT " + got.size() + " of " + expected.size();
+            // Kept beside the transcript, so that a rehearsal can be checked from outside.
+            write(new File(folder, "rehearsal.txt"), rehearsed + ", reached the beginning " + transcript.reachedStart
+                    + ", gaps " + transcript.gaps + "\n");
             ended = (got.equals(expected) ? Words.of("試讀相符。", "The rehearsal agrees. ")
                     : Words.of("試讀不相符！", "The rehearsal does NOT agree! ")) + ended;
         }
