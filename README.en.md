@@ -134,6 +134,20 @@ source to check it against (no `seen` in the JSON). What it cannot do yet:
   sticker beside it count as that line read again, so that it was lost; it is now told by
   its size and shape and left out. In one chat on the emulator the 2 stickers lost that way
   are back.
+* Where the same thing stands several times in a row (photos not yet fetched, cards of one
+  kind), the rows of the picture fit several distances the list may have gone. The one the
+  finger went decides: it is taken if exactly one distance is near that and the others are
+  far from it. Otherwise none is taken and the rows read are joined instead, and where
+  those fit more than one distance too, that is counted in `gaps` (rows may be missing or
+  twice there) rather than joined without a word. A distance the pictures tell is no longer
+  changed by rows found again. Unit tests only: when kept looks of three chats of a phone
+  are read again, how far the finger went is not what it was then, so this still has to be
+  run on a phone to count as verified.
+* A message higher than the screen with the card of an address hanging under it has its
+  text put together from several looks like any other (it was written as
+  `[未能讀出的內容]` before). The card of a poll (a field under a picture) is read as a
+  whole; of a note the beginning the screen shows and the name of the card are read. The
+  rest of a note is not on the screen and cannot be read.
 * Where reading stops before a day divider was seen, the messages older than the oldest
   divider have no day and are not written; a chat in which no divider was read at all is reported as not read.
 * Dark mode: bubbles are not found by fixed colours, and days and notices on a ground as dark

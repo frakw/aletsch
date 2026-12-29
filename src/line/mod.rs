@@ -323,6 +323,9 @@ struct Strip {
     /// Whether how far the list moved is known to the dot (from the pictures of the
     /// screen): then no row is looked for near its place to set the place right.
     exact: bool,
+    /// Whether the rows are read from pictures: then rows that read the same are often
+    /// not the same row (a photo not yet fetched, a card of one kind).
+    read: bool,
     /// Where the last look stood in the chat.
     last_offset: f64,
 }
@@ -344,6 +347,11 @@ impl Strip {
     /// same place, they show the same row. Among the possible ones the one nearest to `expected`
     /// wins, since rows that read the same (photos in a row) allow several.
     fn movement(&self, now: &[Seen], expected: f64) -> Option<f64> {
+        self.movements(now, expected).0
+    }
+
+    /// As [`Strip::movement`], and whether the rows allowed another distance as well.
+    fn movements(&self, now: &[Seen], expected: f64) -> (Option<f64>, bool) {
         let same = |a: &Seen, b: &Seen| match (&a.entry, &b.entry) {
             // Parts of a row are the same if they are the same end of it; how much of the
             // row is in view differs from look to look.
@@ -371,17 +379,21 @@ impl Strip {
             })
         };
         let mut best: Option<f64> = None;
+        let mut all: Vec<f64> = Vec::new();
         for old in &self.last {
             for new in now.iter().filter(|new| same(old, new)) {
                 let moved = new.anchor() - old.anchor();
-                if possible(moved)
-                    && best.is_none_or(|other| (moved - expected).abs() < (other - expected).abs())
-                {
+                if !possible(moved) {
+                    continue;
+                }
+                all.push(moved);
+                if best.is_none_or(|other| (moved - expected).abs() < (other - expected).abs()) {
                     best = Some(moved);
                 }
             }
         }
-        best
+        let other = best.is_some_and(|best| all.iter().any(|one| (one - best).abs() > SAME_PLACE));
+        (best, other)
     }
 
     /// By how much the place of this look is off, told by rows of it that are known already:
@@ -417,6 +429,13 @@ impl Strip {
         if !self.begun {
             return Some(0.0);
         }
+        // Told by the pictures to the dot, the way the list went is not asked of the rows
+        // again: where the same thing stands several times in a row (photos, cards), rows
+        // found again say several distances, and the day that floats over a list that has
+        // just moved can make the wrong one of them look like the only one possible.
+        if self.exact {
+            return Some(expected);
+        }
         let whole = |rows: &[Seen]| rows.iter().any(Seen::whole);
         self.movement(now, expected).or_else(|| {
             // In the middle of a message higher than the list no row is in view as a whole,
@@ -431,8 +450,18 @@ impl Strip {
     /// Take in one look. `expected` is how far the list was asked to move since the last one.
     /// Returns how far it did move (if that could be told) and how many rows are new.
     fn add(&mut self, now: Vec<Seen>, expected: f64) -> (Option<f64>, usize) {
-        let found = self.begun.then(|| self.movement(&now, expected)).flatten();
+        let (found, other) = if self.begun {
+            self.movements(&now, expected)
+        } else {
+            (None, false)
+        };
         let moved = self.joins(&now, expected);
+        // Read from pictures, with nothing but rows that read alike to tell how far the
+        // list went, and those allowing more than one distance: the one taken is a guess,
+        // and rows may be missing or twice there.
+        if self.read && !self.exact && found.is_some() && other {
+            self.gaps += 1;
+        }
         self.begun = true;
         // Where the way the list went was only taken from the finger, the place may be off by
         // a little, and rows known already would be taken for new ones. They are looked for
@@ -1128,7 +1157,8 @@ impl<'a> Reader<'a> {
             // What the device tells is more exact than what the wheel was asked to do.
             let expected = told.unwrap_or(asked);
             strip.sure = told.is_some() && strip.begun;
-            strip.exact = strip.sure && self.screen.reads_pictures();
+            strip.read = self.screen.reads_pictures();
+            strip.exact = strip.sure && strip.read;
             // The list went further than this look can be joined to the last one (LINE put
             // older messages in, or pictures took their room): go back towards the last look
             // until one joins, then on in smaller steps, rather than lose what lies between.
@@ -1425,6 +1455,22 @@ mod tests {
         );
         assert_eq!(strip.gaps, 0);
         assert_eq!(texts(strip), ["a", "b", "c", "d", "e"]);
+    }
+
+    #[test]
+    fn rows_alike_that_leave_the_way_a_guess_are_counted_when_read_from_pictures() {
+        // Photos that read the same, one under the other: the list may have gone by one
+        // of them or by two, and nothing but the rows is there to tell.
+        for (read, gaps) in [(true, 1), (false, 0)] {
+            let mut strip = Strip {
+                read,
+                ..Strip::default()
+            };
+            strip.add(look(100.0, &["p", "p", "p"]), 0.0);
+            let (moved, _) = strip.add(look(100.0, &["p", "p", "p"]), 90.0);
+            assert_eq!(moved, Some(100.0));
+            assert_eq!(strip.gaps, gaps);
+        }
     }
 
     #[test]

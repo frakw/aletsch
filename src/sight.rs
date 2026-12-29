@@ -1133,7 +1133,12 @@ impl Layout {
             match upper {
                 Some((other, _, text_from, _)) => {
                     other.y1 = frame.y1;
-                    *text_from = frame.y0;
+                    // Under the line of a card (a note) stands its foot: what it is, and
+                    // far to the right a sign that it opens. What the card says is over
+                    // the line, and both are read.
+                    if !foot_of_a_card(picture, frame, fill, u) {
+                        *text_from = frame.y0;
+                    }
                 }
                 None => whole.push((frame, fill, frame.y0, ground)),
             }
@@ -2036,6 +2041,25 @@ impl Layout {
             }
         }
         found.sort_by_key(|one| one.frame().y0);
+        // A field with a line across it that hangs under a picture of its own width is a
+        // card (a poll, an event), not an answer under the message it answers: what stands
+        // over the line is what the card says, and is read like the rest.
+        for one in &mut found {
+            let Found::Message(message) = one else {
+                continue;
+            };
+            for at in 1..message.parts.len() {
+                let over = message.parts[at - 1].frame;
+                let part = &mut message.parts[at];
+                if part.text_from > part.frame.y0
+                    && over.x0.abs_diff(part.frame.x0) <= 2
+                    && over.x1.abs_diff(part.frame.x1) <= 2
+                    && part.frame.y0.abs_diff(over.y1) <= px(6.0)
+                {
+                    part.text_from = part.frame.y0;
+                }
+            }
+        }
         Self {
             stray,
             strays,
@@ -2050,6 +2074,33 @@ impl Layout {
             found,
         }
     }
+}
+
+/// Whether the lower part of a bubble with a line across it is the foot of a card: one line
+/// high, with a small sign at its right end and nothing for a long way before that.
+fn foot_of_a_card(picture: &Picture, frame: Rect, fill: Colour, u: f64) -> bool {
+    let px = |units: f64| (units * u).round() as usize;
+    if frame.height() > px(110.0) || frame.width() < px(300.0) {
+        return false;
+    }
+    let inked = |x: usize| {
+        (frame.y0 + px(12.0)..frame.y1.saturating_sub(px(12.0)))
+            .any(|y| !near(pixel(picture, x, y), fill, 48))
+    };
+    let (from, to) = (frame.x0 + px(24.0), frame.x1.saturating_sub(px(16.0)));
+    let Some(last) = (from..to).rev().find(|x| inked(*x)) else {
+        return false;
+    };
+    if last + px(70.0) < frame.x1 {
+        return false;
+    }
+    // The sign, then the room before it.
+    let begins = (from..=last)
+        .rev()
+        .find(|x| !inked(*x))
+        .map_or(from, |x| x + 1);
+    let empty = (from..begins).rev().take_while(|x| !inked(*x)).count();
+    last - begins <= px(36.0) && empty * 4 >= frame.width()
 }
 
 /// The lines of text on a field of one colour, from the top down, each as its box in the
@@ -2309,8 +2360,11 @@ struct Partial {
     /// What it says, from a look that showed all of that.
     said: Option<String>,
     kind: Option<&'static str>,
-    /// Whether every look showed it as one bubble of text and nothing else.
+    /// Whether every look showed it as one bubble of text, with nothing but what may hang
+    /// under a text (the card of what lies behind an address in it).
     plain: bool,
+    /// Where its text ends, if something hangs under it.
+    text_to: Option<f64>,
     /// The stretches in which a look could read every line, and the lines read.
     read: Vec<(f64, f64)>,
     lines: Vec<(Rect, String)>,
@@ -2338,7 +2392,8 @@ impl Partial {
             }
             until = until.max(to);
         }
-        if until < bottom - 1.0 {
+        // Under the text nothing is read: what hangs there is not what the message says.
+        if until < self.text_to.unwrap_or(bottom).min(bottom) - 1.0 {
             return None;
         }
         let mut lines = self.lines.clone();
@@ -2384,6 +2439,8 @@ pub struct SightPhone {
     /// and how far the list had moved between that look and the latest, told by them.
     marks: Vec<u64>,
     moved: Option<f64>,
+    /// How far the list was asked to go since the last look.
+    asked: Option<f64>,
     /// What strayed in the look before, and in how many looks in a row much of it stood in
     /// the same place though the list had moved.
     strays: Vec<u64>,
@@ -2439,6 +2496,7 @@ impl SightPhone {
             list_rows: None,
             early: false,
             travel: 0.0,
+            asked: None,
             wholes: Vec::new(),
             drifting: None,
             partials: Vec::new(),
@@ -2586,6 +2644,9 @@ impl SightPhone {
         }
         if self.pitch.is_none() && pitches.len() >= 3 {
             pitches.sort_by(f64::total_cmp);
+            if std::env::var_os("ALETSCH_TRACE").is_some() {
+                eprintln!("sight: lines apart {pitches:?}");
+            }
             self.pitch = Some(pitches[pitches.len() / 2].round());
             if let Some(kept) = std::env::var_os("ALETSCH_SIGHT_KEEP") {
                 let kept = std::path::PathBuf::from(kept);
@@ -3105,6 +3166,7 @@ impl SightPhone {
                             said: None,
                             kind: None,
                             plain: true,
+                            text_to: None,
                             read: Vec::new(),
                             lines: Vec::new(),
                             words: None,
@@ -3125,7 +3187,21 @@ impl SightPhone {
                     let part = &mut self.partials[known];
                     part.seen = (part.seen.0.min(seen.0), part.seen.1.max(seen.1));
                     part.x = (part.x.0.min(frame.x0), part.x.1.max(frame.x1));
-                    part.plain &= message.parts.len() == 1 && said.len() == 1 && !filed;
+                    // Under a text may hang the card of what lies behind an address in
+                    // it; a single look keeps the text of such a message, and so do several.
+                    let hangs = |p: &Part| {
+                        said.first()
+                            .is_none_or(|text| p.frame.y0 + px(4.0) >= text.frame.y1)
+                    };
+                    let rest: Vec<&Part> = message
+                        .parts
+                        .iter()
+                        .filter(|p| !said.iter().any(|text| std::ptr::eq(*text, *p)))
+                        .collect();
+                    part.plain &= said.len() <= 1 && !filed && rest.iter().all(|p| hangs(p));
+                    if let (Some(text), false) = (said.first(), rest.is_empty()) {
+                        part.text_to = Some(place(text.frame.y1));
+                    }
                     part.read.push((
                         if top {
                             seen.0
@@ -3629,7 +3705,7 @@ impl Screen for SightPhone {
         }
         // How far the list went since the look before, told by the pictures themselves.
         let now = marks(&picture, &layout, wallpaper.is_some());
-        self.moved = moved_by(&self.marks, &now);
+        self.moved = moved_near(&self.marks, &now, self.asked.take());
         if std::env::var_os("ALETSCH_TRACE").is_some() {
             eprintln!("sight: the list went {:?}", self.moved);
         }
@@ -3700,6 +3776,9 @@ impl Screen for SightPhone {
 
     fn scroll(&mut self, list: Frame, distance: f64) -> Result<bool> {
         self.latest = None;
+        // The finger goes no further than the phone lets it: see its own `scroll`.
+        let room = list.height * 0.8;
+        self.asked = Some(self.asked.unwrap_or(0.0) + distance.clamp(-room, room));
         self.phone.scroll(list, distance)
     }
 
@@ -3809,6 +3888,14 @@ pub fn marks(picture: &Picture, layout: &Layout, pictured: bool) -> Vec<u64> {
 /// if enough say it and no other distance is said by nearly as many. Rows that many others
 /// look like (the room inside a bubble) say nothing.
 pub fn moved_by(before: &[u64], now: &[u64]) -> Option<f64> {
+    moved_near(before, now, None)
+}
+
+/// As [`moved_by`], knowing how far the list was asked to go. Where the same thing stands
+/// several times in a row (cards of one kind, photos not yet fetched), the rows say two
+/// distances or more, about as often each: the one of them the finger went holds, if only
+/// one is near that and the others are far from it.
+pub fn moved_near(before: &[u64], now: &[u64], asked: Option<f64>) -> Option<f64> {
     if before.len() != now.len() || before.is_empty() {
         return None;
     }
@@ -3859,7 +3946,47 @@ pub fn moved_by(before: &[u64], now: &[u64]) -> Option<f64> {
         .map(|(_, count)| *count)
         .max()
         .unwrap_or(0);
-    (*most >= 24 && *most * 2 >= next * 3).then_some(best as f64 - height as f64)
+    if *most < 24 {
+        return None;
+    }
+    if *most * 2 >= next * 3 {
+        return Some(best as f64 - height as f64);
+    }
+    let asked = asked?;
+    // Every distance said about as often as the one most say, each once.
+    let mut said: Vec<(usize, u32)> = Vec::new();
+    for (at, count) in votes.iter().enumerate() {
+        if *count < 24 || *count * 3 < *most * 2 {
+            continue;
+        }
+        match said.last_mut() {
+            Some(last) if at - last.0 <= 2 => {
+                if *count > last.1 {
+                    *last = (at, *count);
+                }
+            }
+            _ => said.push((at, *count)),
+        }
+    }
+    // A list goes a little less far than the finger: between eight and ten tenths of it,
+    // on a phone and an emulator measured.
+    let off = |at: usize| (at as f64 - height as f64 - asked * 0.9).abs();
+    said.sort_by(|a, b| off(a.0).total_cmp(&off(b.0)));
+    if std::env::var_os("ALETSCH_TRACE").is_some() {
+        let all: Vec<(i64, u32)> = said
+            .iter()
+            .map(|(at, count)| (*at as i64 - height as i64, *count))
+            .collect();
+        eprintln!("sight: the list was asked to go {asked:.0}; the rows say {all:?}");
+    }
+    let near = (asked.abs() * 0.12).max(50.0);
+    let further = (asked.abs() * 0.15).max(80.0);
+    let nearest = said.first()?;
+    (off(nearest.0) <= near
+        && said
+            .get(1)
+            .is_none_or(|other| off(other.0) >= off(nearest.0) + further))
+    .then_some(nearest.0 as f64 - height as f64)
 }
 
 /// Whether words are a time of day as LINE writes it beside a message: hours and minutes.
@@ -4058,6 +4185,7 @@ mod tests {
             said: None,
             kind: None,
             plain: true,
+            text_to: None,
             // One look read down to 1190, the other from 1120 on: more than a line (56)
             // of both, and the line in it was read twice.
             read: vec![(1110.0, 1300.0), (1000.0, 1190.0)],
@@ -4079,6 +4207,12 @@ mod tests {
         // Where the looks share less than a line, a line may have been cut in both.
         part.read = vec![(1160.0, 1300.0), (1000.0, 1190.0)];
         assert_eq!(part.pieced(56.0, 700), None);
+        // With a card hanging under the text, the text is all that has to be read.
+        part.read = vec![(1000.0, 1125.0)];
+        part.lines.retain(|(line, _)| line.y1 < 1125);
+        assert_eq!(part.pieced(56.0, 700), None);
+        part.text_to = Some(1125.0);
+        assert_eq!(part.pieced(56.0, 700).as_deref(), Some("one\ntwo"));
         // And a message of somebody else is not all there before its name was looked for.
         part.side = Side::Left;
         assert!(!part.complete());
@@ -4557,6 +4691,21 @@ mod tests {
         assert_eq!(moved_by(&before, &lower), Some(300.0));
         assert_eq!(moved_by(&lower, &before), Some(-300.0));
         assert_eq!(moved_by(&before, &same), Some(0.0));
+        // The same thing twice, one under the other: two distances are said as often. Which
+        // of them it was is told by how far the finger went, and by nothing else.
+        let alike = |tops: &[usize]| {
+            let mut canvas = Canvas::new();
+            for at in tops {
+                drawing(&mut canvas, 114, *at, 640, at + 300);
+            }
+            let layout = Layout::of(&canvas.0, METRICS, None);
+            marks(&canvas.0, &layout, false)
+        };
+        let (before, after) = (alike(&[400, 900]), alike(&[500, 1000, 1500]));
+        assert_eq!(moved_by(&before, &after), None);
+        assert_eq!(moved_near(&before, &after, Some(660.0)), Some(600.0));
+        assert_eq!(moved_near(&before, &after, Some(110.0)), Some(100.0));
+        assert_eq!(moved_near(&before, &after, Some(350.0)), None);
         // Nothing to tell it by: no word, rather than a guess.
         let empty = marks(
             &Canvas::new().0,
@@ -4590,6 +4739,50 @@ mod tests {
         assert_eq!(card.parts.len(), 1);
         assert!(!card.parts[0].text);
         assert_eq!((card.frame.y0, card.frame.y1), (600, 900));
+    }
+
+    #[test]
+    fn the_words_of_a_card_under_its_picture_are_all_read() {
+        let mut canvas = Canvas::new();
+        // A picture, and right under it a field of the same width with a line across it:
+        // what the card says, and its foot.
+        canvas.fill(114, 600, 700, 900, [142, 182, 194]);
+        canvas.fill(114, 900, 700, 1100, WHITE);
+        canvas.fill(140, 930, 500, 960, BLACK);
+        canvas.fill(114, 1100, 700, 1102, [230, 230, 230]);
+        canvas.fill(114, 1102, 700, 1160, WHITE);
+        canvas.fill(140, 1120, 300, 1145, BLACK);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        let Some(Found::Message(card)) = layout.found.first() else {
+            panic!("a message: {:#?}", layout.found)
+        };
+        let field = card.parts.last().unwrap();
+        assert_eq!((field.frame.y0, field.frame.y1), (900, 1160), "{card:#?}");
+        assert_eq!(field.text_from, 900);
+    }
+
+    #[test]
+    fn the_foot_of_a_card_is_told_from_an_answer() {
+        let mut canvas = Canvas::new();
+        let grey = [42, 42, 42];
+        canvas.fill(0, 270, 1080, 2203, [26, 26, 26]);
+        // What a note says, a line, and its foot: a word at the left, a sign at the right.
+        canvas.fill(114, 600, 700, 760, grey);
+        canvas.fill(114, 763, 700, 850, grey);
+        canvas.fill(140, 790, 300, 820, WHITE);
+        canvas.fill(660, 795, 672, 815, WHITE);
+        let foot = Rect {
+            x0: 114,
+            y0: 763,
+            x1: 700,
+            y1: 850,
+        };
+        assert!(foot_of_a_card(&canvas.0, foot, grey, 1.0));
+        // An answer under the message it answers: words from the left, no sign.
+        canvas.fill(660, 795, 672, 815, grey);
+        assert!(!foot_of_a_card(&canvas.0, foot, grey, 1.0));
+        canvas.fill(140, 790, 672, 820, WHITE);
+        assert!(!foot_of_a_card(&canvas.0, foot, grey, 1.0));
     }
 
     #[test]
