@@ -396,12 +396,28 @@ fn desktop_by_sight(
             "line-windows",
         ))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        if plain.is_some() {
+            anyhow::bail!(
+                "`--plain-background` gives a chat of LINE for Windows a colour; on a Mac, \
+                 set the chat's background to a colour in LINE yourself"
+            );
+        }
+        Ok((
+            Box::new(crate::sight::Sight::new(
+                crate::macos::MacGlass::connect()?,
+                recognizer,
+            )),
+            "line-mac",
+        ))
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = (recognizer, plain);
         anyhow::bail!(
-            "`--source picture` reads LINE on an Android device (--android) or LINE for \
-             Windows; on this system the app is read with `--source tree`"
+            "`--source picture` reads LINE on an Android device (--android), LINE for \
+             Windows or LINE for Mac"
         )
     }
 }
