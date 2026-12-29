@@ -173,7 +173,13 @@ source to check it against (no `seen` in the JSON). What it cannot do yet:
 
 `--source tree` stays the default.
 
-#### Letting aletsch give a chat a plain background on Android (`--plain-background`, off by default)
+#### Letting aletsch give a chat a plain background on Android (`--plain-background`, off by default; experimental)
+
+`--plain-background` and `aletsch background` are one option and one command for both
+kinds of LINE: with `--android` they go through LINE's screens on the device (this
+section), without it through the window of LINE for Windows (its own section below). The
+colour is named the same way on both: `auto`, or the number of the colour counted from 1,
+row by row from the left.
 
 A chat on a background with a picture or a gradient is refused. With `--plain-background`,
 aletsch sets the background itself once it has found it not to be of one colour, through
@@ -250,7 +256,9 @@ differs from Android:
   the message after it.
 * A light theme and other scalings were not measured.
 
-#### Letting aletsch give a chat a plain background (`--plain-background`, off by default; experimental)
+#### Letting aletsch give a chat a plain background on Windows (`--plain-background`, off by default; experimental)
+
+The same option and the same command as on Android (above), without `--android`.
 
 **Experimental: not yet run on a real LINE.** The steps follow what was measured on a real
 window of LINE, but the whole was tested on made-up windows and pictures only.
@@ -268,9 +276,11 @@ aletsch background            # set it and read nothing: by what LINE's windows 
 aletsch --source picture --ocr http://host:port background 7   # the same by pictures alone
 ```
 
-* The colour: without a number (`auto`), the eighth of LINE's colours (dark) in the dark
-  theme and the fifth (light blue) otherwise; or a number from 1 to 8, the first row from
-  the left, then the second.
+* The colour: `auto` or its number, counted from 1, row by row from the left, as on
+  Android. LINE for Windows offers eight (1 to 8); `auto` takes the eighth (dark) in the
+  dark theme and the fifth (light blue) otherwise.
+* A chat refused for its background ends the run with the same error as on Android
+  (`NotPlain`), so a caller that reads many chats tells it alike on both.
 * **LINE keeps this for the chat, and aletsch does not and cannot put the old background
   back.** An OpenChat no longer follows the cover its admin set. Only your own view on
   this computer changes; nobody else sees a difference.

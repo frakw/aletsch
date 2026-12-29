@@ -63,7 +63,9 @@ aletsch --android --source picture --ocr http://host:port
 
 預設仍是 `--source tree`。
 
-#### 讓 aletsch 在 Android 上把聊天背景換成單色（`--plain-background`，預設關閉）
+#### 讓 aletsch 在 Android 上把聊天背景換成單色（`--plain-background`，預設關閉；實驗性）
+
+`--plain-background` 和 `aletsch background` 在兩種 LINE 上是同一個選項、同一個指令：加 `--android` 走裝置上 LINE 的畫面（這一節），不加就走 LINE 電腦版（Windows）的視窗（在下面自己的一節）。顏色的寫法兩邊一樣：`auto`，或顏色的編號（從 1 起算，一列一列由左數）。
 
 背景有圖案或漸層的聊天會被拒讀。加上 `--plain-background` 後，aletsch 判定背景不是單色時，會自己透過 LINE 的畫面去換：聊天標題列最右邊的選單鈕 →「其他設定」或「設定」→「背景」→「顏色」→ 選一個顏色 →「套用」→ 回到聊天。換完再判斷一次，確定是單色才讀。
 
@@ -103,7 +105,9 @@ aletsch --source picture --ocr http://host:port
 * 「某某加入聊天」這類通知在畫面上沒有時間，寫的是下一則訊息的時間。
 * 淺色主題與其他顯示比例還沒有量過。
 
-#### 讓 aletsch 把聊天背景換成單色（`--plain-background`，預設不做；實驗性）
+#### 讓 aletsch 在 Windows 上把聊天背景換成單色（`--plain-background`，預設關閉；實驗性）
+
+和上面 Android 的是同一個選項、同一個指令，只是不加 `--android`。
 
 **實驗性功能：還沒有在實際的 LINE 上跑過。** 步驟是照實際 LINE 視窗上量到的做的，但整段只用合成的視窗與畫面測過。
 
@@ -116,7 +120,8 @@ aletsch background            # 只換背景、不讀：靠 LINE 視窗自己說
 aletsch --source picture --ocr http://host:port background 7   # 只換背景：只看畫面找按鈕
 ```
 
-* 顏色：不指定（`auto`）時，深色主題用 LINE 的第 8 個（深色），其他用第 5 個（淺藍）；也可以給 1 到 8（第一排由左到右，再第二排）。
+* 顏色：`auto` 或編號（從 1 起算，一列一列由左數），寫法和 Android 一樣。LINE 電腦版有八個（1 到 8）；`auto` 在深色主題用第 8 個（深色），其他用第 5 個（淺藍）。
+* 因背景被拒讀時，這次執行結束的錯誤和 Android 上是同一個（`NotPlain`），一次讀很多聊天的呼叫端兩邊可以用同一種方式分辨。
 * **這個設定是 LINE 替這個聊天記住的，aletsch 不會、也沒辦法幫你改回原來的背景。** 社群（OpenChat）換過之後就不再跟著管理員設的封面。改的只有你自己這台電腦上看到的樣子，其他成員看到的不變。
 * 只看畫面的那條路會真的移動滑鼠去點（LINE 的選單不接受送給視窗的點擊訊息），所以 LINE 的視窗要在最上面、沒被別的視窗蓋住；點之前會確認那個位置真的是 LINE 的視窗，不是就不點。做完滑鼠會放回原位。
 * 只碰選單鈕、「背景設定」、「顏色」分頁、一個顏色和關閉鈕；插圖、圖片、透明度等其他控制項不碰。任何一步找不到或不確定，就把打開的東西關掉、什麼都不改，並說明原因，這個聊天不讀。

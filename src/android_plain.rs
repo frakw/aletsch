@@ -68,8 +68,8 @@ impl std::str::FromStr for Colour {
             number => match number.parse::<usize>() {
                 Ok(nth) if nth >= 1 => Ok(Colour::Nth(nth)),
                 _ => bail!(
-                    "`{told}` is no colour: `auto` (the first colour LINE offers) or its \
-                     number, counted from 1, row by row from the left"
+                    "`{told}` is no colour: `auto`, or the number of the colour, counted from \
+                     1, row by row from the left"
                 ),
             },
         }
