@@ -2573,6 +2573,19 @@ impl SightPhone {
                         continue;
                     }
                     let row = if parse::parse_day(&text, today).is_some() {
+                        // The day LINE lets float under the top of the list while it moves
+                        // is the day of what stands at the very top. Where something lies
+                        // over the top (an announcement), the divider of the first message
+                        // in view may be under it, and the floating day is the one before:
+                        // it is no divider, and the real one comes into view lower down.
+                        // Where the list did not move, it is at its end, and no divider is
+                        // to come: there the day is taken as it stands.
+                        if layout.free_from > layout.top
+                            && frame.y0 <= from + px(FLOATS)
+                            && self.moved != Some(0.0)
+                        {
+                            continue;
+                        }
                         let words = self.node(
                             Role::Text,
                             "chat_ui_date_indicator_text",

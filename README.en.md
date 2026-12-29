@@ -89,15 +89,21 @@ source to check it against (no `seen` in the JSON). What it cannot do yet:
 * The time of a sticker (drawn inside a box that is not seen, with nothing around it) is
   looked for beside what is drawn. A message whose
   time is not found is kept, with the time of the message before it.
+* Where an announcement lies over the top of the list, the day LINE lets float there while
+  the list moves is the day of what is under the announcement, and is not taken for a day
+  divider (it used to give a whole day of messages the date before). Not verified yet: at
+  the very start of such a chat, if the first divider is under the announcement, the oldest
+  messages may have no day and are then not written.
 * A text and the preview card of the address in it, right under it, are one message; only
   the text is kept.
 * Where reading stops before a day divider was seen, the messages older than the oldest
   divider have no day and are not written; a chat in which no divider was read at all is reported as not read.
 * Dark mode: bubbles are not found by fixed colours, and days and notices on a ground as dark
-  as the background are found by their words. Four chats on plain backgrounds were read on a
-  phone in dark mode and compared with `--source tree`: of 464 messages both read, 1 had
-  another time, 19 another day (all in one chat) and 4 another sender; 93 to 99 % of the
-  characters of the texts were the same, and about half of the photos were taken for text.
+  as the background are found by their words. The looks kept from reading five chats on plain
+  backgrounds on a phone in dark mode were read again and compared with `--source tree`: of
+  534 messages both read, 1 had another time, none another day and 5 another sender; 89 to
+  99 % of the characters of the texts were the same, and of 74 photos and stickers 35 were
+  told as something else (mostly as text).
 * With a font size in LINE other than the default, how far lines are apart is measured on
   the screen, but times and names are still looked for where the default size puts them.
 * Photos, stickers, videos and files are told apart by their shape only, and not well; some
