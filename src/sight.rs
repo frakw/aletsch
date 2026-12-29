@@ -2191,6 +2191,8 @@ pub struct SightPhone {
     /// The lowest bubble with text seen so far: it holds one line, and tells how far the
     /// lines of the chat are apart.
     lowest: usize,
+    /// How far lines of texts were seen apart while reading, until `pitch` is settled.
+    apart: Vec<f64>,
     /// How far the lines of the chat are apart, measured on texts of several lines.
     pitch: Option<f64>,
     /// The latest picture, as long as nothing was done to the screen since.
@@ -2228,6 +2230,7 @@ impl SightPhone {
             metrics: None,
             frames: Vec::new(),
             lowest: 0,
+            apart: Vec::new(),
             pitch: None,
             latest: None,
             marks: Vec::new(),
@@ -2371,9 +2374,25 @@ impl SightPhone {
         // What the list showed before it was moved about says nothing of the look to come.
         self.marks.clear();
         self.moved = None;
+        // Reading kept looks again: how far the lines were apart when they were taken, since
+        // the pictures it was measured on then are not among them.
+        if let Some(kept) = std::env::var("ALETSCH_SIGHT_PITCH")
+            .ok()
+            .and_then(|pitch| pitch.parse::<f64>().ok())
+        {
+            self.pitch = Some(kept);
+        }
         if self.pitch.is_none() && pitches.len() >= 3 {
             pitches.sort_by(f64::total_cmp);
             self.pitch = Some(pitches[pitches.len() / 2].round());
+            if let Some(kept) = std::env::var_os("ALETSCH_SIGHT_KEEP") {
+                let kept = std::path::PathBuf::from(kept);
+                let _ = std::fs::create_dir_all(&kept);
+                let _ = std::fs::write(
+                    kept.join("pitch"),
+                    format!("{}\n", pitches[pitches.len() / 2].round()),
+                );
+            }
             if std::env::var_os("ALETSCH_TRACE").is_some() {
                 eprintln!(
                     "sight: lines {} apart, by {} of them",
@@ -2458,9 +2477,21 @@ impl SightPhone {
         if let Some(pitch) = self.pitch {
             return pitch;
         }
+        // Until lines were measured, the lowest bubble says it, where it says something
+        // clearly other than what LINE draws by default: a bubble of one line is not always
+        // as much higher than its line, and a guess a little off cuts the lines worse than
+        // the default does.
+        let usual = 56.0 * u;
         match self.lowest {
-            0 => 56.0 * u,
-            lowest => (lowest as f64 - 37.0 * u).max(20.0 * u),
+            0 => usual,
+            lowest => {
+                let guess = (lowest as f64 - 37.0 * u).max(20.0 * u);
+                if (0.8 * usual..=1.25 * usual).contains(&guess) {
+                    usual
+                } else {
+                    guess
+                }
+            }
         }
     }
 
@@ -2555,6 +2586,17 @@ impl SightPhone {
                             ..part.frame
                         };
                         let lines = lines_of(picture, field, part.fill, step);
+                        if self.pitch.is_none() && !part.file {
+                            for pair in lines.windows(2) {
+                                let apart = (pair[1].y0 as f64 + pair[1].y1 as f64
+                                    - pair[0].y0 as f64
+                                    - pair[0].y1 as f64)
+                                    / 2.0;
+                                if (44.0 * u..=90.0 * u).contains(&apart) {
+                                    self.apart.push(apart);
+                                }
+                            }
+                        }
                         for (line, piece) in lines.iter().zip(pieces_of(&lines, field, step)) {
                             exact.push((What::Line(at, *line), piece));
                         }
@@ -2566,6 +2608,19 @@ impl SightPhone {
                         roomy.push((What::Sender(at), sender));
                     }
                 }
+            }
+        }
+        // Where the looks before the reading showed too few texts of several lines to
+        // measure by, it is measured as soon as the reading has shown enough, once.
+        if self.pitch.is_none() && self.apart.len() >= 6 {
+            self.apart.sort_by(f64::total_cmp);
+            self.pitch = Some(self.apart[self.apart.len() / 2].round());
+            if std::env::var_os("ALETSCH_TRACE").is_some() {
+                eprintln!(
+                    "sight: lines {} apart, by {} of them seen while reading",
+                    self.apart[self.apart.len() / 2].round(),
+                    self.apart.len()
+                );
             }
         }
         let began = Instant::now();
