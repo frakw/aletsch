@@ -429,6 +429,46 @@ cargo build --release --features gui   # with the window (GPUI)
 `android-helper/` holds the small program that is put on an Android device to read its screen
 quickly, with its source and how to build it.
 
+## The Android app (experimental)
+
+`android-app/` is a small app that runs on the phone itself: no computer and no `adb`. It
+reads the one chat that is open in LINE into a text file by itself.
+
+* **How it reads.** It is an Android accessibility service: it reads what Android tells of
+  the screen (the same tree `--source android` reads), moves the list of messages upward with
+  a gesture of its own, and goes on to the beginning of the chat. The reading is the phone
+  reader of the command line, ported to Java.
+* **What it does not do.** It types nothing, sends nothing and presses nothing in LINE; it
+  only scrolls the chat you opened yourself. It has no permission to use the network.
+* **Turning it on.** Install it, open Aletsch, press *Open Accessibility settings*, and switch
+  Aletsch on there yourself (Android asks whether it may see the screen and perform
+  gestures). Back in the app press *Start*, then switch to LINE and open the chat. Do not
+  touch the screen while it reads; leaving LINE or pressing *Stop* ends the run and keeps
+  what was read. Switch the service off again in the same settings when you are done.
+* **Where it saves.** In the app's own folder (`Android/data/aletsch.app/files/`):
+  `[LINE] <chat>.txt` and a `.json` of the same name, in the format of the command line with
+  `source` `line-android-app`. The app can also save a copy where you choose, through
+  Android's own file picker.
+* **Rehearsal.** *Rehearse* opens a made-up chat whose parts are named like LINE's, lets the
+  service read it from end to beginning and lays the result against what it showed. It needs
+  no LINE.
+
+Limits: tree mode only (no checking against pictures, no `seen`); one chat per run; photos,
+stickers and files are noted as marks such as `[照片]` and not saved; Android 8 or later.
+**So far it has only been tried on an emulator, with the rehearsal and with saved screens; it
+has not been run against LINE itself.** Take it as an experiment. For an app that was not
+installed from a store Android may ask for one more step before the service can be switched
+on (*Allow restricted settings*, on the app's info page).
+
+It builds without Android's SDK and without Gradle: a JDK (17 or later), Python 3 with
+`cryptography`, and Android's D8 (`lib/r8.jar` of the command line tools).
+
+```
+cd android-app
+./test.sh                             # the tests that need no device
+R8_JAR=/path/to/r8.jar ./build.sh     # writes aletsch.apk, signed with a key made on the first build
+```
+
 ## Licence
 
 MIT.

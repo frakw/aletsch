@@ -211,6 +211,26 @@ cargo build --release --features gui   # 含視窗（GPUI）
 
 `assets/make_demo.py` 產生上面的示範動畫；`site/` 是網頁。`android-helper/` 是放到 Android 裝置上快速讀取畫面的小程式，附原始碼與建置方式。
 
+## Android App（實驗性）
+
+`android-app/` 是一個直接裝在手機上的小 App：不需要電腦、不需要 `adb`，它自己把 LINE 畫面上開著的那一個聊天室讀成文字檔。
+
+* **它怎麼讀**：它是一個 Android「無障礙服務」，讀的是 Android 對畫面的描述（和 `--source android` 的畫面樹一樣的東西），自己用手勢把訊息列表往上捲，一路讀到開頭。讀法就是命令列版手機讀法的 Java 移植。
+* **它不做什麼**：不輸入、不傳送、不按 LINE 裡的任何東西，只捲動你自己打開的那個聊天室；不連網路（App 沒有網路權限）。
+* **怎麼開**：安裝後打開 Aletsch → 按「開啟無障礙設定」→ 在系統設定裡自己把 Aletsch 打開（Android 會問你是否允許它看畫面與做手勢）→ 回到 App 按「開始」→ 切到 LINE、打開要備份的聊天室。讀的時候不要碰螢幕；離開 LINE 或按「停止」就會停下，並存下已讀到的部分。用完可以到同一個設定把它關掉。
+* **存在哪裡**：App 自己的資料夾（`Android/data/aletsch.app/files/`），`[LINE] 聊天名稱.txt` 與同名 `.json`（和命令列版相同的格式，`source` 是 `line-android-app`）；App 裡也可以用系統的檔案選擇器另存一份到你選的地方。
+* **試讀**：App 裡的「試讀」會打開一個編出來的聊天室（元件名稱和 LINE 的一樣），讓服務把它從頭讀一次並和它自己知道的內容比對，不需要 LINE。
+
+限制：只有畫面樹模式（沒有辨識核對，沒有 `seen`）；一次一個聊天室；照片、貼圖、檔案只記成 `[照片]` 這類標記，不存檔案；需要 Android 8 以上。**它目前只在模擬器上用「試讀」和存下來的畫面測過，還沒有對真正的 LINE 跑過**，請當成實驗品。Android 對「側載的 App 開無障礙」有時會多一道「允許受限制的設定」，要在系統的 App 資訊頁自己打開。
+
+建置不需要 Android SDK 或 Gradle，只要 JDK 17 以上、Python 3（含 `cryptography`）和 Android 的 D8（命令列工具裡的 `lib/r8.jar`）：
+
+```
+cd android-app
+./test.sh                             # 不需要裝置的測試
+R8_JAR=/path/to/r8.jar ./build.sh     # 產生 aletsch.apk（用第一次建置時產生的金鑰簽署）
+```
+
 ## 授權
 
 MIT。與 LINE 及其公司無關；LINE 是其所有者的商標。
