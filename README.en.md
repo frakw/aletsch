@@ -106,7 +106,10 @@ source to check it against (no `seen` in the JSON). What it cannot do yet:
   were told as something else (5 photos or videos as text, 4 stickers as text or as a photo,
   1 photo as a sticker; the other 6 are ones the tree itself can only call "photo, sticker
   or file"). A message that
-  is a file is read as the words on its card, not written as `[檔案]`.
+  is a file is written as `[檔案]` with its name, until when it can be fetched and how
+  large it is, as `--source tree` writes it (the name is recognised and may be misread). On the
+  collected screens of plain chats 29 of 32 cards in full view are told, and nothing else is
+  taken for one; a card that is not told is still read as the words on it.
 * With a font size in LINE other than the default, how far lines are apart is measured on
   the screen, but times and names are still looked for where the default size puts them.
 * Photos, stickers, videos and files are told apart by their shape only, and not well; some

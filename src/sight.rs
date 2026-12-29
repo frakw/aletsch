@@ -680,7 +680,13 @@ pub struct Part {
     /// Stands free of the edge its side begins at (a sticker): its box is what is drawn of
     /// it, and the box LINE gives it, which its time and its sender stand by, is not seen.
     pub loose: bool,
+    /// The card of a file: its sign at the left, and beside it its name, until when it can
+    /// be fetched and how large it is, a line each.
+    pub file: bool,
 }
+
+/// How far from the left edge of the card of a file its words begin.
+const FILE_WORDS: f64 = 190.0;
 
 #[derive(Debug, Clone, serde::Serialize, PartialEq)]
 pub struct Message {
@@ -1157,10 +1163,30 @@ impl Layout {
                             && sign.y0 >= frame.y0 + far
                             && sign.y1 + far <= frame.y1
                     });
+                    // The card of a file is as high as its three lines (four, where the
+                    // name takes two), with the sign of the file at the left and nothing
+                    // between the sign and the words.
+                    let inked = |x0: usize, x1: usize| {
+                        (frame.y0 + px(20.0)..frame.y1.saturating_sub(px(20.0)))
+                            .filter(|y| {
+                                (x0..x1)
+                                    .step_by(2)
+                                    .any(|x| !near(pixel(picture, x, *y), fill, 24))
+                            })
+                            .count()
+                    };
+                    let file = !gone
+                        && (px(215.0)..=px(310.0)).contains(&frame.height())
+                        && frame.width() >= px(400.0)
+                        && inked(frame.x0 + px(40.0), frame.x0 + px(160.0)) >= px(40.0)
+                        && inked(frame.x0 + px(174.0), frame.x0 + px(FILE_WORDS)) == 0
+                        && inked(frame.x0 + px(FILE_WORDS), frame.x1.saturating_sub(px(24.0)))
+                            >= px(60.0);
                     parts.push((
                         side,
                         Part {
                             frame,
+                            file,
                             text: !gone,
                             fill,
                             text_from,
@@ -1311,6 +1337,7 @@ impl Layout {
                     under: false,
                     solid: drawn.share(frame),
                     loose,
+                    file: false,
                 },
             ));
         }
@@ -2519,6 +2546,11 @@ impl SightPhone {
                 Found::Message(message) => {
                     for part in message.parts.iter().filter(|p| p.text && !p.under) {
                         let field = Rect {
+                            x0: if part.file {
+                                part.frame.x0 + px(FILE_WORDS)
+                            } else {
+                                part.frame.x0
+                            },
                             y0: part.text_from,
                             ..part.frame
                         };
@@ -2703,7 +2735,24 @@ impl SightPhone {
                         .any(|p| p.frame.width() + px(4.0) >= widest);
                     let text = joined(&texts[at], wrapped);
                     let spoken = message.parts.iter().any(|p| p.text && !p.under);
-                    if spoken && !text.is_empty() {
+                    if message.parts.iter().any(|p| p.file) && !texts[at].is_empty() {
+                        // As the app tells a file: its name, until when, how large.
+                        let ids = [
+                            "chat_ui_row_file_title",
+                            "chat_ui_row_file_duration",
+                            "chat_ui_row_file_size",
+                        ];
+                        // The last two lines are until when and how large; what is over
+                        // them is the name, which the app tells as one line.
+                        let lines: Vec<&str> =
+                            texts[at].iter().map(|(_, words)| words.trim()).collect();
+                        let name = lines.len().saturating_sub(2).max(1);
+                        let told = std::iter::once(lines[..name].concat())
+                            .chain(lines[name..].iter().map(|line| line.to_string()));
+                        for (id, words) in ids.iter().zip(told) {
+                            bubble.push(self.node(Role::Text, id, words, message.frame, vec![]));
+                        }
+                    } else if spoken && !text.is_empty() {
                         bubble.push(self.node(
                             Role::Text,
                             "chat_ui_message_text",
@@ -3567,6 +3616,32 @@ mod tests {
         assert_eq!(parts.len(), 2, "{:#?}", layout.found);
         assert!(!parts[0].text && parts[0].solid >= 0.9 && !parts[0].loose);
         assert!(parts[1].text);
+    }
+
+    #[test]
+    fn the_card_of_a_file_is_told_from_a_text() {
+        let mut canvas = Canvas::new();
+        // The sign of the file, and its name, until when and how large beside it.
+        canvas.fill(114, 500, 700, 734, WHITE);
+        canvas.fill(146, 532, 282, 668, [200, 40, 40]);
+        canvas.fill(316, 526, 600, 570, BLACK);
+        canvas.fill(316, 584, 680, 612, BLACK);
+        canvas.fill(316, 626, 560, 654, BLACK);
+        canvas.fill(717, 698, 803, 718, BLACK);
+        // A text of four lines is higher, and its words begin at the edge.
+        canvas.bubble(114, 900, 700, 4, WHITE);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        let parts: Vec<&Part> = layout
+            .found
+            .iter()
+            .filter_map(|one| match one {
+                Found::Message(message) => Some(&message.parts[0]),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(parts.len(), 2, "{:#?}", layout.found);
+        assert!(parts[0].file && parts[0].text);
+        assert!(!parts[1].file && parts[1].text);
     }
 
     #[test]
