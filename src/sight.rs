@@ -970,7 +970,17 @@ impl Layout {
                 let c = pixel(picture, x, y);
                 near(c, fill, exact) && may(x, y, c)
             };
-            let mut pieces: Vec<(Rect, usize)> = fields(width, top, bottom, least, of)
+            // On a plain wallpaper nothing is looked for under what lies over the list: a
+            // bubble of the colour of an announcement would be one field with it, and be
+            // passed over with it. It begins where the announcement ends (a few rows lower:
+            // the last rows of it may be found a little short), cut like one the top of the
+            // list cuts.
+            let begin = if model.is_none() && free_from > top {
+                (free_from + px(4.0)).min(bottom)
+            } else {
+                top
+            };
+            let mut pieces: Vec<(Rect, usize)> = fields(width, begin, bottom, least, of)
                 .into_iter()
                 .filter(|(frame, _)| frame.height() >= px(30.0) && frame.width() >= px(12.0))
                 .collect();
@@ -2207,6 +2217,88 @@ const STILL_WITHIN: Duration = Duration::from_secs(9);
 /// and a while after, in the units bubbles are measured in.
 const FLOATS: f64 = 76.0;
 
+/// What a message says, as far as it was made out.
+#[derive(Debug, Clone, PartialEq)]
+enum Words {
+    Said(String),
+    /// The id of what stands in for a message without words.
+    Kind(&'static str),
+}
+
+/// A message no look showed as a whole so far: the edge of the list cut it, or it stood so
+/// near the top that the name over it could not be seen. What each look shows of it is put
+/// together here, by where it stands in the chat (a row of the picture less how far the
+/// list went in all).
+#[derive(Debug, Clone)]
+struct Partial {
+    side: Side,
+    /// From where to where it was seen so far.
+    seen: (f64, f64),
+    /// Its left and right edge.
+    x: (usize, usize),
+    /// Where it begins and ends, once a look showed that.
+    top: Option<f64>,
+    bottom: Option<f64>,
+    avatar: bool,
+    /// The name over it, once a look showed where it stands: empty if none stands there.
+    sender: Option<String>,
+    time: Option<String>,
+    /// What it says, from a look that showed all of that.
+    said: Option<String>,
+    kind: Option<&'static str>,
+    /// Whether every look showed it as one bubble of text and nothing else.
+    plain: bool,
+    /// The stretches in which a look could read every line, and the lines read.
+    read: Vec<(f64, f64)>,
+    lines: Vec<(Rect, String)>,
+    /// What it is written with, once that is settled.
+    words: Option<Words>,
+}
+
+impl Partial {
+    fn complete(&self) -> bool {
+        self.top.is_some()
+            && self.bottom.is_some()
+            && (self.side == Side::Right || self.sender.is_some())
+    }
+
+    /// The lines of a text put together from several looks, if between them the looks
+    /// showed every line in full: each stretch read must reach into the next by a line.
+    fn pieced(&self, step: f64, widest: usize) -> Option<String> {
+        let (top, bottom) = (self.top?, self.bottom?);
+        let mut read = self.read.clone();
+        read.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut until = top;
+        for (from, to) in read {
+            if from > top + 1.0 && from > until - step {
+                return None;
+            }
+            until = until.max(to);
+        }
+        if until < bottom - 1.0 {
+            return None;
+        }
+        let mut lines = self.lines.clone();
+        lines.sort_by_key(|(line, _)| line.y0 + line.y1);
+        let mut kept: Vec<(Rect, String)> = Vec::new();
+        for (line, text) in lines {
+            let middle = (line.y0 + line.y1) as f64 / 2.0;
+            if kept
+                .last()
+                .is_none_or(|(last, _)| middle - (last.y0 + last.y1) as f64 / 2.0 > step * 0.5)
+            {
+                kept.push((line, text));
+            }
+        }
+        let wrapped = self.x.1.saturating_sub(self.x.0) + 4 >= widest;
+        Some(joined(&kept, wrapped)).filter(|text| !text.is_empty())
+    }
+}
+
+/// Added to a place in the chat to write it as a row of a picture: places may lie over the
+/// top of the picture.
+const DEEP: f64 = 1_000_000.0;
+
 /// LINE on an Android device, read from pictures of its screen alone.
 pub struct SightPhone {
     phone: AndroidLine,
@@ -2244,6 +2336,19 @@ pub struct SightPhone {
     /// that has just moved may still have stood there: what begins under it is left for
     /// the next look.
     early: bool,
+    /// How far the list went in all since the chat was begun, as far as the pictures told:
+    /// a row of the picture less this is a place in the chat.
+    travel: f64,
+    /// Where the messages stood that a look showed whole.
+    wholes: Vec<(f64, f64)>,
+    /// After a look whose pictures did not tell how far the list had gone, until the
+    /// reader of the rows tells it: the messages that look showed whole.
+    drifting: Option<Vec<(f64, f64)>>,
+    /// The messages no look showed whole so far.
+    partials: Vec<Partial>,
+    /// How many messages were not seen whole and could not be put together either: each
+    /// is written without its words or may be missing.
+    lost: usize,
     /// How many looks were taken, and how long taking the pictures and reading them took.
     looks: usize,
     picturing: Duration,
@@ -2270,6 +2375,11 @@ impl SightPhone {
             wallpaper: None,
             list_rows: None,
             early: false,
+            travel: 0.0,
+            wholes: Vec::new(),
+            drifting: None,
+            partials: Vec::new(),
+            lost: 0,
             looks: 0,
             picturing: Duration::ZERO,
             reading: Duration::ZERO,
@@ -2486,7 +2596,17 @@ impl SightPhone {
     }
 
     fn node(&mut self, role: Role, id: &str, value: String, at: Rect, children: Vec<Node>) -> Node {
-        let frame = at.frame();
+        self.node_at(role, id, value, at.frame(), children)
+    }
+
+    fn node_at(
+        &mut self,
+        role: Role,
+        id: &str,
+        value: String,
+        frame: Frame,
+        children: Vec<Node>,
+    ) -> Node {
         self.frames.push(frame);
         Node {
             role,
@@ -2497,6 +2617,96 @@ impl SightPhone {
             handle: self.frames.len() - 1,
             children,
         }
+    }
+
+    /// Where the list went is not known: what was seen of messages in parts cannot be laid
+    /// to what comes now, and such a message may be missing.
+    fn adrift(&mut self) {
+        if self.partials.iter().any(|part| part.words.is_none()) {
+            self.lost += 1;
+        }
+        self.partials.clear();
+        self.wholes.clear();
+    }
+
+    /// The row of a message that was put together from parts, where it stands now.
+    fn row_of(&mut self, known: usize, width: f64, u: f64) -> Node {
+        let part = self.partials[known].clone();
+        let top = part.top.unwrap_or(part.seen.0) + self.travel;
+        let high = part.bottom.unwrap_or(part.seen.1) + self.travel - top;
+        let bubble = Frame {
+            x: part.x.0 as f64,
+            y: top,
+            width: part.x.1.saturating_sub(part.x.0) as f64,
+            height: high,
+        };
+        let mut inside = Vec::new();
+        if part.avatar {
+            let face = Frame {
+                x: 21.0 * u,
+                y: top - 49.0 * u,
+                width: 79.0 * u,
+                height: 79.0 * u,
+            };
+            inside.push(self.node_at(
+                Role::Other,
+                "chat_ui_row_thumbnail",
+                String::new(),
+                face,
+                vec![],
+            ));
+        }
+        if let Some(name) = part.sender.filter(|name| !name.is_empty()) {
+            let over = Frame {
+                y: top - 49.0 * u,
+                height: 40.0 * u,
+                ..bubble
+            };
+            inside.push(self.node_at(Role::Text, "chat_ui_row_sender", name, over, vec![]));
+        }
+        let words = match part.words {
+            Some(Words::Kind(kind)) => {
+                self.node_at(Role::Other, kind, String::new(), bubble, vec![])
+            }
+            Some(Words::Said(text)) => {
+                self.node_at(Role::Text, "chat_ui_message_text", text, bubble, vec![])
+            }
+            None => self.node_at(
+                Role::Text,
+                "chat_ui_message_text",
+                UNREAD.to_string(),
+                bubble,
+                vec![],
+            ),
+        };
+        inside.push(self.node_at(
+            Role::Other,
+            "chat_ui_row_message_layout",
+            String::new(),
+            bubble,
+            vec![words],
+        ));
+        if let Some(time) = part.time {
+            let beside = Frame {
+                y: top + high - 40.0 * u,
+                height: 40.0 * u,
+                ..bubble
+            };
+            inside.push(self.node_at(Role::Text, "chat_ui_row_timestamp", time, beside, vec![]));
+        }
+        let row = Frame {
+            x: 0.0,
+            y: top,
+            width,
+            height: high,
+        };
+        self.node_at(
+            Role::Row,
+            "chat_ui_row_swipeable_framelayout",
+            String::new(),
+            row,
+            inside,
+        )
     }
 
     /// How far the lines of the chat are apart, by the lowest bubble seen: a bubble with one
@@ -2562,7 +2772,7 @@ impl SightPhone {
         let step = self.step(metrics);
         let from = layout.free_from.max(layout.top);
         // What the edge of the list cuts off is not whole: it is read when it is.
-        let under = if self.early { px(FLOATS) } else { 2 };
+        let under = if self.early { px(FLOATS) } else { px(6.0) };
         // A bubble that the bottom of the list cuts ends a few dots over where the list is
         // found to end; the newest message of a chat stands well clear of it.
         let whole = |frame: &Rect| frame.y0 > from + under && frame.y1 + px(20.0) < layout.bottom;
@@ -2592,6 +2802,76 @@ impl SightPhone {
             part.text && most >= 12 && own * 8 <= most
         };
 
+        // Of a message the edge of the list cuts, or one so near the top that the name over
+        // it could not be seen, what is in view is kept until other looks have shown the
+        // rest: unless a look showed all of it before.
+        let travel = self.travel;
+        let place = |y: usize| y as f64 - travel;
+        let room = px(10.0) as f64;
+        #[derive(Clone, Copy)]
+        enum Plan {
+            Whole,
+            /// In view in part: whether its top is, its bottom, and whether the name over
+            /// it is waited for.
+            Part(bool, bool, bool),
+            /// A part of a message that is put together already.
+            Again(usize),
+            Skip,
+        }
+        let plans: Vec<Plan> = layout
+            .found
+            .iter()
+            .map(|one| {
+                let frame = one.frame();
+                let Found::Message(message) = one else {
+                    return if whole(&frame) {
+                        Plan::Whole
+                    } else {
+                        Plan::Skip
+                    };
+                };
+                let top = frame.y0 > from + under;
+                let bottom = frame.y1 + px(20.0) < layout.bottom;
+                // So near the edge that a name over it would be half under it, or not in
+                // view at all: who sent it is not to be told yet.
+                let over = if message.parts.iter().any(|p| p.loose) {
+                    152.0
+                } else {
+                    62.0
+                };
+                let waits = message.side == Side::Left && frame.y0 < from + px(over);
+                if top && bottom && !waits {
+                    return Plan::Whole;
+                }
+                // Nor where it is not known yet how far the list went: the next look tells.
+                if wallpaper.is_some() || self.drifting.is_some() {
+                    return Plan::Skip;
+                }
+                let seen = (place(frame.y0), place(frame.y1));
+                let shared = |other: (f64, f64)| seen.1.min(other.1) - seen.0.max(other.0);
+                if self
+                    .wholes
+                    .iter()
+                    .any(|other| shared(*other) * 2.0 > seen.1 - seen.0)
+                {
+                    return Plan::Skip;
+                }
+                let known = self
+                    .partials
+                    .iter()
+                    .position(|part| part.side == message.side && shared(part.seen) > room);
+                match known {
+                    Some(known) if self.partials[known].words.is_some() => Plan::Again(known),
+                    // The list is moved towards its beginning: what its lower edge cuts
+                    // was in view before. Where nothing is known of it from then, the look
+                    // before saw something else there, and this is no message of its own
+                    // (a day and the top of a photo under it, taken for one thing).
+                    None if top && !bottom => Plan::Skip,
+                    _ => Plan::Part(top, bottom, waits),
+                }
+            })
+            .collect();
+
         // Everything to be read, asked for at once.
         enum What {
             /// A line of a text: of which thing found, and its box.
@@ -2602,9 +2882,12 @@ impl SightPhone {
         let mut exact: Vec<(What, Rect)> = Vec::new();
         let mut roomy: Vec<(What, Rect)> = Vec::new();
         for (at, one) in layout.found.iter().enumerate() {
-            if !whole(&one.frame()) {
-                continue;
-            }
+            let (top, bottom, waits) = match plans[at] {
+                Plan::Whole => (true, true, false),
+                Plan::Part(top, bottom, waits) => (top, bottom, waits),
+                Plan::Again(_) | Plan::Skip => continue,
+            };
+            let parted = !matches!(plans[at], Plan::Whole);
             match one {
                 Found::Unread { .. } => {}
                 Found::Label {
@@ -2646,7 +2929,7 @@ impl SightPhone {
                             ..part.frame
                         };
                         let lines = lines_of(picture, field, part.fill, step);
-                        if self.pitch.is_none() && !part.file {
+                        if self.pitch.is_none() && !part.file && !parted {
                             for pair in lines.windows(2) {
                                 let apart = (pair[1].y0 as f64 + pair[1].y1 as f64
                                     - pair[0].y0 as f64
@@ -2657,14 +2940,23 @@ impl SightPhone {
                                 }
                             }
                         }
+                        // A line the edge cuts is not read: only what is clear of the edge.
+                        let clear_from = if top { 0 } else { from + under + px(10.0) };
+                        let clear_to = if bottom {
+                            usize::MAX
+                        } else {
+                            message.frame.y1.saturating_sub(px(10.0))
+                        };
                         for (line, piece) in lines.iter().zip(pieces_of(&lines, field, step)) {
-                            exact.push((What::Line(at, *line), piece));
+                            if line.y0 >= clear_from && line.y1 <= clear_to {
+                                exact.push((What::Line(at, *line), piece));
+                            }
                         }
                     }
-                    if let Some(time) = message.time {
+                    if let Some(time) = message.time.filter(|_| bottom) {
                         roomy.push((What::Time(at), time));
                     }
-                    if let Some(sender) = message.sender {
+                    if let Some(sender) = message.sender.filter(|_| top && !waits) {
                         roomy.push((What::Sender(at), sender));
                     }
                 }
@@ -2714,9 +3006,128 @@ impl SightPhone {
 
         let today = self.phone.today();
         let mut rows = Vec::new();
+        // A text that had to be wrapped fills the widest bubble there is; in a narrower
+        // one every line was ended by the writer.
+        let widest = (picture.width as f64 * 0.6695).round() as usize;
+        // Which of the messages in parts this look showed something of.
+        let mut touched: Vec<usize> = Vec::new();
         for (at, one) in layout.found.iter().enumerate() {
-            if !whole(&one.frame()) {
-                continue;
+            match (plans[at], one) {
+                (Plan::Whole, _) => {}
+                (Plan::Again(known), _) => {
+                    touched.push(known);
+                    continue;
+                }
+                (Plan::Part(top, bottom, waits), Found::Message(message)) => {
+                    let frame = message.frame;
+                    let seen = (place(frame.y0), place(frame.y1));
+                    let known = self.partials.iter().position(|part| {
+                        part.side == message.side
+                            && seen.1.min(part.seen.1) - seen.0.max(part.seen.0) > room
+                    });
+                    let known = known.unwrap_or_else(|| {
+                        self.partials.push(Partial {
+                            side: message.side,
+                            seen,
+                            x: (frame.x0, frame.x1),
+                            top: None,
+                            bottom: None,
+                            avatar: false,
+                            sender: None,
+                            time: None,
+                            said: None,
+                            kind: None,
+                            plain: true,
+                            read: Vec::new(),
+                            lines: Vec::new(),
+                            words: None,
+                        });
+                        self.partials.len() - 1
+                    });
+                    let said: Vec<&Part> = message
+                        .parts
+                        .iter()
+                        .filter(|p| p.text && !p.under && !odd(message.side, p))
+                        .collect();
+                    let filed = message.parts.iter().any(|p| p.file);
+                    let text = joined(
+                        &texts[at],
+                        said.iter().any(|p| p.frame.width() + px(4.0) >= widest),
+                    );
+                    let told = times[at].replace(['：', '.', ';'], ":");
+                    let part = &mut self.partials[known];
+                    part.seen = (part.seen.0.min(seen.0), part.seen.1.max(seen.1));
+                    part.x = (part.x.0.min(frame.x0), part.x.1.max(frame.x1));
+                    part.plain &= message.parts.len() == 1 && said.len() == 1 && !filed;
+                    part.read.push((
+                        if top {
+                            seen.0
+                        } else {
+                            place(from + under) + room
+                        },
+                        if bottom { seen.1 } else { seen.1 - room },
+                    ));
+                    for (line, words) in &texts[at] {
+                        let deep = |y: usize| (place(y) + DEEP).max(0.0).round() as usize;
+                        part.lines.push((
+                            Rect {
+                                y0: deep(line.y0),
+                                y1: deep(line.y1),
+                                ..*line
+                            },
+                            words.clone(),
+                        ));
+                    }
+                    if top {
+                        part.top = Some(seen.0);
+                        part.avatar |= message.avatar;
+                        if !waits {
+                            part.sender = Some(senders[at].clone());
+                        }
+                        // What it says is known where all that says it is in view: under
+                        // an address, say, the card of what lies behind it may be cut.
+                        if filed {
+                        } else if said.is_empty() {
+                            part.kind = message
+                                .parts
+                                .iter()
+                                .find(|p| !p.text || odd(message.side, p))
+                                .map(|p| {
+                                    if p.solid >= 0.9 && !p.loose {
+                                        "chat_ui_row_image"
+                                    } else {
+                                        "chat_ui_row_sticker"
+                                    }
+                                });
+                        } else if said.iter().all(|p| p.frame.y1 + px(20.0) < layout.bottom)
+                            && !text.is_empty()
+                        {
+                            part.said = Some(text);
+                        }
+                    }
+                    if bottom {
+                        part.bottom = Some(seen.1);
+                        if message.time.is_some() && (message.time_sure || is_time(&told)) {
+                            part.time = Some(told);
+                        }
+                    }
+                    touched.push(known);
+                    continue;
+                }
+                (Plan::Part(..) | Plan::Skip, _) => continue,
+            }
+            // Where something stood that this look shows whole, whatever it is: a part
+            // seen there in another look is of it.
+            let stood = (place(one.frame().y0), place(one.frame().y1));
+            match &mut self.drifting {
+                Some(wholes) => wholes.push(stood),
+                None => {
+                    if !self.wholes.iter().any(|other| {
+                        (other.0 - stood.0).abs() < 3.0 && (other.1 - stood.1).abs() < 3.0
+                    }) {
+                        self.wholes.push(stood);
+                    }
+                }
             }
             match one {
                 Found::Unread { frame } => {
@@ -2803,17 +3214,6 @@ impl SightPhone {
                     // Of a message of somebody else whose top is at the edge of the list,
                     // the name may be past the edge: who sent it is not to be told yet.
                     let named = !senders[at].is_empty();
-                    // So near the edge that a name over it would be half under it, or not in
-                    // view at all: such a message waits until it stands lower, where it reads
-                    // the same in every look.
-                    let over = if message.parts.iter().any(|p| p.loose) {
-                        152.0
-                    } else {
-                        62.0
-                    };
-                    if message.side == Side::Left && message.frame.y0 < from + px(over) {
-                        continue;
-                    }
                     let mut inside = Vec::new();
                     if message.avatar {
                         let face = Rect {
@@ -2840,9 +3240,6 @@ impl SightPhone {
                         ));
                     }
                     let mut bubble = Vec::new();
-                    // A text that had to be wrapped fills the widest bubble there is; in a
-                    // narrower one every line was ended by the writer.
-                    let widest = (picture.width as f64 * 0.6695).round() as usize;
                     let wrapped = message
                         .parts
                         .iter()
@@ -2937,6 +3334,89 @@ impl SightPhone {
                 }
             }
         }
+        // The messages in parts that are all there now are given as rows: where they stand,
+        // which may reach past the list. And the ones whose rest never came are given up:
+        // said to be there, without their words.
+        let trace = std::env::var_os("ALETSCH_TRACE").is_some();
+        let high = layout.bottom.saturating_sub(from) as f64;
+        let (first, last) = (from as f64 - travel, layout.bottom as f64 - travel);
+        touched.sort_unstable();
+        touched.dedup();
+        let settled = if self.drifting.is_some() {
+            0
+        } else {
+            self.partials.len()
+        };
+        for known in 0..settled {
+            let part = &self.partials[known];
+            let seen = part.seen;
+            let gone = seen.0 > last + high / 2.0 || seen.1 < first - high / 2.0;
+            let shared: f64 = self
+                .wholes
+                .iter()
+                .map(|other| (seen.1.min(other.1) - seen.0.max(other.0)).max(0.0))
+                .sum();
+            let whole_elsewhere = shared * 2.5 > seen.1 - seen.0;
+            let give = if part.words.is_some() {
+                touched.contains(&known)
+            } else if part.complete() && touched.contains(&known) {
+                let words = match (&part.said, part.kind) {
+                    (Some(said), _) => Words::Said(said.clone()),
+                    (None, Some(kind)) => Words::Kind(kind),
+                    (None, None) => match part.pieced(step, widest).filter(|_| part.plain) {
+                        Some(text) => Words::Said(text),
+                        None => {
+                            self.lost += 1;
+                            Words::Said(UNREAD.to_string())
+                        }
+                    },
+                };
+                if trace {
+                    eprintln!(
+                        "sight: a message {:.0} high was put together from {} looks{}",
+                        seen.1 - seen.0,
+                        part.read.len(),
+                        if words == Words::Said(UNREAD.to_string()) {
+                            ", its words were not"
+                        } else {
+                            ""
+                        }
+                    );
+                }
+                self.partials[known].words = Some(words);
+                true
+            } else if gone && !whole_elsewhere {
+                if trace {
+                    eprintln!(
+                        "sight: of a message only a part {:.0} high was ever seen",
+                        seen.1 - seen.0
+                    );
+                }
+                self.lost += 1;
+                self.partials[known].words = Some(Words::Said(UNREAD.to_string()));
+                true
+            } else {
+                false
+            };
+            if give {
+                let row = self.row_of(known, picture.width as f64, u);
+                rows.push(row);
+            }
+        }
+        // What is far from the list by now will not be seen again.
+        let far = |seen: (f64, f64)| seen.0 > last + 3.0 * high || seen.1 < first - 3.0 * high;
+        let drifting = self.drifting.is_some();
+        self.partials.retain(|part| {
+            if drifting {
+                return true;
+            }
+            let gone = part.seen.0 > last + high / 2.0 || part.seen.1 < first - high / 2.0;
+            !(far(part.seen) || (gone && part.words.is_none()))
+        });
+        if !drifting {
+            self.wholes.retain(|seen| !far(*seen));
+        }
+        rows.sort_by(|a, b| a.frame.y.total_cmp(&b.frame.y));
         self.looks += 1;
         if std::env::var_os("ALETSCH_TRACE").is_some() {
             // Each row by where it is and a number its words share, not by the words.
@@ -3087,6 +3567,15 @@ impl Screen for SightPhone {
             eprintln!("sight: the list went {:?}", self.moved);
         }
         self.marks = now;
+        if self.drifting.take().is_some() {
+            // Nobody told where the list had gone before the last look.
+            self.adrift();
+        }
+        match self.moved {
+            Some(moved) => self.travel += moved,
+            // The rows of this look will tell: see [`Screen::went`].
+            None => self.drifting = Some(Vec::new()),
+        }
         let rows = self.rows(&picture, &layout, wallpaper.as_ref());
         self.wallpaper = wallpaper;
         self.list_rows = Some((layout.free_from.max(layout.top), layout.bottom));
@@ -3160,12 +3649,41 @@ impl Screen for SightPhone {
         true
     }
 
+    fn lost(&self) -> usize {
+        self.lost
+    }
+
+    fn went(&mut self, moved: Option<f64>) {
+        let Some(wholes) = self.drifting.take() else {
+            return;
+        };
+        match moved {
+            Some(moved) => {
+                self.travel += moved;
+                self.wholes.extend(
+                    wholes
+                        .into_iter()
+                        .map(|(from, to)| (from - moved, to - moved)),
+                );
+            }
+            None => {
+                self.adrift();
+                self.wholes = wholes;
+            }
+        }
+    }
+
     fn reading_chat(&mut self, title: &str) {
         self.judged = false;
         self.wallpaper = None;
         self.list_rows = None;
         self.strays.clear();
         self.fixed = 0;
+        self.travel = 0.0;
+        self.wholes.clear();
+        self.drifting = None;
+        self.partials.clear();
+        self.lost = 0;
         self.phone.reading_chat(title);
     }
 
@@ -3428,6 +3946,75 @@ mod tests {
         let layout = Layout::of(&canvas.0, METRICS, None);
         assert_eq!(layout.free_from, 420);
         assert_eq!(layout.found.len(), 1);
+    }
+
+    #[test]
+    fn a_bubble_that_reaches_under_an_announcement_of_its_colour_is_found_cut_there() {
+        let mut canvas = Canvas::new();
+        let foot = canvas.bubble(114, 380, 600, 2, WHITE);
+        canvas.fill(0, 270, 1080, 420, WHITE);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        assert_eq!(layout.free_from, 420);
+        assert_eq!(layout.found.len(), 1, "{:#?}", layout.found);
+        let Found::Message(message) = &layout.found[0] else {
+            panic!("a message")
+        };
+        // It begins where the announcement ends: so it is known to be cut, and no part of
+        // it is taken for a message of its own.
+        assert!(message.frame.y0 <= 426, "{:?}", message.frame);
+        assert_eq!((message.frame.x0, message.frame.y1), (114, foot));
+        assert!(message.parts[0].text, "{:?}", message.parts);
+    }
+
+    #[test]
+    fn a_text_seen_in_parts_is_one_text_only_where_no_line_can_be_missing() {
+        let line = |y: usize, words: &str| {
+            (
+                Rect {
+                    x0: 130,
+                    y0: y,
+                    x1: 500,
+                    y1: y + 40,
+                },
+                words.to_string(),
+            )
+        };
+        let mut part = Partial {
+            side: Side::Right,
+            seen: (1000.0, 1300.0),
+            x: (114, 520),
+            top: Some(1000.0),
+            bottom: Some(1300.0),
+            avatar: false,
+            sender: None,
+            time: None,
+            said: None,
+            kind: None,
+            plain: true,
+            // One look read down to 1190, the other from 1120 on: more than a line (56)
+            // of both, and the line in it was read twice.
+            read: vec![(1110.0, 1300.0), (1000.0, 1190.0)],
+            lines: vec![
+                line(1132, "three"),
+                line(1188, "four"),
+                line(1244, "five"),
+                line(1020, "one"),
+                line(1076, "two"),
+                line(1133, "three"),
+            ],
+            words: None,
+        };
+        assert!(part.complete());
+        assert_eq!(
+            part.pieced(56.0, 700).as_deref(),
+            Some("one\ntwo\nthree\nfour\nfive")
+        );
+        // Where the looks share less than a line, a line may have been cut in both.
+        part.read = vec![(1160.0, 1300.0), (1000.0, 1190.0)];
+        assert_eq!(part.pieced(56.0, 700), None);
+        // And a message of somebody else is not all there before its name was looked for.
+        part.side = Side::Left;
+        assert!(!part.complete());
     }
 
     /// A wallpaper with a pattern: squares of two blues, and a light picture in the middle.

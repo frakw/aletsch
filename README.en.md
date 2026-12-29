@@ -88,16 +88,27 @@ source to check it against (no `seen` in the JSON). What it cannot do yet:
   rather than passed over.
 * The time of a sticker (drawn inside a box that is not seen, with nothing around it) is
   looked for beside what is drawn. A message whose
-  time is not found is kept, with the time of the message before it.
+  time is not found is kept; see below for the time it takes.
 * Where an announcement lies over the top of the list, the day LINE lets float there while
   the list moves is the day of what is under the announcement, and is not taken for a day
   divider (it used to give a whole day of messages the date before). Not verified yet: at
   the very start of such a chat, if the first divider is under the announcement, the oldest
   messages may have no day and are then not written.
-* A message that the top or the bottom of the list cuts in every look (a long text with a
-  preview card) is not put together from its halves yet: it may not be read at all, or
-  leave only a line `[未能讀出的內容]` in its place, and is not always counted as a place
-  that could not be joined.
+* A message that no look shows as a whole (cut by the top or the bottom of the list or by
+  an announcement over it: a long text with a preview card, or a message higher than the
+  list) is put together from what each look shows of it, by how far the pictures say the
+  list went: the name from the look that shows its top, the time from the one that shows
+  its bottom. Its words are written only where no line can be missing (what it says is in
+  full view in one look, or it is a single bubble of text and the looks share more than a
+  line); otherwise it is written as `[未能讀出的內容]`, with its sender and time, and
+  counted in `gaps`. So is a message whose lower part was seen and whose top never came into view:
+  it is not dropped, and no half of it is written as a message. Where how far the list
+  went could not be told twice in a row, a message seen in part may be missing, and that
+  is counted in `gaps`. On the looks kept of five chats of
+  one phone, the one message that used to be lost (999 pixels high, seen in three looks) is
+  now read, with the right words, time and sender; in ten chats read again no count of
+  messages fell. Not verified: a plain text much higher than the list, pieced line by line
+  (no kept look has one; there is a unit test only).
 * A message with no time beside it (LINE shows the time of several messages sent within a
   minute beside the last of them only) takes the time of the message after it; no time is
   made up.

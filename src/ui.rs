@@ -165,6 +165,17 @@ pub trait Screen {
         false
     }
 
+    /// How many messages such a screen knows it did not see whole in any look, so that they
+    /// are written without their words or missing.
+    fn lost(&self) -> usize {
+        0
+    }
+
+    /// Tells such a screen how far the rows had gone down between its last two looks, as
+    /// the rows themselves told it (or that they did not): it asks where its pictures did
+    /// not tell.
+    fn went(&mut self, _moved: Option<f64>) {}
+
     /// Whether a look at the screen waits by itself until nothing on it moves any more, so
     /// that nobody has to wait before looking.
     fn waits_for_rest(&self) -> bool {

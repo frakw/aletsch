@@ -180,7 +180,9 @@ fn seen(rows: &[Node], view: View, edges: Edges) -> Vec<Seen> {
             // of the list may lack its sender or its time, and its place is not its real one.
             let cut_at_top = one.frame.y <= view.list.y + 1.0;
             let cut_at_bottom = one.frame.bottom() >= view.list.bottom() - 1.0;
-            if (cut_at_top && !edges.top) || (cut_at_bottom && !edges.bottom) {
+            // (Rows read from pictures are given whole or not at all: what the edge cuts is
+            // put together before, and may reach past the list.)
+            if !view.pictures && ((cut_at_top && !edges.top) || (cut_at_bottom && !edges.bottom)) {
                 // Of a message what is in view is kept: one higher than the list is never
                 // in view as a whole, and is put together from its parts in the end.
                 if let Some(piece) = one.piece.filter(|_| cut_at_top != cut_at_bottom) {
@@ -1126,6 +1128,7 @@ impl<'a> Reader<'a> {
             lost = 0;
             let oldest_day_in_view = now.iter().find_map(|row| row.day(self.today));
             let (moved, gained) = strip.add(now, expected);
+            self.screen.went(moved);
             told = Some(0.0);
             if trace {
                 eprintln!(
@@ -1196,7 +1199,7 @@ impl<'a> Reader<'a> {
             }
         }
 
-        let gaps = strip.gaps;
+        let gaps = strip.gaps + self.screen.lost();
         let read = strip.rows.len();
         let lines = to_lines(strip.oldest_first(), self.options.since, self.today, &title);
         // A message is written under its day, and the day is told by the divider over it.
