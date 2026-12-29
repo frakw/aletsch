@@ -275,6 +275,18 @@ impl AndroidLine {
             })
     }
 
+    /// Whether the screen in front is one of LINE's.
+    pub fn shows_line_in_front(&self) -> bool {
+        self.shell("dumpsys activity activities | grep -m1 ResumedActivity")
+            .is_ok_and(|front| front.contains(LINE_PACKAGE))
+    }
+
+    /// The key that goes back.
+    pub fn press_back(&mut self) -> Result<()> {
+        self.latest = None;
+        self.shell("input keyevent KEYCODE_BACK").map(drop)
+    }
+
     /// Touch the screen at one place.
     pub fn tap(&mut self, x: f64, y: f64) -> Result<()> {
         self.latest = None;

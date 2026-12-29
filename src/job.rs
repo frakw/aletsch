@@ -28,6 +28,9 @@ pub struct Settings {
     /// What tells the chat on an Android device: `tree` (what the app tells of its screen,
     /// checked by pictures) or `picture` (pictures of the screen alone).
     pub source: String,
+    /// With `--source picture` on an Android device: a chat whose background is not of one
+    /// colour is given this one of LINE's colours through LINE's own screens, then read.
+    pub plain_background: Option<crate::android_plain::Colour>,
 }
 
 impl Default for Settings {
@@ -41,6 +44,7 @@ impl Default for Settings {
             languages: "chi_tra+eng".to_string(),
             minutes: None,
             source: "tree".to_string(),
+            plain_background: None,
         }
     }
 }
@@ -105,6 +109,38 @@ fn file_name(title: &str) -> String {
 }
 
 fn read(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) -> Result<Outcome> {
+    let by_sight = cli.source.trim().eq_ignore_ascii_case("picture");
+    let Some(colour) = cli.plain_background else {
+        return read_once(cli, control, status);
+    };
+    let Some(serial) = cli.android.as_ref().filter(|_| by_sight) else {
+        anyhow::bail!(
+            "`--plain-background` gives a chat on an Android device a colour when `--source \
+             picture` finds its background not to be of one colour (`--android --source \
+             picture`). To give the open chat a colour before reading it another way, run \
+             `aletsch --android background`"
+        );
+    };
+    match read_once(cli, Arc::clone(&control), Arc::clone(&status)) {
+        // The one place a chat is refused for its background: here it is given a colour,
+        // once, and judged and read again.
+        Err(refused) if refused.downcast_ref::<crate::sight::NotPlain>().is_some() => {
+            let serial = (!serial.is_empty()).then(|| serial.clone());
+            let mut phone = crate::android::AndroidLine::connect(serial)?;
+            let set = crate::android_plain::make_plain(&mut phone, colour)?;
+            eprintln!(
+                "aletsch: the background of this chat was not of one colour; it is now \
+                 colour {} of the {} LINE offers",
+                set.nth, set.of
+            );
+            drop(phone);
+            read_once(cli, control, status)
+        }
+        other => other,
+    }
+}
+
+fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) -> Result<Outcome> {
     let recognizer = recognizer(&cli.ocr, &cli.languages)?;
     let (mut screen, source, check): (Box<dyn Screen>, &str, Option<Box<dyn Recognizer>>) =
         match &cli.android {

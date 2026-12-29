@@ -55,6 +55,13 @@ struct Cli {
     /// Show nothing over LINE's window while reading
     #[arg(global = true, long)]
     no_panel: bool,
+    /// With `--android --source picture`: when the background of the chat is not of one
+    /// colour, set it to one of the colours LINE offers, through LINE's own screens, and
+    /// read the chat then. `auto` (the first colour LINE offers) or its number, counted
+    /// from 1. LINE keeps the colour for that chat; aletsch does not put the old
+    /// background back
+    #[arg(global = true, long, value_name = "COLOUR", num_args = 0..=1, default_missing_value = "auto")]
+    plain_background: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -86,6 +93,16 @@ enum Command {
         /// A picture of the look before: how far the list went since is written as well
         #[arg(long)]
         moved_from: Option<PathBuf>,
+    },
+    /// Set the background of the chat LINE shows on an Android device (`--android`) to one
+    /// of the colours LINE offers, through LINE's own screens, found by what they tell of
+    /// themselves. Nothing is read. LINE keeps the colour for that chat; the old
+    /// background is not put back
+    Background {
+        /// `auto` (the first colour LINE offers) or its number, counted from 1, row by row
+        /// from the left
+        #[arg(default_value = "auto")]
+        colour: String,
     },
 }
 
@@ -126,7 +143,31 @@ fn settings(cli: &Cli) -> Settings {
         languages: cli.languages.clone(),
         minutes: cli.minutes,
         source: cli.source.clone(),
+        plain_background: cli
+            .plain_background
+            .as_deref()
+            .and_then(|colour| colour.parse().ok()),
     }
+}
+
+/// See [`Command::Background`].
+fn background(cli: &Cli, colour: &str) -> Result<()> {
+    let colour: aletsch::android_plain::Colour = colour.parse()?;
+    let Some(serial) = &cli.android else {
+        anyhow::bail!(
+            "`aletsch background` sets the background of the chat LINE shows on an Android \
+             device: give `--android`"
+        );
+    };
+    let serial = (!serial.is_empty()).then(|| serial.clone());
+    let mut phone = aletsch::android::AndroidLine::connect(serial)?;
+    let set = aletsch::android_plain::make_plain(&mut phone, colour)?;
+    println!(
+        "This chat's background is now colour {} of the {} LINE offers: the colour was \
+         pressed and applied, by what LINE's screens tell of themselves",
+        set.nth, set.of
+    );
+    Ok(())
 }
 
 fn run(cli: Cli) -> Result<()> {
@@ -270,7 +311,14 @@ fn layout(
 
 fn main() {
     let cli = Cli::parse();
+    if let Some(colour) = &cli.plain_background
+        && let Err(error) = colour.parse::<aletsch::android_plain::Colour>()
+    {
+        eprintln!("aletsch: {error}");
+        std::process::exit(2);
+    }
     let outcome = match cli.command {
+        Some(Command::Background { ref colour }) => background(&cli, colour),
         Some(Command::Recognize {
             ref languages,
             apart,
