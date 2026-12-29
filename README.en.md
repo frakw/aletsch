@@ -227,12 +227,23 @@ on a running LINE for Windows. What differs from Android:
 
 * Only chats on a background of one colour are read. Whether it is one is told by moving the
   chat back ten screens and seeing what stays in its place (a few seconds before each chat),
-  never by one picture. A chat on a background with a picture is refused with the way out:
+  never by one picture. A chat on a background with a picture, or on one that fades from
+  one colour into another, is refused with the way out:
   set a plain colour for the chat in LINE, or use `--source tree`.
 * Of several messages of one minute LINE shows the time at the last one only; the others
   are given that time.
 * Call records, stickers, photos and other messages without text are told as a message,
   not by their kind.
+* The wide picture cards of official accounts are told as `[未能讀出的內容]`, or the whole
+  chat is refused as one with a picture behind it; they are not told message for message.
+* A preview of an address without a bubble and a call record are told as a message,
+  without their words.
+* That a message was read is sometimes not seen.
+* Of an answer to a message only the answer is written, not what was answered.
+* A message higher than the list is not read; the list is lower where an announcement or
+  an advertisement lies over its top.
+* How far a notch of the wheel moves LINE's list is not fixed, so every turn is measured
+  on pictures. This was not yet run on a real LINE.
 * A light theme and other scalings were not measured.
 
 ## Download

@@ -182,6 +182,54 @@ impl Glass for Replay {
     }
 }
 
+/// Turn the wheel over a list until the list has gone about `want` rows of the picture
+/// (to older messages if positive), and never so far that two looks share nothing: how far a
+/// notch moves a list is the app's own matter, so every turn is measured on the pictures
+/// (`look` tells the marks of the list as it stands, `wheel` turns by so many 120ths of a
+/// notch). A turn after which nothing of the look before is found again is taken back and
+/// tried at half its size. Tells how far the list went, and the size of turn that worked.
+pub fn turn_wheel(
+    want: f64,
+    mut turn: i32,
+    mut wheel: impl FnMut(i32) -> Result<()>,
+    mut look: impl FnMut() -> Result<Vec<u64>>,
+) -> Result<(f64, i32)> {
+    let towards = if want < 0.0 { -1 } else { 1 };
+    let want = want.abs();
+    let mut gone = 0.0;
+    let mut before = look()?;
+    let mut idle = 0;
+    for _ in 0..60 {
+        wheel(towards * turn)?;
+        let now = look()?;
+        match super::moved_by(&before, &now) {
+            // The list stands: it is at its end. After less than a notch it may be that the
+            // app waits for the rest of the notch.
+            Some(0.0) if turn >= 120 || idle + turn >= 120 => break,
+            Some(0.0) => idle += turn,
+            Some(by) => {
+                idle = 0;
+                gone += by.abs();
+                before = now;
+                // Stop where one more turn would overshoot by more than is lacking now.
+                if gone + by.abs() / 2.0 >= want {
+                    break;
+                }
+            }
+            None if turn > 15 => {
+                wheel(-towards * turn)?;
+                turn /= 2;
+                before = look()?;
+            }
+            None => {
+                gone += want;
+                break;
+            }
+        }
+    }
+    Ok((gone * f64::from(towards), turn))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{Found, Layout, Side};
@@ -437,13 +485,20 @@ mod tests {
     }
 
     /// Ten pictures of a chat whose list moves, kept in files, and what reading it says.
-    fn read_kept(name: &str, pictured: bool) -> Result<()> {
+    fn read_kept(name: &str, pictured: bool, fades: bool) -> Result<()> {
         use crate::ui::{Role, Screen};
         let folder = std::env::temp_dir().join(format!("aletsch-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&folder)?;
         let mut files = Vec::new();
         for shot in 0..10usize {
             let mut window = Window::new();
+            if fades {
+                // One colour at the top that goes over into another towards the bottom.
+                for y in 110..655usize {
+                    let colour = [(20 + y / 8) as u8, (30 + y / 10) as u8, (60 + y / 6) as u8];
+                    window.fill(366, y, 1092, y + 1, colour);
+                }
+            }
             if pictured {
                 // Something drawn in the wallpaper, in the middle, where messages pass.
                 for y in 0..160 {
@@ -491,12 +546,65 @@ mod tests {
 
     #[test]
     fn a_chat_on_a_wallpaper_with_a_picture_is_not_read_on_a_computer() {
-        let said = read_kept("pictured", true).unwrap_err().to_string();
+        let said = read_kept("pictured", true, false).unwrap_err().to_string();
+        assert!(said.contains("one colour only"), "{said}");
+    }
+
+    #[test]
+    fn a_chat_on_a_wallpaper_that_fades_from_one_colour_to_another_is_not_read_either() {
+        let said = read_kept("fades", false, true).unwrap_err().to_string();
         assert!(said.contains("one colour only"), "{said}");
     }
 
     #[test]
     fn a_chat_on_a_plain_wallpaper_is_read_on_a_computer() {
-        read_kept("plain", false).unwrap();
+        read_kept("plain", false, false).unwrap();
+    }
+
+    /// A list of rows that each look their own, moved by a wheel of which one notch goes
+    /// `per_notch` rows of the picture, and the marks of the 500 rows in view.
+    fn wheel_over(per_notch: i32, want: f64) -> (f64, i32, i32) {
+        let at = std::cell::Cell::new(3000i32);
+        let (gone, turn) = turn_wheel(
+            want,
+            120,
+            |turn| {
+                at.set(at.get() - turn * per_notch / 120);
+                Ok(())
+            },
+            || {
+                Ok((0..500)
+                    .map(|y| {
+                        let row = (at.get() + y) as u64;
+                        // Every third row is bare wallpaper.
+                        if row.is_multiple_of(3) {
+                            0
+                        } else {
+                            row.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1
+                        }
+                    })
+                    .collect())
+            },
+        )
+        .unwrap();
+        (gone, turn, 3000 - at.get())
+    }
+
+    #[test]
+    fn the_wheel_is_turned_until_the_list_went_as_far_as_asked() {
+        // A notch of 80 rows: three of them are nearest to 250.
+        let (gone, turn, moved) = wheel_over(80, 250.0);
+        assert_eq!((gone, turn, moved), (240.0, 120, 240));
+        // And back.
+        let (gone, _, moved) = wheel_over(80, -150.0);
+        assert_eq!((gone, moved), (-160.0, -160));
+    }
+
+    #[test]
+    fn a_turn_that_loses_sight_of_the_list_is_taken_back_and_halved() {
+        // A notch of 600 rows moves everything out of a list 500 high: half of one does not.
+        let (gone, turn, moved) = wheel_over(600, 250.0);
+        assert_eq!((turn, moved), (60, 300));
+        assert_eq!(gone, 300.0);
     }
 }

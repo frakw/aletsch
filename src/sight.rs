@@ -21,7 +21,7 @@ use chrono::NaiveDate;
 use std::time::{Duration, Instant};
 
 mod desk;
-pub use desk::{Desk, Kind, Replay};
+pub use desk::{Desk, Kind, Replay, turn_wheel};
 
 /// A part of a picture: from (`x0`, `y0`) up to, not including, (`x1`, `y1`).
 #[derive(Debug, Clone, serde::Serialize, Copy, PartialEq, Eq)]
@@ -811,6 +811,9 @@ pub struct Measures {
     /// How far under the top of the list the day may float that LINE shows while the list
     /// moves and a while after.
     pub floats: f64,
+    /// Whether the day of the topmost message floats there while the list moves even with
+    /// nothing lying over the top of the list: it is no divider.
+    pub day_floats: bool,
     /// A bubble with one line of text: how high at least, at most, and as a rule.
     pub one_line: [f64; 3],
     /// How far under the top of the list a message of somebody else must begin for the name
@@ -893,6 +896,7 @@ impl Measures {
             bar: 8.0,
             fades: 34.0,
             floats: FLOATS,
+            day_floats: false,
             one_line: [84.0, 140.0, 93.0],
             name_room: [62.0, 152.0],
             widest: 0.6695,
@@ -942,6 +946,7 @@ impl Measures {
             bar: of(4.0),
             fades: of(14.0),
             floats: of(40.0),
+            day_floats: true,
             one_line: [of(28.0), of(40.0), of(32.0)],
             name_room: [of(24.0), of(60.0)],
             widest: 0.6,
@@ -2815,8 +2820,8 @@ pub fn joined(lines: &[(Rect, String)], wrapped: bool) -> String {
 }
 
 /// What is said of a chat whose wallpaper is not plain, where only plain ones are read.
-const PLAIN_ONLY: &str = "The wallpaper of this chat has a picture in it, and pictures of the \
-    window are read on a wallpaper of one colour only. Give the chat a plain colour in LINE \
+const PLAIN_ONLY: &str = "The wallpaper of this chat is a picture or fades from one colour into another, and \
+    pictures of the window are read on a wallpaper of one colour only. Give the chat a plain colour in LINE \
     (the chat's settings, its background), or read it with `--source tree`.";
 
 /// What is said of a chat whose wallpaper is not plain.
@@ -4030,7 +4035,7 @@ impl<G: Glass> Sight<G> {
                         // it is no divider, and the real one comes into view lower down.
                         // Where the list did not move, it is at its end, and no divider is
                         // to come: there the day is taken as it stands.
-                        if layout.free_from > layout.top
+                        if (layout.free_from > layout.top || metrics.day_floats)
                             && frame.y0 <= from + px(metrics.floats)
                             && self.moved != Some(0.0)
                         {

@@ -558,6 +558,22 @@ impl WinLine {
     }
 
     /// Click at a place of the screen, told to LINE's window as messages.
+    /// Turn the wheel over a place of the screen by so many 120ths of a notch (up, towards
+    /// older messages, if positive), told to LINE's window as a message.
+    pub fn wheel(&self, x: f64, y: f64, turn: i32) -> Result<()> {
+        let place = LPARAM(((y as isize) << 16) | (x as isize & 0xffff));
+        // SAFETY: as in `file_dialog`.
+        unsafe {
+            PostMessageW(
+                Some(self.hwnd),
+                WM_MOUSEWHEEL,
+                WPARAM(((turn as isize & 0xffff) << 16) as usize),
+                place,
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn click_at(&self, x: f64, y: f64) -> Result<()> {
         let mut at = POINT {
             x: x.round() as i32,
@@ -583,6 +599,8 @@ pub struct WinGlass {
     /// chat is in it.
     place: Frame,
     desk: Option<crate::sight::Desk>,
+    /// The turn of the wheel, in 120ths of a notch, after which two looks still share rows.
+    turn: i32,
 }
 
 impl WinGlass {
@@ -591,7 +609,26 @@ impl WinGlass {
             line,
             place: Frame::default(),
             desk: None,
+            turn: 120,
         }
+    }
+
+    /// What each row of the list shows, once the list stands still.
+    fn marks(&mut self) -> Result<Vec<u64>> {
+        use crate::sight::{Glass, Layout};
+        let mut before: Option<Vec<u64>> = None;
+        for _ in 0..12 {
+            sleep(Duration::from_millis(90));
+            let picture = self.picture()?;
+            let measures = self.measures(&picture);
+            let layout = Layout::by(&picture, &measures, None);
+            let now = crate::sight::marks(&picture, &layout, false);
+            if before.as_ref() == Some(&now) {
+                return Ok(now);
+            }
+            before = Some(now);
+        }
+        Ok(before.unwrap_or_default())
     }
 
     /// A place of the picture of the chat as a place of the screen.
@@ -647,9 +684,21 @@ impl crate::sight::Glass for WinGlass {
         self.line.click_at(x, y)
     }
 
+    /// How far a notch of the wheel moves LINE's list is LINE's matter (rows, not points):
+    /// the wheel is turned a little at a time and each turn measured on pictures, so that
+    /// the list goes about as far as asked and two looks always share rows.
     fn scroll(&mut self, list: Frame, distance: f64) -> Result<bool> {
-        let (x, y) = self.on_screen(list.x, list.y);
-        Screen::scroll(&mut self.line, Frame { x, y, ..list }, distance)
+        let (x, y) = self.on_screen(list.x + list.width / 2.0, list.y + list.height / 2.0);
+        let turn = self.turn;
+        let glass = std::cell::RefCell::new(&mut *self);
+        let (gone, turn) = crate::sight::turn_wheel(
+            distance,
+            turn,
+            |turn| glass.borrow().line.wheel(x, y, turn),
+            || glass.borrow_mut().marks(),
+        )?;
+        self.turn = turn;
+        Ok(gone != 0.0)
     }
 
     fn describe(&self) -> String {
