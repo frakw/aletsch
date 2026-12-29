@@ -64,11 +64,13 @@ struct Cli {
     /// not yet run on a real LINE
     #[arg(global = true, long, value_name = "COLOUR", num_args = 0..=1, default_missing_value = "auto")]
     plain_background: Option<String>,
-    /// Tell what kind of chat it is (friend, group, community, official account) and write
-    /// it into the backup: LINE for Windows, `--source tree`
+    /// Experimental, not yet run on a real LINE. Tell what kind of chat it is (friend,
+    /// group, community, official account) and write it into the backup: LINE for Windows,
+    /// `--source tree`
     #[arg(global = true, long)]
     kind: bool,
-    /// Do not read the chat if it is an official account: LINE for Windows, `--source tree`
+    /// Experimental, not yet run on a real LINE. Do not read the chat if it is an official
+    /// account: LINE for Windows, `--source tree`
     #[arg(global = true, long)]
     no_official: bool,
 }
@@ -136,7 +138,8 @@ enum Command {
         #[arg(default_value = "auto")]
         colour: String,
     },
-    /// Count the chats of LINE for Windows by kind (friends, groups, communities, official
+    /// Experimental, not yet run on a real LINE. Count the chats of LINE for Windows by
+    /// kind (friends, groups, communities, official
     /// accounts), as the tabs over LINE's chat list sort them, and tell the kind of the
     /// open chat
     #[cfg(windows)]

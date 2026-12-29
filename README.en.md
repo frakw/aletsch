@@ -250,7 +250,10 @@ differs from Android:
   the message after it.
 * A light theme and other scalings were not measured.
 
-#### Letting aletsch give a chat a plain background (`--plain-background`, off by default)
+#### Letting aletsch give a chat a plain background (`--plain-background`, off by default; experimental)
+
+**Experimental: not yet run on a real LINE.** The steps follow what was measured on a real
+window of LINE, but the whole was tested on made-up windows and pictures only.
 
 A chat on a background with a picture or a gradient is refused. With `--plain-background`,
 aletsch sets the background itself once it has found it not to be of one colour, through
@@ -283,10 +286,10 @@ aletsch --source picture --ocr http://host:port background 7   # the same by pic
   set when it sees that frame.
 * The names of the menu item and the tab were seen on LINE in Chinese (Taiwan) only; the
   English and Japanese ones are guesses (the table at the top of `src/plain.rs`).
-* This was built from what was measured on a real window of LINE; its tests run on
-  made-up windows and pictures.
 
-#### The kind of a chat (`--kind`, `--no-official`, `aletsch kinds`)
+#### The kind of a chat (`--kind`, `--no-official`, `aletsch kinds`; experimental)
+
+**Experimental: not yet run on a real LINE**, tested on made-up contents of a window only.
 
 Over LINE's chat list are tabs: all, friends, groups, communities (OpenChat), official
 accounts. With `--kind`, each tab is chosen in turn before the chat is read, to see under

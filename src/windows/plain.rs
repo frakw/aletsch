@@ -555,8 +555,15 @@ impl WinLine {
     /// each row tells itself. The tab that shows every chat is chosen again afterwards.
     pub fn kinds(&mut self) -> Result<Vec<(ChatKind, Vec<String>)>> {
         let root = self.read()?;
-        if !plain::tabs(&root).iter().any(|(kind, _)| kind.is_none()) {
-            bail!("LINE shows no tabs that sort the chats by kind over its chat list");
+        let tabs = plain::tabs(&root);
+        if Window::of(&root).chat_list.is_none()
+            || !tabs.iter().any(|(kind, _)| kind.is_none())
+            || !tabs.iter().any(|(kind, _)| kind.is_some())
+        {
+            bail!(
+                "LINE's window shows no chat list with the tabs that sort the chats by kind: \
+                 is LINE signed in, and its main window open?"
+            );
         }
         let mut found = Vec::new();
         let mut walk = || -> Result<()> {
@@ -594,6 +601,9 @@ impl WinLine {
         sleep(Duration::from_millis(600));
         outcome?;
         back.context("the tab that shows every chat could not be chosen again")?;
+        if found.is_empty() {
+            bail!("none of the tabs that sort the chats by kind could be looked into");
+        }
         Ok(found)
     }
 
