@@ -839,7 +839,41 @@ impl Layout {
             0.0
         } else {
             let off: f64 = (free_from..bottom).map(|y| off_wall(0, strip, y)).sum();
-            1.0 - off / (bottom - free_from) as f64
+            // A background that runs from one colour into another is not of one colour.
+            // Where it runs so far that rows are taken for something drawn (what is
+            // within 12 of the commonest colour is the background; the default light
+            // one of LINE drifts by 9), the list would be misread: a stretch of rows at
+            // the edge that leaves the commonest colour step by step, with no sudden
+            // edge as a bar across the list has, and gets further from it than that.
+            let from_wall = |y: usize| {
+                let c = pixel(picture, strip / 2, y);
+                (0..3).map(|i| c[i].abs_diff(wall[i])).max().unwrap_or(0)
+            };
+            let mut drifted = 0;
+            let mut run: Option<(usize, bool)> = None;
+            let mut before = 0u8;
+            for y in free_from..bottom {
+                let now = from_wall(y);
+                if now == 0 {
+                    run = None;
+                } else if now.abs_diff(before) <= 2 {
+                    // Begun gently, from the commonest colour or next to it.
+                    let (far, gentle) = run.unwrap_or((0, before <= 2));
+                    let far = far + usize::from(now > 10);
+                    if gentle && now > 10 {
+                        drifted += 1;
+                    }
+                    run = Some((far, gentle));
+                } else {
+                    run = Some((0, false));
+                }
+                before = now;
+            }
+            if drifted * 100 >= bottom - free_from {
+                0.0
+            } else {
+                1.0 - off / (bottom - free_from) as f64
+            }
         };
         // An advertisement and an announcement are fields of one colour, one under the other,
         // and reach to the right edge, where the list draws nothing: so they are told on any
@@ -1206,6 +1240,15 @@ impl Layout {
                         },
                     ));
                 }
+                // A round button LINE puts beside a photo or a sticker (to pass it on, to
+                // keep it) may stand in the middle too: as high as it is wide, and of its
+                // one size. A label is wider than it is high.
+                _ if ground == Ground::Field
+                    && frame.width().abs_diff(frame.height()) <= px(6.0)
+                    && (px(72.0)..=px(96.0)).contains(&frame.width()) =>
+                {
+                    rest.clear(around(&frame));
+                }
                 _ if middle.abs_diff(width / 2) * 25 < width && frame.x0 * 100 > width * 12 => {
                     rest.clear(around(&frame));
                     found.push(Found::Label {
@@ -1481,7 +1524,9 @@ impl Layout {
                 && part.loose
                 && groups
                     .last()
-                    .filter(|(before, _)| *before == side)
+                    // (That bubble is all there is over it: under a photo with a flat
+                    // foot, which looks like a text, a sticker is the next message.)
+                    .filter(|(before, group)| *before == side && group.len() == 1)
                     .and_then(|(_, group)| group.last())
                     .is_some_and(|(last, time)| {
                         let gap = (part.frame.y0 + 2).saturating_sub(last.frame.y1);
@@ -2201,10 +2246,25 @@ pub fn joined(lines: &[(Rect, String)], wrapped: bool) -> String {
 }
 
 /// What is said of a chat whose wallpaper is not plain.
-const PICTURED: &str = "The background of this chat has a picture in it, and reading from \
-    pictures needs a background of one colour. Set a plain colour as the background of this \
-    chat in LINE (the chat's own settings; that changes it on this device only, for nobody \
-    else), or read this chat with --source tree";
+const PICTURED: &str = "The background of this chat is not of one colour (it has a picture or \
+    runs from one colour into another), and reading from pictures needs a background of one \
+    colour. Set a plain colour as the background of this chat in LINE (the chat's own \
+    settings; that changes it on this device only, for nobody else), or read this chat with \
+    --source tree";
+
+/// Why a chat is not read from pictures: its background is not of one colour. Every such
+/// refusal is this error, so that whoever reads many chats can tell it from a failure and
+/// list the chats left out for it (or do something about the background and read again).
+#[derive(Debug)]
+pub struct NotPlain;
+
+impl std::fmt::Display for NotPlain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(PICTURED)
+    }
+}
+
+impl std::error::Error for NotPlain {}
 /// Set to try reading chats whose background has a picture, by learning the picture from the
 /// list moving over it. An experiment: much is missed or misread there.
 const TRY_PICTURED: &str = "ALETSCH_SIGHT_PICTURED";
@@ -2496,7 +2556,7 @@ impl SightPhone {
                     self.latest = None;
                     self.phone.scroll(list, -list.height)?;
                 }
-                bail!(PICTURED);
+                return Err(NotPlain.into());
             }
             learning.add(&picture, &flat);
             before = Some(flat);
@@ -2560,7 +2620,7 @@ impl SightPhone {
                 let _ = std::fs::write(kept.join("wallpaper.ppm"), learning.as_ppm());
             }
             if learning.shots() < LEARNT_FROM.1 || learning.known() < 0.6 {
-                bail!(PICTURED);
+                return Err(NotPlain.into());
             }
             if !plain {
                 self.wallpaper = Some(learning);
@@ -3552,7 +3612,7 @@ impl Screen for SightPhone {
         let layout = Layout::of(&picture, metrics, wallpaper.as_ref());
         if wallpaper.is_none() {
             if layout.plain < 0.9 {
-                bail!(PICTURED);
+                return Err(NotPlain.into());
             }
             // A picture in the wallpaper stays where it is while the messages move over it.
             if stays(&self.strays, &layout.strays) {
@@ -3563,7 +3623,7 @@ impl Screen for SightPhone {
             // Three times in a row: a chat is hundreds of looks long, and what is sent twice
             // (the same sticker, the same form) may stand in the same place in two of them.
             if self.fixed >= 3 {
-                bail!(PICTURED);
+                return Err(NotPlain.into());
             }
             self.strays = layout.strays.clone();
         }
@@ -4132,6 +4192,32 @@ mod tests {
     }
 
     #[test]
+    fn a_background_that_runs_into_another_colour_is_not_plain() {
+        let graded = |steps: usize| {
+            let mut canvas = Canvas::new();
+            for y in 270..2203 {
+                let step = ((y - 270) * steps / (2203 - 270)) as u8;
+                canvas.fill(0, y, 1080, y + 1, [WALL[0], WALL[1], WALL[2] - step]);
+            }
+            canvas.bubble(114, 600, 700, 2, WHITE);
+            Layout::of(&canvas.0, METRICS, None)
+        };
+        // Far enough that rows would be taken for something drawn: not plain.
+        assert!(graded(30).plain < 0.9);
+        assert!(graded(16).plain < 0.9);
+        // So slightly that every row is still the background (the default light
+        // background of LINE drifts like that): read as plain, and the bubble is found.
+        let slight = graded(6);
+        assert!(slight.plain >= 0.9);
+        assert_eq!(slight.found.len(), 1, "{:#?}", slight.found);
+        // A bar of another colour across the list is no gradient.
+        let mut canvas = Canvas::new();
+        canvas.fill(0, 900, 1080, 960, [150, 180, 200]);
+        canvas.bubble(114, 600, 700, 2, WHITE);
+        assert!(Layout::of(&canvas.0, METRICS, None).plain >= 0.9);
+    }
+
+    #[test]
     fn a_label_as_dark_as_the_wallpaper_is_found_by_its_words() {
         let dark = [26, 26, 26];
         let mut canvas = Canvas::new();
@@ -4220,6 +4306,38 @@ mod tests {
         assert!(!stickers[0].parts[0].loose, "{:#?}", stickers[0]);
         assert!(stickers[0].avatar);
         assert_eq!(stickers[0].sender.map(|name| name.y0), Some(615));
+    }
+
+    #[test]
+    fn a_round_button_beside_a_sticker_is_no_label() {
+        let mut canvas = Canvas::new();
+        drawing(&mut canvas, 150, 600, 450, 860);
+        canvas.fill(480, 850, 560, 870, BLACK);
+        // The button to keep the sticker, in the middle of the screen as a label would be,
+        // but as high as it is wide; and a day under it, which is a label.
+        canvas.fill(498, 690, 582, 774, WHITE);
+        canvas.fill(520, 712, 560, 752, BLACK);
+        canvas.fill(440, 950, 640, 1016, WHITE);
+        canvas.fill(470, 968, 610, 998, BLACK);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        let labels: Vec<Rect> = layout
+            .found
+            .iter()
+            .filter_map(|one| match one {
+                Found::Label { frame, .. } => Some(*frame),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labels.len(), 1, "{:#?}", layout.found);
+        assert_eq!(labels[0].y0, 950);
+        assert!(
+            layout
+                .found
+                .iter()
+                .all(|one| !matches!(one, Found::Unread { .. })),
+            "{:#?}",
+            layout.found
+        );
     }
 
     #[test]

@@ -666,6 +666,25 @@ pub struct Transcript {
 
 pub const FORMAT: &str = "aletsch-transcript/1";
 
+/// How many messages stand before the first day divider: they have no date.
+fn undated(entries: &[Entry]) -> usize {
+    entries
+        .iter()
+        .take_while(|entry| {
+            !matches!(
+                entry,
+                Entry::Item(Item::Date(_) | Item::DayWithoutYear { .. })
+            )
+        })
+        .filter(|entry| {
+            matches!(
+                entry,
+                Entry::Item(Item::Message { .. } | Item::Untimed { .. })
+            )
+        })
+        .count()
+}
+
 /// Turn the gathered rows into lines. Rows before the first day divider have no date and are
 /// left out; with `since`, so are earlier days. `title` names the sender where a chat between
 /// two people does not.
@@ -1199,9 +1218,21 @@ impl<'a> Reader<'a> {
             }
         }
 
-        let gaps = strip.gaps + self.screen.lost();
+        let mut gaps = strip.gaps + self.screen.lost();
         let read = strip.rows.len();
-        let lines = to_lines(strip.oldest_first(), self.options.since, self.today, &title);
+        let entries = strip.oldest_first();
+        // A chat begins with the divider of its first day. Where it was read to its
+        // beginning and messages stand over the first divider that was seen (it may lie
+        // under an announcement pinned over the list, in pictures), they have no day and
+        // cannot be written: that is a place where the chat is not whole.
+        let undated = undated(&entries);
+        if reached_start && undated > 0 {
+            gaps += 1;
+            if trace {
+                eprintln!("{undated} messages stand over the first day and are left out");
+            }
+        }
+        let lines = to_lines(entries, self.options.since, self.today, &title);
         // A message is written under its day, and the day is told by the divider over it.
         // Pictures in which no divider was made out leave every message without one: that
         // is said as what it is.
@@ -1580,6 +1611,26 @@ mod tests {
                 (4, "00:00", None, unread),
             ]
         );
+    }
+
+    #[test]
+    fn messages_over_the_first_day_are_counted() {
+        let day = Entry::Item(Item::Date(NaiveDate::from_ymd_opt(2026, 3, 1).unwrap()));
+        let said = || {
+            Entry::Item(Item::Message {
+                sender: Sender::Me,
+                text: "one".into(),
+                time: chrono::NaiveTime::from_hms_opt(9, 30, 0).unwrap(),
+            })
+        };
+        let untimed = Entry::Item(Item::Untimed {
+            sender: Sender::Me,
+            text: "two".into(),
+        });
+        let notice = Entry::Item(Item::Notice("somebody joined".into()));
+        assert_eq!(undated(&[day.clone(), said(), said()]), 0);
+        assert_eq!(undated(&[notice.clone(), day.clone(), said()]), 0);
+        assert_eq!(undated(&[said(), notice, untimed, day, said()]), 2);
     }
 
     #[test]

@@ -63,13 +63,20 @@ This way of reading is young, and its text comes from recognition alone, with no
 source to check it against (no `seen` in the JSON). What it cannot do yet:
 
 * **Only chats on a background of one colour are read.** Where the background of a chat
-  has a pattern or a photo (an OpenChat shows the cover its admin chose by default), aletsch
+  has a pattern, a photo or a gradient (an OpenChat shows the cover its admin chose by default), aletsch
   says so within the first looks and stops, rather than read it badly. There are two ways
   out: set a plain colour as the background of that chat in LINE (in the chat's own
   settings; this changes what your device shows and nothing for anybody else, and aletsch
   never changes it for you), or use `--source tree`. How it is judged: the left edge of the
-  list is not of one colour, or something stays where it is twice in a row while the list
-  moves. Measured on the screens collected from a phone and an emulator: all 21 chats with
+  list is not of one colour (a gradient counts: a stretch of rows at the edge leaves the
+  commonest colour step by step and gets further from it than what is still taken for
+  background. One so slight that every row stays within that is read as plain; the default
+  background of LINE's light theme is like that, and is read right on the emulator), or something stays where it is
+  twice in a row while the list moves. A gradient has a unit test only: no collected screen
+  has one. Measured again on 30 more chats collected from the same phone (up to 8 screens
+  each): all 6 with a picture in the background were told by the second look, and none of
+  23 plain ones was taken for one (1 more has a single screen and cannot be judged); that
+  set has no gradient, and its plain ones are all the default colour of the dark theme. Measured on the screens collected from a phone and an emulator: all 21 chats with
   a picture in the background were told within the first three looks, and none of 16 chats
   on a plain background was taken for one. The plain backgrounds measured are the default
   ones of the dark and the light theme; other plain colours a user may pick have unit tests
@@ -91,9 +98,13 @@ source to check it against (no `seen` in the JSON). What it cannot do yet:
   time is not found is kept; see below for the time it takes.
 * Where an announcement lies over the top of the list, the day LINE lets float there while
   the list moves is the day of what is under the announcement, and is not taken for a day
-  divider (it used to give a whole day of messages the date before). Not verified yet: at
-  the very start of such a chat, if the first divider is under the announcement, the oldest
-  messages may have no day and are then not written.
+  divider (it used to give a whole day of messages the date before). At the very
+  start of such a chat: three plain chats with an announcement were read on an emulator
+  (13, 54 and 102 messages), all to their beginning, with the first day's messages under
+  their day; the same looks read again with the version before lose the first 7 and the
+  first 1 message of two of them. Where at the beginning messages still stand over the
+  first divider that was read (the divider lay under the announcement and was not seen),
+  they have no day and cannot be written: that is counted in `gaps`, not passed over.
 * A message that no look shows as a whole (cut by the top or the bottom of the list or by
   an announcement over it: a long text with a preview card, or a message higher than the
   list) is put together from what each look shows of it, by how far the pictures say the
@@ -118,6 +129,11 @@ source to check it against (no `seen` in the JSON). What it cannot do yet:
   and what it answers as a line of its own.
 * A text and the preview card of the address in it, right under it, are one message; only
   the text is kept.
+* The round button beside a photo or a sticker (pass it on, keep it), where it happens to
+  stand in the middle of the screen, used to be written as a notice, and made the photo or
+  sticker beside it count as that line read again, so that it was lost; it is now told by
+  its size and shape and left out. In one chat on the emulator the 2 stickers lost that way
+  are back.
 * Where reading stops before a day divider was seen, the messages older than the oldest
   divider have no day and are not written; a chat in which no divider was read at all is reported as not read.
 * Dark mode: bubbles are not found by fixed colours, and days and notices on a ground as dark
