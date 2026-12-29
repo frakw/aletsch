@@ -134,6 +134,22 @@ aletsch --source picture --ocr http://host:port background 7   # 只換背景：
 
 LINE 的聊天清單上方有「全部／好友／群組／社群／官方帳號」的分頁。`--chat-kind` 會在開始讀之前逐一切到每個分頁，看目前開著的聊天列在哪一個底下，把種類寫進報告與 JSON（`kind`：`friend`、`group`、`community`、`official`），最後切回「全部」。`--no-official` 則是遇到官方帳號就不讀（判斷不出種類時也不讀，並說明）。`aletsch kinds` 只數每一種有幾個聊天（加 `--titles` 列出名稱）。這些都要靠 LINE 視窗自己說的內容，所以只能配 `--source tree`；只看畫面的模式不提供。
 
+### Mac：只看 LINE 視窗的畫面（`--source picture`，尚未在 LINE 上實跑）
+
+Mac 上也接上了同一種讀法：
+
+```
+aletsch --source picture --ocr http://host:port
+```
+
+**這條路還沒有在實際的 LINE for Mac 上跑過**，只確認過：視窗找得到、拍得到（在別的 App 的視窗上試過），程式能編譯、測試通過；版面是用先前從 LINE for Mac 存下來的一列一列訊息畫面拼起來驗證的，不是完整的視窗。在讀得進去的 36 張拼出來的畫面上：95 則文字訊息有 93 則讀得懂（其餘 2 則是回覆與單一個字的訊息），20 個日期都認成日期，21 則照片或卡片都認成一則訊息，畫面上有顯示的時間 75 個讀對 73 個；另有 12 張被當成不是單色背景而拒讀（重讀時只有三四張畫面可比，判斷較嚴，實際執行時是否如此還不知道）。請當成實驗性功能，Mac 上要可靠的備份請用預設的 `--source tree`。
+
+* 視窗是向系統的視窗管理員問來的，畫面用 `screencapture` 只拍 LINE 那一個視窗；不問輔助使用介面，所以讀的時候不需要「輔助使用」的讀取權，但需要 **「螢幕與系統錄音」** 權限（拍畫面），以及 **「輔助使用」** 權限（送出滾輪事件）。兩者都在「系統設定 → 隱私權與安全性」裡，給執行 aletsch 的那個程式（例如終端機）。
+* 捲動：滾輪事件會標明發生在訊息清單中間，滑鼠游標不動；每轉一下就從畫面量一次捲了多遠，和 Windows 一樣。LINE 會被帶到最前面，讀完把原本在前面的 App 帶回來。
+* 版面尺寸沿用 Windows 上量的（兩邊是同一套介面），依視窗畫面的實際倍率（Retina 是 2 倍）換算；深色主題。視窗標題列下方那條線、聊天標題的高度在 Mac 上是否相同，還沒有對照過完整的視窗畫面。
+* 只讀單色背景；`--plain-background`、`background`、`kinds`、`--kind` 目前只有 Windows 有。
+* 其餘限制與 Windows 相同（見上）。
+
 ## 下載
 
 編譯好的程式在 [Releases](https://github.com/frakw/aletsch/releases)：
@@ -153,6 +169,7 @@ aletsch --android            # 用 adb 連著的 Android 裝置上 LINE 顯示�
 aletsch --ocr off            # 只用畫面樹，不截圖
 aletsch --ocr http://host:port   # 截圖交給辨識服務
 aletsch --android --source picture --ocr http://host:port   # Android：只看截圖，不用畫面樹
+aletsch --source picture --ocr http://host:port             # Windows、Mac（實驗）：只看 LINE 視窗的畫面
 ```
 
 按 Ctrl-C 會停止並保留已讀到的部分。

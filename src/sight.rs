@@ -1546,7 +1546,9 @@ impl Layout {
                 || (frame.x0 + px(m.tail)).abs_diff(left_edge) <= px(m.within)
             {
                 Some(Side::Left)
-            } else if frame.x1.abs_diff(right_edge) <= px(m.within) {
+            } else if frame.x1.abs_diff(right_edge) <= px(m.within)
+                || frame.x1.saturating_sub(px(m.tail)).abs_diff(right_edge) <= px(m.within)
+            {
                 Some(Side::Right)
             } else {
                 None

@@ -439,6 +439,22 @@ mod tests {
     }
 
     #[test]
+    fn ones_own_bubble_with_a_tip_towards_the_edge_is_ones_own() {
+        let mut window = Window::new();
+        // The first bubble of one's own run: its tip reaches further right than a bubble
+        // without one ends (as LINE for Mac draws it).
+        window.bubble(511, 230, 711, 262, MINE);
+        window.fill(365 + 711, 232, 365 + 719, 238, MINE);
+        window.words(459, 249, 504, 259);
+
+        let (_, layout) = window.layout();
+        let found = messages(&layout);
+        assert_eq!(found.len(), 1, "{:#?}", layout.found);
+        assert_eq!(found[0].side, Side::Right);
+        assert!(found[0].parts.iter().any(|part| part.text));
+    }
+
+    #[test]
     fn the_button_to_the_newest_message_is_told_by_its_face() {
         let mut window = Window::new();
         window.bubble(511, 590, 711, 622, MINE);

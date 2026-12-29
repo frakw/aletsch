@@ -310,6 +310,43 @@ cannot be told, and says so). `aletsch kinds` counts the chats of each kind (`--
 lists them). All of this goes by what LINE's window tells of itself, so it works with
 `--source tree` only, not from pictures alone.
 
+### Mac: from pictures of LINE's window alone (`--source picture`, not yet run on a LINE)
+
+The same way of reading is wired up on a Mac:
+
+```
+aletsch --source picture --ocr http://host:port
+```
+
+**It has not been run on a real LINE for Mac yet.** What was checked: the window is found
+and pictured (tried on another app's window), the program builds and its tests pass, and the
+layout was verified on rows of messages kept earlier from LINE for Mac, put together into
+pictures — not on whole windows. On the 36 such pictures that were read: 93 of 95 text
+messages can be followed (the other two are an answer and a message of one character), all
+20 days are told as days, all 21 photos and cards as a message, and 73 of the 75 times shown
+are right; 12 more pictures were refused as not plain (a replay has three or four pictures
+to judge by and is judged strictly; whether a real run does the same is not known). Take it
+as experimental; for a backup to rely on, use the
+default `--source tree` on a Mac.
+
+* The window is asked of the system's window server and pictured alone with `screencapture`.
+  The accessibility interface is not asked what the window shows. The program that runs
+  aletsch (a terminal, say) needs **Screen & System Audio Recording** (for the pictures) and
+  **Accessibility** (for sending wheel events), both under System Settings → Privacy &
+  Security.
+* Moving the list: wheel events that tell where they happen, in the middle of the message
+  list, so the pointer stays where it is; every turn is measured on the pictures, as on
+  Windows. LINE is brought to the front for the reading and the app that was in front is
+  brought back after it.
+* The lengths of the layout are those measured on Windows (the two apps share their
+  interface), scaled by how many points the picture has for a unit of the screen (two on a
+  Retina display); dark theme. Whether the line under the window's title and the height of
+  the chat's header are the same on a Mac was not yet laid against a picture of a whole
+  window.
+* Plain backgrounds only; `--plain-background`, `background`, `kinds` and `--kind` exist on
+  Windows only so far.
+* The other limits are those of Windows (above).
+
 ## Download
 
 Built programs are under [Releases](https://github.com/frakw/aletsch/releases):
@@ -335,6 +372,7 @@ aletsch --android            # the chat LINE shows on the Android device connect
 aletsch --ocr off            # the app's description only, no pictures
 aletsch --ocr http://host:port   # pictures read by a recognition service
 aletsch --android --source picture --ocr http://host:port   # Android: pictures alone, no layout tree
+aletsch --source picture --ocr http://host:port             # Windows, Mac (experimental): pictures of LINE's window alone
 ```
 
 Ctrl-C ends the run and keeps what was read.
