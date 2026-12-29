@@ -101,9 +101,12 @@ source to check it against (no `seen` in the JSON). What it cannot do yet:
 * Dark mode: bubbles are not found by fixed colours, and days and notices on a ground as dark
   as the background are found by their words. The looks kept from reading five chats on plain
   backgrounds on a phone in dark mode were read again and compared with `--source tree`: of
-  534 messages both read, 1 had another time, none another day and 5 another sender; 89 to
-  99 % of the characters of the texts were the same, and of 74 photos and stickers 35 were
-  told as something else (mostly as text).
+  537 messages both read, 1 had another time, none another day and 2 another sender; 89 to
+  99 % of the characters of the texts were the same. Of 77 photos, videos and stickers 16
+  were told as something else (5 photos or videos as text, 4 stickers as text or as a photo,
+  1 photo as a sticker; the other 6 are ones the tree itself can only call "photo, sticker
+  or file"). A message that
+  is a file is read as the words on its card, not written as `[檔案]`.
 * With a font size in LINE other than the default, how far lines are apart is measured on
   the screen, but times and names are still looked for where the default size puts them.
 * Photos, stickers, videos and files are told apart by their shape only, and not well; some

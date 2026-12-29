@@ -1126,11 +1126,42 @@ impl Layout {
             match side_of(&frame) {
                 Some(side) if frame.width() >= px(70.0) && ground == Ground::Field => {
                     rest.clear(around(&frame));
+                    // A photo LINE no longer has is a field of one colour with a small sign
+                    // in its middle. Text begins beside the edge of its bubble; one small
+                    // thing drawn far from every edge of a large field is no text.
+                    let far = px(60.0);
+                    let mut sign: Option<Rect> = None;
+                    if frame.width().min(frame.height()) >= px(180.0) {
+                        let inset = px(12.0);
+                        for y in (frame.y0 + inset..frame.y1.saturating_sub(inset)).step_by(2) {
+                            for x in (frame.x0 + inset..frame.x1.saturating_sub(inset)).step_by(2) {
+                                if !near(pixel(picture, x, y), fill, 24) {
+                                    let seen = sign.get_or_insert(Rect {
+                                        x0: x,
+                                        y0: y,
+                                        x1: x + 1,
+                                        y1: y + 1,
+                                    });
+                                    seen.x0 = seen.x0.min(x);
+                                    seen.x1 = seen.x1.max(x + 1);
+                                    seen.y0 = seen.y0.min(y);
+                                    seen.y1 = seen.y1.max(y + 1);
+                                }
+                            }
+                        }
+                    }
+                    let gone = sign.is_some_and(|sign| {
+                        sign.width().max(sign.height()) <= px(80.0)
+                            && sign.x0 >= frame.x0 + far
+                            && sign.x1 + far <= frame.x1
+                            && sign.y0 >= frame.y0 + far
+                            && sign.y1 + far <= frame.y1
+                    });
                     parts.push((
                         side,
                         Part {
                             frame,
-                            text: true,
+                            text: !gone,
                             fill,
                             text_from,
                             under: false,
@@ -1200,7 +1231,10 @@ impl Layout {
             if y1 - y0 < px(80.0) {
                 continue;
             }
-            let across = runs((beside..width).map(|x| rest.column_any(x, y0, y1)), px(8.0));
+            let mut across = runs((beside..width).map(|x| rest.column_any(x, y0, y1)), px(8.0));
+            // The bar alone, with nothing of the chat reaching it, is nothing of these rows:
+            // taken for their right end, it hid a sticker standing free beside it.
+            across.retain(|(a, b)| a + beside < clear_of_bar || b - a > px(14.0));
             let Some((first, last)) = across.first().zip(across.last()) else {
                 continue;
             };
@@ -3399,6 +3433,31 @@ mod tests {
     }
 
     #[test]
+    fn the_bar_at_the_edge_does_not_hide_a_sticker_beside_it() {
+        let mut canvas = Canvas::new();
+        drawing(&mut canvas, 150, 600, 450, 860);
+        canvas.fill(480, 850, 560, 870, BLACK);
+        // The bar that shows how far the list is scrolled, while it is still there.
+        canvas.fill(1053, 500, 1062, 900, [120, 120, 120]);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        let stickers = layout
+            .found
+            .iter()
+            .filter(|one| {
+                matches!(one, Found::Message(message)
+                    if message.parts[0].loose && !message.parts[0].text)
+            })
+            .count();
+        assert_eq!(stickers, 1, "{:#?}", layout.found);
+        assert!(
+            !layout
+                .found
+                .iter()
+                .any(|one| matches!(one, Found::Unread { .. }))
+        );
+    }
+
+    #[test]
     fn a_text_without_a_time_and_the_card_under_it_are_one_message() {
         let mut canvas = Canvas::new();
         // An address, and under it what lies behind it; the time stands beside the card.
@@ -3485,6 +3544,29 @@ mod tests {
             Layout::of(&canvas.0, METRICS, None)
         };
         assert!(!stays(&look(500).strays, &look(900).strays));
+    }
+
+    #[test]
+    fn a_photo_that_is_gone_is_a_photo_and_no_text() {
+        let mut canvas = Canvas::new();
+        // The field LINE draws for a photo it no longer has, with its sign in the middle.
+        canvas.fill(114, 500, 424, 810, WHITE);
+        canvas.fill(249, 635, 289, 675, BLACK);
+        canvas.fill(441, 774, 527, 794, BLACK);
+        // A text of one sign is still a text.
+        canvas.bubble(114, 900, 214, 1, WHITE);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        let parts: Vec<&Part> = layout
+            .found
+            .iter()
+            .filter_map(|one| match one {
+                Found::Message(message) => Some(&message.parts[0]),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(parts.len(), 2, "{:#?}", layout.found);
+        assert!(!parts[0].text && parts[0].solid >= 0.9 && !parts[0].loose);
+        assert!(parts[1].text);
     }
 
     #[test]
