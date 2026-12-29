@@ -120,6 +120,20 @@ impl Replay {
     }
 }
 
+/// Where the chat is in a picture that is the chat already, cut out of its window when it
+/// was kept (`ALETSCH_SIGHT_KEEP`): `ALETSCH_REPLAY_DESK` tells the row of the line the
+/// header hangs under and the row the list ends at, as `45:659`.
+fn cut_before(picture: &Picture) -> Option<Desk> {
+    let told = std::env::var("ALETSCH_REPLAY_DESK").ok()?;
+    let (line, bottom) = told.trim().split_once(':')?;
+    let (line, bottom) = (line.parse().ok()?, bottom.parse().ok()?);
+    (line < bottom && bottom <= picture.height as usize).then_some(Desk {
+        left: 0,
+        line,
+        bottom,
+    })
+}
+
 impl Glass for Replay {
     fn today(&self) -> NaiveDate {
         self.today
@@ -131,7 +145,7 @@ impl Glass for Replay {
         match self.kind {
             Kind::Phone(_) => Ok(whole),
             Kind::Desk(_) => {
-                self.desk = Desk::of(&whole);
+                self.desk = Desk::of(&whole).or_else(|| cut_before(&whole));
                 self.shows = self.desk.is_some();
                 Ok(match &self.desk {
                     Some(desk) => desk.cut(&whole),
@@ -232,7 +246,7 @@ pub fn turn_wheel(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Found, Layout, Side};
+    use super::super::{Found, Layout, NotPlain, Side};
     use super::*;
 
     const OWN: Colour = [45, 46, 48];
@@ -486,9 +500,30 @@ mod tests {
 
     /// Ten pictures of a chat whose list moves, kept in files, and what reading it says.
     fn read_kept(name: &str, pictured: bool, fades: bool) -> Result<()> {
-        use crate::ui::{Role, Screen};
         let folder = std::env::temp_dir().join(format!("aletsch-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&folder)?;
+        let files = kept(&folder, pictured, fades)?;
+        let today = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        let outcome = judged(Replay::new(files, Kind::Desk(1.0), today));
+        let _ = std::fs::remove_dir_all(&folder);
+        outcome
+    }
+
+    /// What judging the chat a glass shows comes to.
+    fn judged<G: Glass>(glass: G) -> Result<()> {
+        use crate::ui::{Role, Screen};
+        let mut sight = super::super::Sight::new(glass, Box::new(Blind));
+        let window = sight.read()?;
+        let list = window
+            .walk()
+            .into_iter()
+            .find(|node| node.role == Role::List)
+            .context("no list")?
+            .frame;
+        sight.rows_in_view(list).map(|_| ())
+    }
+
+    fn kept(folder: &std::path::Path, pictured: bool, fades: bool) -> Result<Vec<PathBuf>> {
+        std::fs::create_dir_all(folder)?;
         let mut files = Vec::new();
         for shot in 0..10usize {
             let mut window = Window::new();
@@ -527,33 +562,144 @@ mod tests {
             )?;
             files.push(file);
         }
+        Ok(files)
+    }
+
+    /// A chat on a wallpaper with a picture that can be given one colour: the same chat
+    /// kept both ways, and how often a colour was asked for.
+    struct Settable {
+        pictured: Replay,
+        plain: Replay,
+        /// Whether giving a colour works; `None`: it was not asked for.
+        can: Option<bool>,
+        asked: usize,
+    }
+
+    impl Settable {
+        fn now(&mut self) -> &mut Replay {
+            if self.asked > 0 && self.can == Some(true) {
+                &mut self.plain
+            } else {
+                &mut self.pictured
+            }
+        }
+    }
+
+    impl Glass for Settable {
+        fn today(&self) -> NaiveDate {
+            self.pictured.today()
+        }
+
+        fn picture(&mut self) -> Result<Picture> {
+            self.now().picture()
+        }
+
+        fn shows_chat(&mut self) -> bool {
+            self.now().shows_chat()
+        }
+
+        fn measures(&mut self, picture: &Picture) -> Measures {
+            self.now().measures(picture)
+        }
+
+        fn tap(&mut self, x: f64, y: f64) -> Result<()> {
+            self.now().tap(x, y)
+        }
+
+        fn scroll(&mut self, list: Frame, distance: f64) -> Result<bool> {
+            self.now().scroll(list, distance)
+        }
+
+        fn rewind(&mut self, list: Frame, moves: usize) -> Result<()> {
+            self.now().rewind(list, moves)
+        }
+
+        fn make_plain(&mut self, _reader: &mut dyn crate::ocr::Recognizer) -> Result<bool> {
+            self.asked += 1;
+            match self.can {
+                None => Ok(false),
+                Some(true) => Ok(true),
+                Some(false) => anyhow::bail!("the chat's menu did not open: nothing was changed"),
+            }
+        }
+
+        fn describe(&self) -> String {
+            "a chat that can be given a colour".to_string()
+        }
+    }
+
+    fn settable(name: &str, can: Option<bool>) -> (Result<()>, usize) {
+        let folder = std::env::temp_dir().join(format!("aletsch-{}-{name}", std::process::id()));
         let today = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
-        let mut sight =
-            super::super::Sight::new(Replay::new(files, Kind::Desk(1.0), today), Box::new(Blind));
-        let outcome = (|| {
-            let window = sight.read()?;
-            let list = window
-                .walk()
-                .into_iter()
-                .find(|node| node.role == Role::List)
-                .context("no list")?
-                .frame;
-            sight.rows_in_view(list).map(|_| ())
+        let both = (|| {
+            Ok::<_, anyhow::Error>((
+                kept(&folder.join("pictured"), true, false)?,
+                kept(&folder.join("plain"), false, false)?,
+            ))
         })();
+        let outcome = both.map(|(pictured, plain)| {
+            let mut sight = super::super::Sight::new(
+                Settable {
+                    pictured: Replay::new(pictured, Kind::Desk(1.0), today),
+                    plain: Replay::new(plain, Kind::Desk(1.0), today),
+                    can,
+                    asked: 0,
+                },
+                Box::new(Blind),
+            );
+            let outcome = (|| {
+                use crate::ui::{Role, Screen};
+                let window = sight.read()?;
+                let list = window
+                    .walk()
+                    .into_iter()
+                    .find(|node| node.role == Role::List)
+                    .context("no list")?
+                    .frame;
+                sight.rows_in_view(list).map(|_| ())
+            })();
+            (outcome, sight.glass().asked)
+        });
         let _ = std::fs::remove_dir_all(&folder);
-        outcome
+        match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => (Err(error), 0),
+        }
+    }
+
+    #[test]
+    fn a_chat_given_one_colour_where_that_was_asked_for_is_read() {
+        let (outcome, asked) = settable("set", Some(true));
+        outcome.unwrap();
+        assert_eq!(asked, 1);
+    }
+
+    #[test]
+    fn a_chat_that_could_not_be_given_a_colour_is_left_out_with_the_reason() {
+        let (outcome, asked) = settable("unset", Some(false));
+        let said = format!("{:#}", outcome.unwrap_err());
+        assert!(said.contains("nothing was changed"), "{said}");
+        assert_eq!(asked, 1);
+    }
+
+    #[test]
+    fn without_asking_for_it_no_colour_is_given_and_the_chat_is_refused() {
+        let (outcome, asked) = settable("refused", None);
+        let refused = outcome.unwrap_err();
+        assert!(refused.downcast_ref::<NotPlain>().is_some(), "{refused}");
+        assert_eq!(asked, 1);
     }
 
     #[test]
     fn a_chat_on_a_wallpaper_with_a_picture_is_not_read_on_a_computer() {
-        let said = read_kept("pictured", true, false).unwrap_err().to_string();
-        assert!(said.contains("one colour only"), "{said}");
+        let refused = read_kept("pictured", true, false).unwrap_err();
+        assert!(refused.downcast_ref::<NotPlain>().is_some(), "{refused}");
     }
 
     #[test]
     fn a_chat_on_a_wallpaper_that_fades_from_one_colour_to_another_is_not_read_either() {
-        let said = read_kept("fades", false, true).unwrap_err().to_string();
-        assert!(said.contains("one colour only"), "{said}");
+        let refused = read_kept("fades", false, true).unwrap_err();
+        assert!(refused.downcast_ref::<NotPlain>().is_some(), "{refused}");
     }
 
     #[test]

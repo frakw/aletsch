@@ -12,9 +12,9 @@ use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
-    DeleteDC, DeleteObject, GetDC, HALFTONE, ReleaseDC, SRCCOPY, SelectObject, SetStretchBltMode,
-    StretchBlt,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HALFTONE, ReleaseDC, SRCCOPY, SelectObject,
+    SetStretchBltMode, StretchBlt,
 };
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
 use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
@@ -156,7 +156,85 @@ pub(crate) fn picture_at(window: HWND, scale: i32) -> Result<Picture> {
     }
 }
 
+/// A part of the screen as it is shown right now, with whatever lies in front there: for
+/// a window that gives no picture of itself (a menu).
+pub(crate) fn screen_at(place: RECT) -> Result<Picture> {
+    let (width, height) = (place.right - place.left, place.bottom - place.top);
+    if width <= 0 || height <= 0 {
+        bail!("that part of the screen has no size");
+    }
+    // SAFETY: as in `picture_at`.
+    unsafe {
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let layout = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let bitmap = CreateDIBSection(Some(screen), &layout, DIB_RGB_COLORS, &mut bits, None, 0);
+        let taken = match &bitmap {
+            Ok(bitmap) if !bits.is_null() => {
+                let before = SelectObject(memory, (*bitmap).into());
+                let copied = BitBlt(
+                    memory,
+                    0,
+                    0,
+                    width,
+                    height,
+                    Some(screen),
+                    place.left,
+                    place.top,
+                    SRCCOPY,
+                )
+                .is_ok();
+                let points = std::slice::from_raw_parts(
+                    bits.cast::<u8>(),
+                    width as usize * height as usize * 4,
+                )
+                .to_vec();
+                SelectObject(memory, before);
+                copied.then_some(points)
+            }
+            _ => None,
+        };
+        if let Ok(bitmap) = bitmap {
+            let _ = DeleteObject(bitmap.into());
+        }
+        let _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        Ok(Picture {
+            place,
+            width,
+            height,
+            scale: 1,
+            points: taken.context("the screen gave no picture of itself")?,
+        })
+    }
+}
+
 impl Picture {
+    /// The picture as red, green and blue, dot by dot.
+    pub(crate) fn dots(&self) -> crate::vlm::Picture {
+        let mut pixels = Vec::with_capacity(self.width as usize * self.height as usize * 3);
+        for point in self.points.as_chunks::<4>().0 {
+            pixels.extend([point[2], point[1], point[0]]);
+        }
+        crate::vlm::Picture {
+            width: self.width as u32,
+            height: self.height as u32,
+            pixels,
+        }
+    }
+
     /// A part of the picture as a PNG file, with where it is on the screen.
     pub(crate) fn part(&self, part: Frame) -> Result<crate::ui::Picture> {
         let by = self.scale as f64;

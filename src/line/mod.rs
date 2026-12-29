@@ -690,6 +690,10 @@ pub struct Transcript {
     /// How often the list jumped while it was read, or two looks at the same stretch did
     /// not show the same rows, so that messages may be missing there.
     pub gaps: usize,
+    /// What kind of chat it is (a friend, a group, a community, an official account),
+    /// where that was asked for and LINE told it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<crate::plain::ChatKind>,
     pub lines: Vec<Line>,
 }
 
@@ -1125,6 +1129,7 @@ impl<'a> Reader<'a> {
                 title,
                 reached_start,
                 gaps,
+                kind: None,
                 lines,
             });
         }
@@ -1279,6 +1284,7 @@ impl<'a> Reader<'a> {
             title,
             reached_start,
             gaps,
+            kind: None,
             lines,
         })
     }

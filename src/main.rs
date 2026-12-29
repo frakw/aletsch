@@ -55,13 +55,22 @@ struct Cli {
     /// Show nothing over LINE's window while reading
     #[arg(global = true, long)]
     no_panel: bool,
-    /// With `--android --source picture`: when the background of the chat is not of one
-    /// colour, set it to one of the colours LINE offers, through LINE's own screens, and
-    /// read the chat then. `auto` (the first colour LINE offers) or its number, counted
-    /// from 1. LINE keeps the colour for that chat; aletsch does not put the old
-    /// background back
+    /// With `--source picture`, on an Android device (`--android`) or LINE for Windows:
+    /// when the background of the chat is not of one colour, set it to one of the colours
+    /// LINE offers, through LINE itself, and read the chat then. `auto` or the number of
+    /// the colour, counted from 1, row by row from the left (`auto`: the first colour on
+    /// Android; on Windows the one that suits LINE's theme, of eight). LINE keeps the
+    /// colour for that chat; aletsch does not put the old background back. Experimental,
+    /// not yet run on a real LINE
     #[arg(global = true, long, value_name = "COLOUR", num_args = 0..=1, default_missing_value = "auto")]
     plain_background: Option<String>,
+    /// Tell what kind of chat it is (friend, group, community, official account) and write
+    /// it into the backup: LINE for Windows, `--source tree`
+    #[arg(global = true, long)]
+    kind: bool,
+    /// Do not read the chat if it is an official account: LINE for Windows, `--source tree`
+    #[arg(global = true, long)]
+    no_official: bool,
 }
 
 #[derive(Subcommand)]
@@ -114,15 +123,27 @@ enum Command {
         #[arg(long)]
         today: Option<NaiveDate>,
     },
-    /// Set the background of the chat LINE shows on an Android device (`--android`) to one
-    /// of the colours LINE offers, through LINE's own screens, found by what they tell of
-    /// themselves. Nothing is read. LINE keeps the colour for that chat; the old
-    /// background is not put back
+    /// Set the background of the chat LINE shows to one of the colours LINE offers,
+    /// through LINE itself, and read nothing. On an Android device (`--android`): through
+    /// LINE's screens, found by what they tell of themselves. On LINE for Windows: through
+    /// LINE's window, by what it tells of itself (`--source tree`) or by pictures of it
+    /// alone (`--source picture`, with `--ocr`). LINE keeps the colour for that chat; the
+    /// old background is not put back. Experimental, not yet run on a real LINE
     Background {
-        /// `auto` (the first colour LINE offers) or its number, counted from 1, row by row
-        /// from the left
+        /// `auto` or the number of the colour, counted from 1, row by row from the left
+        /// (`auto`: the first colour on Android; on Windows the one that suits LINE's
+        /// theme, of eight)
         #[arg(default_value = "auto")]
         colour: String,
+    },
+    /// Count the chats of LINE for Windows by kind (friends, groups, communities, official
+    /// accounts), as the tabs over LINE's chat list sort them, and tell the kind of the
+    /// open chat
+    #[cfg(windows)]
+    Kinds {
+        /// Also list the titles of the chats of each kind
+        #[arg(long)]
+        titles: bool,
     },
     /// Save pictures of LINE's window with what the window tells of itself, chat by chat and
     /// going back in each: what the layout of LINE for Windows is measured on
@@ -174,8 +195,15 @@ fn listen_for_interrupt() {
     let _ = unsafe { SetConsoleCtrlHandler(Some(interrupted), true) };
 }
 
-fn settings(cli: &Cli) -> Settings {
-    Settings {
+fn settings(cli: &Cli) -> Result<Settings> {
+    Ok(Settings {
+        plain_background: cli
+            .plain_background
+            .as_deref()
+            .map(str::parse)
+            .transpose()?,
+        kind: cli.kind,
+        no_official: cli.no_official,
         android: cli.android.clone(),
         out: cli.out.clone(),
         since: cli.since,
@@ -184,21 +212,14 @@ fn settings(cli: &Cli) -> Settings {
         languages: cli.languages.clone(),
         minutes: cli.minutes,
         source: cli.source.clone(),
-        plain_background: cli
-            .plain_background
-            .as_deref()
-            .and_then(|colour| colour.parse().ok()),
-    }
+    })
 }
 
 /// See [`Command::Background`].
 fn background(cli: &Cli, colour: &str) -> Result<()> {
     let colour: aletsch::android_plain::Colour = colour.parse()?;
     let Some(serial) = &cli.android else {
-        anyhow::bail!(
-            "`aletsch background` sets the background of the chat LINE shows on an Android \
-             device: give `--android`"
-        );
+        return background_on_desk(cli, colour);
     };
     let serial = (!serial.is_empty()).then(|| serial.clone());
     let mut phone = aletsch::android::AndroidLine::connect(serial)?;
@@ -215,7 +236,7 @@ fn run(cli: Cli) -> Result<()> {
     listen_for_interrupt();
     let chinese = chinese();
     let with_panel = !cli.no_panel && cli.android.is_none();
-    let mut job = Job::start(settings(&cli));
+    let mut job = Job::start(settings(&cli)?);
     #[cfg(target_os = "macos")]
     let mut panel = with_panel.then(aletsch::macpanel::Panel::new).flatten();
     #[cfg(target_os = "macos")]
@@ -577,6 +598,96 @@ fn collect(
     Ok(())
 }
 
+/// See [`Command::Background`]: without a device, the chat LINE shows on this computer.
+#[cfg(not(windows))]
+fn background_on_desk(_cli: &Cli, _colour: aletsch::android_plain::Colour) -> Result<()> {
+    anyhow::bail!(
+        "`aletsch background` sets the background of the chat LINE shows on an Android \
+         device (`--android`) or in LINE for Windows; on this system give `--android`"
+    )
+}
+
+/// See [`Command::Background`]: without a device, the chat LINE for Windows shows.
+#[cfg(windows)]
+fn background_on_desk(cli: &Cli, colour: aletsch::android_plain::Colour) -> Result<()> {
+    use anyhow::Context;
+    let swatch = aletsch::plain::Swatch::try_from(colour)?;
+    let hex = |[r, g, b]: [u8; 3]| format!("#{r:02x}{g:02x}{b:02x}");
+    let mut line = aletsch::windows::WinLine::connect()?;
+    let (set, how) = match cli.source.trim() {
+        "picture" => {
+            let mut reader = aletsch::job::reader_of_pictures(&cli.ocr, &cli.languages)?.context(
+                "by pictures alone, the words of LINE's menu are read by a recognition \
+                     service: --ocr http://host:port",
+            )?;
+            (
+                line.plain_by_picture(swatch, reader.as_mut())?,
+                "by pictures of LINE's windows",
+            )
+        }
+        _ => (
+            line.plain_by_tree(swatch)?,
+            "by what LINE's windows tell of themselves",
+        ),
+    };
+    if set.had_it {
+        println!(
+            "Colour {} of the eight LINE offers ({}) is this chat's background already: \
+             nothing was pressed ({how})",
+            set.nth,
+            hex(set.colour)
+        );
+    } else {
+        println!(
+            "This chat's background is now colour {} of the eight LINE offers ({}): LINE \
+             shows it as chosen ({how})",
+            set.nth,
+            hex(set.colour)
+        );
+    }
+    std::thread::sleep(Duration::from_millis(600));
+    let (ground, share) = line.ground_of_chat()?;
+    println!(
+        "The chat shows {} on {:.0} % of its list",
+        hex(ground),
+        share * 100.0
+    );
+    Ok(())
+}
+
+/// See [`Command::Kinds`].
+#[cfg(windows)]
+fn kinds(titles: bool) -> Result<()> {
+    use aletsch::line::Window;
+    use aletsch::ui::Screen;
+    let mut line = aletsch::windows::WinLine::connect()?;
+    let root = line.read()?;
+    let open = Window::of(&root).title;
+    drop(root);
+    let found = line.kinds()?;
+    let mut of_open = Vec::new();
+    for (kind, rows) in &found {
+        println!("{}: {} chats", kind.name(false), rows.len());
+        if titles {
+            for row in rows {
+                println!("  {}", aletsch::plain::title_of_row(row));
+            }
+        }
+        if let Some(open) = &open
+            && rows.iter().any(|row| aletsch::plain::is_row_of(row, open))
+        {
+            of_open.push(*kind);
+        }
+    }
+    match (open.is_some(), of_open.as_slice()) {
+        (false, _) => println!("No chat is open"),
+        (true, [one]) => println!("The open chat: {}", one.name(false)),
+        (true, []) => println!("The open chat: under none of the tabs"),
+        (true, _) => println!("The open chat: under more than one tab, a title is there twice"),
+    }
+    Ok(())
+}
+
 fn main() {
     let cli = Cli::parse();
     if let Some(colour) = &cli.plain_background
@@ -613,6 +724,8 @@ fn main() {
             today,
         }) => look(&cli, picture, others, kind, today),
         #[cfg(windows)]
+        Some(Command::Kinds { titles }) => kinds(titles),
+        #[cfg(windows)]
         Some(Command::Collect {
             ref to,
             chats,
@@ -622,20 +735,18 @@ fn main() {
             notches,
         }) => collect(to, chats, skip, screens, unread.as_deref(), notches),
         #[cfg(feature = "gui")]
-        Some(Command::Gui) => {
-            gui::run(settings(&cli));
-            Ok(())
-        }
+        Some(Command::Gui) => settings(&cli).map(gui::run),
         #[cfg(feature = "gui")]
         None if opened_as_app() => {
             // An app has no folder it was started in: the backups go to Documents/aletsch.
-            let mut settings = settings(&cli);
-            if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
-            {
-                settings.out = PathBuf::from(home).join("Documents").join("aletsch");
-            }
-            gui::run(settings);
-            Ok(())
+            settings(&cli).map(|mut settings| {
+                if let Some(home) =
+                    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+                {
+                    settings.out = PathBuf::from(home).join("Documents").join("aletsch");
+                }
+                gui::run(settings);
+            })
         }
         None => run(cli),
     };

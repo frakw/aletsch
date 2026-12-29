@@ -16,6 +16,7 @@ pub mod control;
 pub mod job;
 pub mod line;
 pub mod ocr;
+pub mod plain;
 pub mod sight;
 pub mod ui;
 pub mod vlm;

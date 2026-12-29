@@ -2320,6 +2320,11 @@ impl Layout {
                         let under = model.and_then(|model| model.at(x, y)).unwrap_or(wall);
                         let under = ground.unwrap_or(under);
                         let c = pixel(picture, x, y);
+                        // The field of a label that is only a little off the wallpaper is
+                        // drawn too, as far as this can tell: it is not its words.
+                        if ground.is_some() && near(c, under, 8) {
+                            continue;
+                        }
                         all += 1;
                         if (0..3).all(|k| c[k] as usize + 4 >= under[k] as usize)
                             && (0..3).any(|k| c[k] as usize >= under[k] as usize + m.lighter)
@@ -2329,13 +2334,13 @@ impl Layout {
                         // On a light wallpaper the field of a label is lighter than it and
                         // the words are darker than the field.
                         if (0..3).all(|k| c[k] as usize <= under[k] as usize + 4)
-                            && (0..3).any(|k| c[k] as usize + m.lighter <= under[k] as usize)
+                            && (0..3).any(|k| c[k] as usize + m.lighter / 2 <= under[k] as usize)
                         {
                             dark += 1;
                         }
                     }
                 }
-                light * 10 >= all * 8 || (m.pill && dark * 10 >= all * 8)
+                all > 0 && (light * 10 >= all * 8 || (m.pill && dark * 10 >= all * 8))
             };
             let (low, high) = (width * 12 / 100, width * 88 / 100);
             // On a wallpaper with a picture, what is drawn is told less surely, and a speck
@@ -2819,11 +2824,6 @@ pub fn joined(lines: &[(Rect, String)], wrapped: bool) -> String {
     text
 }
 
-/// What is said of a chat whose wallpaper is not plain, where only plain ones are read.
-const PLAIN_ONLY: &str = "The wallpaper of this chat is a picture or fades from one colour into another, and \
-    pictures of the window are read on a wallpaper of one colour only. Give the chat a plain colour in LINE \
-    (the chat's settings, its background), or read it with `--source tree`.";
-
 /// What is said of a chat whose wallpaper is not plain.
 const PICTURED: &str = "The background of this chat is not of one colour (it has a picture or \
     runs from one colour into another), and reading from pictures needs a background of one \
@@ -2990,6 +2990,13 @@ pub trait Glass {
 
     fn reading_chat(&mut self, _title: &str) {}
 
+    /// Give the chat a background of one colour, where that was asked for and can be done:
+    /// called when the background is found not to be of one colour. Whether it was done;
+    /// the chat is judged again then. An error where it was asked for and failed.
+    fn make_plain(&mut self, _reader: &mut dyn Recognizer) -> Result<bool> {
+        Ok(false)
+    }
+
     fn describe(&self) -> String;
 }
 
@@ -3105,6 +3112,8 @@ pub struct Sight<G: Glass> {
     lost: usize,
     /// What the latest look was taken apart into.
     seen: Option<Layout>,
+    /// Whether this chat was given a background of one colour already, or that was tried.
+    made_plain: bool,
     /// How many looks were taken, and how long taking the pictures and reading them took.
     looks: usize,
     picturing: Duration,
@@ -3112,6 +3121,12 @@ pub struct Sight<G: Glass> {
 }
 
 impl<G: Glass> Sight<G> {
+    /// What shows the chat.
+    #[cfg(test)]
+    pub(crate) fn glass(&self) -> &G {
+        &self.phone
+    }
+
     pub fn new(phone: G, recognizer: Box<dyn Recognizer>) -> Self {
         Self {
             phone,
@@ -3138,6 +3153,7 @@ impl<G: Glass> Sight<G> {
             partials: Vec::new(),
             lost: 0,
             seen: None,
+            made_plain: false,
             looks: 0,
             picturing: Duration::ZERO,
             reading: Duration::ZERO,
@@ -3341,7 +3357,17 @@ impl<G: Glass> Sight<G> {
             }
             if !learns {
                 if !plain {
-                    bail!(PLAIN_ONLY);
+                    // Once, where it was asked for: the chat is given a colour through
+                    // LINE's own window, and judged anew.
+                    if !self.made_plain {
+                        self.made_plain = true;
+                        if self.phone.make_plain(self.recognizer.as_mut())? {
+                            self.latest = None;
+                            self.metrics = None;
+                            return self.judge(list);
+                        }
+                    }
+                    return Err(NotPlain.into());
                 }
                 return Ok(());
             }
@@ -4541,6 +4567,7 @@ impl<G: Glass> Screen for Sight<G> {
 
     fn reading_chat(&mut self, title: &str) {
         self.judged = false;
+        self.made_plain = false;
         self.wallpaper = None;
         self.list_rows = None;
         self.strays.clear();

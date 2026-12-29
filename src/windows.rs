@@ -27,6 +27,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::BSTR;
 
+mod plain;
+pub use plain::Plain;
+
 /// What LINE's main window is called by the program itself.
 const MAIN_WINDOW: &str = "AllInOneWindow";
 /// With `ALETSCH_TRACE` set, the steps are told on the error output, for diagnosis.
@@ -601,6 +604,9 @@ pub struct WinGlass {
     desk: Option<crate::sight::Desk>,
     /// The turn of the wheel, in 120ths of a notch, after which two looks still share rows.
     turn: i32,
+    /// The colour a chat is given whose background is not of one colour, if that was asked
+    /// for.
+    plain: Option<crate::plain::Swatch>,
 }
 
 impl WinGlass {
@@ -610,7 +616,15 @@ impl WinGlass {
             place: Frame::default(),
             desk: None,
             turn: 120,
+            plain: None,
         }
+    }
+
+    /// Give a chat whose background is not of one colour this one of LINE's colours, through
+    /// LINE's own window, before it is read.
+    pub fn making_plain(mut self, swatch: Option<crate::plain::Swatch>) -> Self {
+        self.plain = swatch;
+        self
     }
 
     /// What each row of the list shows, once the list stands still.
@@ -699,6 +713,24 @@ impl crate::sight::Glass for WinGlass {
         )?;
         self.turn = turn;
         Ok(gone != 0.0)
+    }
+
+    fn make_plain(&mut self, reader: &mut dyn crate::ocr::Recognizer) -> Result<bool> {
+        let Some(swatch) = self.plain else {
+            return Ok(false);
+        };
+        let set = self
+            .line
+            .plain_by_picture(swatch, reader)
+            .context("the background of this chat could not be set to one colour")?;
+        let [r, g, b] = set.colour;
+        eprintln!(
+            "aletsch: the background of this chat was set to colour {} of the eight LINE \
+             offers (#{r:02x}{g:02x}{b:02x}): it is kept by LINE for this chat, on this \
+             computer",
+            set.nth
+        );
+        Ok(true)
     }
 
     fn describe(&self) -> String {

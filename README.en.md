@@ -222,8 +222,10 @@ aletsch --source picture --ocr http://host:port
 ```
 
 The lengths of the layout were measured on LINE's dark theme at a display scaling of 100 %.
-It was verified on kept pictures of the window, not yet by reading a chat from start to end
-on a running LINE for Windows. What differs from Android:
+It was verified on kept pictures of the window. On a running LINE for Windows one chat
+was gone through so far: taking the pictures, turning the wheel and judging the background
+worked there, and the pictures kept from that run are read as the app told the chat. What
+differs from Android:
 
 * Only chats on a background of one colour are read. Whether it is one is told by moving the
   chat back ten screens and seeing what stays in its place (a few seconds before each chat),
@@ -243,8 +245,57 @@ on a running LINE for Windows. What differs from Android:
 * A message higher than the list is not read; the list is lower where an announcement or
   an advertisement lies over its top.
 * How far a notch of the wheel moves LINE's list is not fixed, so every turn is measured
-  on pictures. This was not yet run on a real LINE.
+  on pictures.
+* A notice (somebody joined) shows no time on the screen: it is written with the time of
+  the message after it.
 * A light theme and other scalings were not measured.
+
+#### Letting aletsch give a chat a plain background (`--plain-background`, off by default)
+
+A chat on a background with a picture or a gradient is refused. With `--plain-background`,
+aletsch sets the background itself once it has found it not to be of one colour, through
+LINE's own window: the menu button at the right end of the chat's header, "背景設定"
+(background settings), the tab "顏色" (colour), one of the eight colours, close. Then it
+judges the chat again, and reads it only if it is of one colour now.
+
+```
+aletsch --source picture --ocr http://host:port --plain-background
+aletsch --source picture --ocr http://host:port --plain-background 5
+aletsch background            # set it and read nothing: by what LINE's windows tell
+aletsch --source picture --ocr http://host:port background 7   # the same by pictures alone
+```
+
+* The colour: without a number (`auto`), the eighth of LINE's colours (dark) in the dark
+  theme and the fifth (light blue) otherwise; or a number from 1 to 8, the first row from
+  the left, then the second.
+* **LINE keeps this for the chat, and aletsch does not and cannot put the old background
+  back.** An OpenChat no longer follows the cover its admin set. Only your own view on
+  this computer changes; nobody else sees a difference.
+* By pictures alone the pointer is really moved and clicked (LINE's menu takes no click
+  told to its window as a message), so LINE's window has to be in front and free. Before
+  each click it is checked that one of LINE's windows is what lies there; if not, nothing
+  is clicked. The pointer is put back afterwards.
+* Only the menu button, "背景設定", the colour tab, one colour and the button that closes
+  are touched; never the illustrations, the pictures or any other control. Where a step
+  is not found surely, what was opened is closed, nothing is changed, the reason is said,
+  and the chat is not read.
+* Which colour is chosen LINE shows by a green frame only; aletsch takes the colour as
+  set when it sees that frame.
+* The names of the menu item and the tab were seen on LINE in Chinese (Taiwan) only; the
+  English and Japanese ones are guesses (the table at the top of `src/plain.rs`).
+* This was built from what was measured on a real window of LINE; its tests run on
+  made-up windows and pictures.
+
+#### The kind of a chat (`--kind`, `--no-official`, `aletsch kinds`)
+
+Over LINE's chat list are tabs: all, friends, groups, communities (OpenChat), official
+accounts. With `--kind`, each tab is chosen in turn before the chat is read, to see under
+which the open chat is listed; the kind is written into the report and the JSON (`kind`:
+`friend`, `group`, `community`, `official`), and the tab with all chats is chosen again.
+`--no-official` does not read the chat if it is an official account (nor if its kind
+cannot be told, and says so). `aletsch kinds` counts the chats of each kind (`--titles`
+lists them). All of this goes by what LINE's window tells of itself, so it works with
+`--source tree` only, not from pictures alone.
 
 ## Download
 

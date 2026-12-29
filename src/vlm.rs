@@ -125,7 +125,12 @@ impl VisionModel {
             }
             keys.push(Some(key));
         }
-        for group in wanted.chunks(AT_ONCE) {
+        // More at once where each question is slow to arrive (a service far away).
+        let at_once = std::env::var("ALETSCH_OCR_AT_ONCE")
+            .ok()
+            .and_then(|number| number.trim().parse::<usize>().ok())
+            .map_or(AT_ONCE, |number| number.clamp(1, 32));
+        for group in wanted.chunks(at_once) {
             let this = &*self;
             let said: Vec<Result<String>> = std::thread::scope(|scope| {
                 let asked: Vec<_> = group

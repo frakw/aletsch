@@ -28,9 +28,14 @@ pub struct Settings {
     /// What tells the chat on an Android device: `tree` (what the app tells of its screen,
     /// checked by pictures) or `picture` (pictures of the screen alone).
     pub source: String,
-    /// With `--source picture` on an Android device: a chat whose background is not of one
-    /// colour is given this one of LINE's colours through LINE's own screens, then read.
+    /// With `--source picture`: a chat whose background is not of one colour is given this
+    /// one of LINE's colours through LINE itself (the screens of the app on an Android
+    /// device, its window on Windows), then read.
     pub plain_background: Option<crate::android_plain::Colour>,
+    /// Tell what kind of chat it is (LINE for Windows, `--source tree`).
+    pub kind: bool,
+    /// Leave the chat out if it is an official account (implies `kind`).
+    pub no_official: bool,
 }
 
 impl Default for Settings {
@@ -45,6 +50,8 @@ impl Default for Settings {
             minutes: None,
             source: "tree".to_string(),
             plain_background: None,
+            kind: false,
+            no_official: false,
         }
     }
 }
@@ -164,13 +171,18 @@ fn read(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) -> Re
     let Some(colour) = cli.plain_background else {
         return read_once(cli, control, status);
     };
-    let Some(serial) = cli.android.as_ref().filter(|_| by_sight) else {
+    if !by_sight {
         anyhow::bail!(
-            "`--plain-background` gives a chat on an Android device a colour when `--source \
-             picture` finds its background not to be of one colour (`--android --source \
-             picture`). To give the open chat a colour before reading it another way, run \
-             `aletsch --android background`"
+            "`--plain-background` gives a chat a colour when `--source picture` finds its \
+             background not to be of one colour (on an Android device, or in LINE for \
+             Windows). To give the open chat a colour before reading it another way, run \
+             `aletsch background`"
         );
+    }
+    // In LINE's window on this computer the chat is given its colour while it is judged:
+    // see `Glass::make_plain`.
+    let Some(serial) = cli.android.as_ref() else {
+        return read_once(cli, control, status);
     };
     match read_once(cli, Arc::clone(&control), Arc::clone(&status)) {
         // The one place a chat is refused for its background: here it is given a colour,
@@ -204,6 +216,17 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     let no_reader = "`--source picture` reads the chat from pictures of the screen, and \
                      needs a recognition service to read them: --ocr http://host:port";
     let kept = if by_sight { kept_pictures()? } else { None };
+    let kind = if cli.kind || cli.no_official {
+        kind_of_open_chat(cli, by_sight || kept.is_some())?
+    } else {
+        None
+    };
+    if cli.no_official && kind == Some(crate::plain::ChatKind::Official) {
+        anyhow::bail!(
+            "This chat is an official account, and official accounts were to be left out \
+             (--no-official): nothing was read"
+        );
+    }
     let (mut screen, source, check): (Box<dyn Screen>, &str, Option<Box<dyn Recognizer>>) =
         match &cli.android {
             _ if kept.is_some() => {
@@ -241,7 +264,8 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
                 }
             }
             None if by_sight => {
-                let (screen, source) = desktop_by_sight(recognizer.context(no_reader)?)?;
+                let (screen, source) =
+                    desktop_by_sight(recognizer.context(no_reader)?, cli.plain_background)?;
                 (screen, source, None)
             }
             None => {
@@ -277,7 +301,8 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     if let Some(recognizer) = check {
         reader = reader.check_with(recognizer);
     }
-    let transcript = reader.read_open_chat()?;
+    let mut transcript = reader.read_open_chat()?;
+    transcript.kind = kind;
     // Pictures that showed nothing readable are no sign of an empty chat: a chat read from
     // them with nothing found was not understood, and is not written as if it were whole.
     if by_sight && transcript.lines.is_empty() {
@@ -328,11 +353,44 @@ fn desktop() -> Result<(Box<dyn Screen>, &'static str)> {
     }
 }
 
-/// LINE's window on this computer, read from pictures of it alone.
-fn desktop_by_sight(recognizer: Box<dyn Recognizer>) -> Result<(Box<dyn Screen>, &'static str)> {
+/// What kind of chat LINE's window shows, as LINE itself sorts its chats.
+fn kind_of_open_chat(cli: &Settings, by_sight: bool) -> Result<Option<crate::plain::ChatKind>> {
+    let how = "What kind a chat is (--kind, --no-official) is told by what LINE for Windows \
+               tells of its window";
+    if cli.android.is_some() {
+        anyhow::bail!("{how}: not on an Android device");
+    }
+    if by_sight {
+        anyhow::bail!("{how}: with `--source tree`, not from pictures alone");
+    }
     #[cfg(windows)]
     {
-        let glass = crate::windows::WinGlass::new(crate::windows::WinLine::connect()?);
+        let kind = crate::windows::WinLine::connect()?.kind_of_open_chat()?;
+        if kind.is_none() && cli.no_official {
+            anyhow::bail!(
+                "What kind this chat is could not be told (no tab over the chat list shows \
+                 it, or more than one does), and official accounts were to be left out \
+                 (--no-official): nothing was read"
+            );
+        }
+        Ok(kind)
+    }
+    #[cfg(not(windows))]
+    {
+        anyhow::bail!("{how}: not on this system")
+    }
+}
+
+/// LINE's window on this computer, read from pictures of it alone.
+fn desktop_by_sight(
+    recognizer: Box<dyn Recognizer>,
+    plain: Option<crate::android_plain::Colour>,
+) -> Result<(Box<dyn Screen>, &'static str)> {
+    #[cfg(windows)]
+    {
+        let plain = plain.map(crate::plain::Swatch::try_from).transpose()?;
+        let glass =
+            crate::windows::WinGlass::new(crate::windows::WinLine::connect()?).making_plain(plain);
         Ok((
             Box::new(crate::sight::Sight::new(glass, recognizer)),
             "line-windows",
@@ -340,7 +398,7 @@ fn desktop_by_sight(recognizer: Box<dyn Recognizer>) -> Result<(Box<dyn Screen>,
     }
     #[cfg(not(windows))]
     {
-        let _ = recognizer;
+        let _ = (recognizer, plain);
         anyhow::bail!(
             "`--source picture` reads LINE on an Android device (--android) or LINE for \
              Windows; on this system the app is read with `--source tree`"
@@ -417,6 +475,9 @@ pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
     let mut lines = Vec::new();
     if chinese {
         lines.push(format!("讀取方式：{}", outcome.reader));
+        if let Some(kind) = transcript.kind {
+            lines.push(format!("聊天種類：{}", kind.name(true)));
+        }
         lines.push(format!(
             "訊息與通知：{} 則（{days}）",
             transcript.lines.len()
@@ -445,6 +506,9 @@ pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
         lines.push(format!("JSON：{}", outcome.json.display()));
     } else {
         lines.push(format!("Read by: {}", outcome.reader));
+        if let Some(kind) = transcript.kind {
+            lines.push(format!("Kind of chat: {}", kind.name(false)));
+        }
         lines.push(format!(
             "Messages and notices: {} ({days})",
             transcript.lines.len()
