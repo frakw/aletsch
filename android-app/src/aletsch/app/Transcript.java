@@ -1,0 +1,179 @@
+package aletsch.app;
+
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+
+/** One chat, read: the same two files the command line tool writes. */
+final class Transcript {
+    static final String FORMAT = "aletsch-transcript/1";
+    static final String SOURCE = "line-android-app";
+
+    /** One line of a chat. */
+    static final class Line {
+        LocalDate date;
+        /** `HH:MM`; a notice takes the time of the message before it. */
+        String time;
+        /** Null for a notice, empty for a message of the signed-in user. */
+        String sender;
+        String text;
+    }
+
+    String title = "";
+    /** False if reading stopped before the beginning of what the app holds. */
+    boolean reachedStart;
+    /** How often the list jumped while it was read, so that messages may be missing there. */
+    int gaps;
+    final List<Line> lines = new ArrayList<Line>();
+
+    /** How many messages stand before the first day divider: they have no date. */
+    static int undated(List<Item> items) {
+        int count = 0;
+        for (Item item : items) {
+            if (item.kind == Item.DATE || item.kind == Item.DAY_WITHOUT_YEAR) {
+                break;
+            }
+            if (item.kind == Item.MESSAGE) {
+                count += 1;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Turn the gathered rows into lines. Rows before the first day divider have no date and are
+     * left out. `title` names the sender where a chat between two people does not.
+     */
+    static List<Line> toLines(List<Item> items, LocalDate today, String title) {
+        // A divider without a year is the latest such day that is not after the divider below it.
+        LocalDate limit = today;
+        for (int at = items.size() - 1; at >= 0; at--) {
+            Item item = items.get(at);
+            if (item.kind == Item.DATE) {
+                limit = item.date;
+            } else if (item.kind == Item.DAY_WITHOUT_YEAR) {
+                LocalDate date = Parse.latestNotAfter(item.month, item.day, limit);
+                if (date != null) {
+                    limit = date;
+                    items.set(at, Item.date(date));
+                }
+            }
+        }
+        List<Line> lines = new ArrayList<Line>();
+        LocalDate day = null;
+        String lastTime = "00:00";
+        // Who wrote the message before, if it was not the user.
+        String before = null;
+        for (Item item : items) {
+            if (item.kind == Item.DATE) {
+                day = item.date;
+                lastTime = "00:00";
+            } else if (item.kind == Item.MESSAGE) {
+                String sender = item.sender == Item.ME ? ""
+                        : item.sender == Item.NAMED ? item.name
+                        : before != null ? before : title;
+                before = sender.isEmpty() ? null : sender;
+                if (day == null) {
+                    continue;
+                }
+                lastTime = String.format(java.util.Locale.ROOT, "%02d:%02d", item.time.getHour(), item.time.getMinute());
+                Line line = new Line();
+                line.date = day;
+                line.time = lastTime;
+                line.sender = sender;
+                line.text = item.text;
+                lines.add(line);
+            } else if (item.kind == Item.NOTICE) {
+                if (day == null || item.text.isEmpty()) {
+                    continue;
+                }
+                Line line = new Line();
+                line.date = day;
+                line.time = lastTime;
+                line.text = item.text;
+                lines.add(line);
+            }
+        }
+        return lines;
+    }
+
+    private static void quoted(String text, StringBuilder out) {
+        out.append('"');
+        for (int at = 0; at < text.length(); at++) {
+            char letter = text.charAt(at);
+            switch (letter) {
+                case '"': out.append("\\\""); break;
+                case '\\': out.append("\\\\"); break;
+                case '\n': out.append("\\n"); break;
+                case '\r': out.append("\\r"); break;
+                case '\t': out.append("\\t"); break;
+                default:
+                    if (letter < 0x20) {
+                        out.append(String.format(java.util.Locale.ROOT, "\\u%04x", (int) letter));
+                    } else {
+                        out.append(letter);
+                    }
+            }
+        }
+        out.append('"');
+    }
+
+    String json() {
+        StringBuilder out = new StringBuilder();
+        out.append("{\n  \"format\": ");
+        quoted(FORMAT, out);
+        out.append(",\n  \"source\": ");
+        quoted(SOURCE, out);
+        out.append(",\n  \"title\": ");
+        quoted(title, out);
+        out.append(",\n  \"reached_start\": ").append(reachedStart);
+        out.append(",\n  \"gaps\": ").append(gaps);
+        out.append(",\n  \"lines\": [");
+        for (int at = 0; at < lines.size(); at++) {
+            Line line = lines.get(at);
+            out.append(at == 0 ? "\n" : ",\n");
+            out.append("    {\n      \"date\": ");
+            quoted(line.date.toString(), out);
+            out.append(",\n      \"time\": ");
+            quoted(line.time, out);
+            if (line.sender != null) {
+                out.append(",\n      \"sender\": ");
+                quoted(line.sender, out);
+            }
+            out.append(",\n      \"text\": ");
+            quoted(line.text, out);
+            out.append("\n    }");
+        }
+        out.append(lines.isEmpty() ? "]\n}" : "\n  ]\n}");
+        return out.toString();
+    }
+
+    /** The chat as LINE's phone apps write one out as text: a format other programs read. */
+    String export(String ownName) {
+        StringBuilder out = new StringBuilder("[LINE] " + title + "的聊天記錄\n");
+        DateTimeFormatter slashed = DateTimeFormatter.ofPattern("yyyy/MM/dd");
+        LocalDate day = null;
+        for (Line line : lines) {
+            if (!line.date.equals(day)) {
+                day = line.date;
+                out.append('\n').append(slashed.format(day)).append('\n');
+            }
+            String text = line.text.replace("\n", "\n\t\t");
+            String sender = line.sender == null ? "" : line.sender.isEmpty() ? ownName : line.sender;
+            out.append(line.time).append('\t').append(sender).append('\t').append(text).append('\n');
+        }
+        return out.toString();
+    }
+
+    /** The title as a name for a file. */
+    String fileName() {
+        StringBuilder name = new StringBuilder();
+        for (int at = 0; at < title.length(); at++) {
+            char letter = title.charAt(at);
+            name.append("/\\:*?\"<>|\n\r\t".indexOf(letter) >= 0 ? '_' : letter);
+        }
+        String trimmed = name.toString().trim();
+        return trimmed.isEmpty() ? "chat" : trimmed;
+    }
+}

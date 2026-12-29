@@ -1,0 +1,217 @@
+package aletsch.app;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Reads the chat LINE shows, from its newest message back to its beginning. */
+final class Reader {
+    /** The screen the chat is read from, and the finger that moves its list. */
+    interface Screen {
+        /** Everything on screen once nothing on it moves any more; null if there is no window. */
+        Node look() throws InterruptedException;
+
+        /** A finger put down at `from`, moved to `to` and held still before it is lifted. */
+        void drag(double x, double from, double to) throws InterruptedException;
+
+        /**
+         * How far the rows went down the screen since the last drag, as the device tells it;
+         * null where it does not tell.
+         */
+        Double scrolled();
+
+        /** Whether the run is to end, keeping what was read. */
+        boolean stopping();
+
+        void pause(long milliseconds) throws InterruptedException;
+
+        /** Told while the run goes: the rows gathered so far and the oldest day reached. */
+        void progress(int rows, LocalDate oldest);
+    }
+
+    /** No chat is on screen. */
+    static final class NoChat extends Exception {
+        NoChat() {
+            super("LINE shows no chat");
+        }
+    }
+
+    private final Screen screen;
+    private final LocalDate today;
+    /** Stop after this long, keeping what was read; 0 for no limit. */
+    private final long limitMillis;
+    private double listX;
+    private double listY;
+    private double listWidth;
+    private double listHeight;
+    private double screenWidth;
+    /** Whether the chat left the screen while it was read. */
+    boolean left;
+
+    Reader(Screen screen, LocalDate today, long limitMillis) {
+        this.screen = screen;
+        this.today = today;
+        this.limitMillis = limitMillis;
+    }
+
+    /** The rows in view; null once the chat is no longer on screen. */
+    private List<Strip.Seen> rows(boolean top, boolean bottom) throws InterruptedException {
+        Node root = screen.look();
+        Node list = root == null ? null : root.named(Phone.MESSAGE_LIST);
+        if (list == null) {
+            return null;
+        }
+        return Strip.seen(list.children, listY, listY + listHeight, screenWidth, today, top, bottom);
+    }
+
+    private void scroll(double distance) throws InterruptedException {
+        double room = listHeight * 0.8;
+        distance = Math.max(-room, Math.min(room, distance));
+        double from = listY + listHeight / 2.0 - distance / 2.0;
+        screen.drag(listX + listWidth / 2.0, from, from + distance);
+    }
+
+    private static String told(List<Strip.Seen> rows) {
+        StringBuilder all = new StringBuilder();
+        for (Strip.Seen row : rows) {
+            all.append(row.all()).append('@').append(row.top).append('+').append(row.height).append('\n');
+        }
+        return all.toString();
+    }
+
+    private static LocalDate oldestDay(List<Strip.Seen> rows, LocalDate today) {
+        for (Strip.Seen row : rows) {
+            LocalDate day = row.day(today);
+            if (day != null) {
+                return day;
+            }
+        }
+        return null;
+    }
+
+    Transcript read() throws NoChat, InterruptedException {
+        Node root = screen.look();
+        Node list = root == null ? null : root.named(Phone.MESSAGE_LIST);
+        if (list == null) {
+            throw new NoChat();
+        }
+        listX = list.x;
+        listY = list.y;
+        listWidth = list.width;
+        listHeight = list.height;
+        screenWidth = root.width;
+        Node header = root.named(Phone.CHAT_TITLE);
+        Transcript transcript = new Transcript();
+        transcript.title = header == null ? "" : header.text;
+
+        // To the newest message first: the chat may stand further up.
+        String before = null;
+        for (int tries = 0; tries < 5000; tries++) {
+            List<Strip.Seen> now = rows(true, true);
+            if (now == null) {
+                throw new NoChat();
+            }
+            String reads = told(now);
+            if (reads.equals(before) || screen.stopping()) {
+                break;
+            }
+            before = reads;
+            scroll(-listHeight * 3.0);
+        }
+
+        // The time allowed is for reading: getting to the newest message is not counted.
+        long started = System.currentTimeMillis();
+        // Then back in time, a part of a screen at a time, until the app has nothing older.
+        double fullStep = Math.round(listHeight * 0.5);
+        double step = fullStep;
+        Strip strip = new Strip();
+        double asked = 0.0;
+        // How far the device says the list has moved since the last look that was taken in.
+        Double told = 0.0;
+        int still = 0;
+        long stillSince = System.currentTimeMillis();
+        // How often in a row a look could not be joined to the one before.
+        int lost = 0;
+        // The list stands at its end now, so the row at its lower edge is whole.
+        boolean bottom = true;
+        String shown = null;
+        // How many looks in a row brought nothing new: a list that seems to move and shows
+        // nothing new is not followed for ever.
+        int barren = 0;
+        while (true) {
+            List<Strip.Seen> now = rows(false, bottom);
+            if (now == null) {
+                left = true;
+                break;
+            }
+            bottom = false;
+            Double device = screen.scrolled();
+            told = told == null || device == null ? null : Double.valueOf(told + device);
+            // What the device tells is more exact than what the finger was asked to do.
+            double expected = told != null ? told : asked;
+            strip.sure = told != null && strip.begun;
+            // A look that shows just what the last one did, each row where it was: the list
+            // did not move, whatever rows that read alike seem to say.
+            String shows = told(now);
+            strip.rests = strip.begun && shows.equals(shown) && (told == null || Math.abs(told) < 1.0);
+            shown = shows;
+            // The list went further than this look can be joined to the last one (LINE put
+            // older messages in, or pictures took their room): go back towards the last look
+            // until one joins, then on in smaller steps, rather than lose what lies between.
+            if (strip.joins(now, expected) == null && lost < 6) {
+                lost += 1;
+                step = Math.max(Math.round(step / 2.0), Math.round(listHeight * 0.15));
+                scroll(-Math.round(listHeight * 0.3));
+                asked = 0.0;
+                continue;
+            }
+            lost = 0;
+            LocalDate oldest = oldestDay(now, today);
+            Double moved = strip.add(now, expected);
+            told = 0.0;
+            screen.progress(strip.rows.size(), oldest);
+            // At the beginning LINE may still be fetching older messages: give it a few tries.
+            still = strip.gained == 0 && moved != null && Math.abs(moved) < 1.0 ? still + 1 : 0;
+            if (still <= 1) {
+                stillSince = System.currentTimeMillis();
+            }
+            if (still >= 5 || (still >= 3 && System.currentTimeMillis() - stillSince > 4000)) {
+                transcript.reachedStart = true;
+                // The list stands at its beginning, so the row at its upper edge is whole.
+                List<Strip.Seen> first = rows(true, false);
+                if (first != null) {
+                    strip.add(first, 0.0);
+                }
+                break;
+            }
+            barren = strip.gained == 0 ? barren + 1 : 0;
+            if (barren >= 40) {
+                transcript.gaps += 1;
+                break;
+            }
+            if (screen.stopping() || (limitMillis > 0 && System.currentTimeMillis() - started > limitMillis)) {
+                break;
+            }
+            if (moved != null) {
+                step = Math.min(Math.round(step * 1.5), fullStep);
+            }
+            asked = step;
+            scroll(step);
+            if (still > 0) {
+                // LINE may be fetching older messages: that takes its time on any screen.
+                screen.pause(900);
+            }
+        }
+
+        transcript.gaps += strip.gaps;
+        List<Item> items = strip.oldestFirst();
+        // A chat begins with the divider of its first day. Where it was read to its beginning
+        // and messages stand over the first divider that was seen, they have no day and cannot
+        // be written: that is a place where the chat is not whole.
+        if (transcript.reachedStart && Transcript.undated(items) > 0) {
+            transcript.gaps += 1;
+        }
+        transcript.lines.addAll(Transcript.toLines(new ArrayList<Item>(items), today, transcript.title));
+        return transcript;
+    }
+}

@@ -1,0 +1,400 @@
+package aletsch.app;
+
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Random;
+
+/**
+ * Tests that run on any Java, without a device: `java -cp <classes> aletsch.app.SelfTest`.
+ * The first ones are the tests of the command line tool's reader, with the same rows and the
+ * same answers; the last ones read made-up chats from a screen that moves as a phone's does.
+ */
+public final class SelfTest {
+    private static int failed;
+    private static int passed;
+
+    private static void check(String what, Object got, Object wanted) {
+        if (String.valueOf(got).equals(String.valueOf(wanted))) {
+            passed += 1;
+        } else {
+            failed += 1;
+            System.out.println("FAILED " + what + ": got " + got + ", wanted " + wanted);
+        }
+    }
+
+    /** A look at rows of 50 units each, the first at `top`. */
+    private static List<Strip.Seen> look(double top, String... texts) {
+        List<Strip.Seen> rows = new ArrayList<Strip.Seen>();
+        for (int i = 0; i < texts.length; i++) {
+            Strip.Seen row = new Strip.Seen();
+            row.item = Item.notice(texts[i]);
+            row.text = texts[i];
+            row.top = top + 50.0 * i;
+            row.height = 50.0;
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    /** A message of which only one end is in view. */
+    private static Strip.Seen part(double top, double height, boolean upper, String text) {
+        Strip.Seen row = new Strip.Seen();
+        row.text = "part of " + text;
+        row.top = top;
+        row.height = height;
+        row.upper = upper;
+        row.piece = new Piece();
+        row.piece.said = upper ? text : null;
+        row.piece.sender = upper ? Item.NAMED : Item.UNNAMED;
+        row.piece.name = upper ? "甲" : "";
+        // The lower part shows the preview of a link, not the text.
+        row.piece.text = upper ? text : "preview";
+        row.piece.time = upper ? null : LocalTime.of(9, 5);
+        return row;
+    }
+
+    private static List<String> texts(Strip strip) {
+        List<String> all = new ArrayList<String>();
+        for (Item item : strip.oldestFirst()) {
+            all.add(item.kind == Item.MESSAGE ? item.name + ":" + item.text + "@" + item.time : item.text);
+        }
+        return all;
+    }
+
+    private static String added(Strip strip, List<Strip.Seen> now, double expected) {
+        Double moved = strip.add(now, expected);
+        return moved + " " + strip.gained;
+    }
+
+    private static void strips() {
+        // A message higher than the list is put together from its parts. A list 300 high that
+        // starts at 100. The message is 700 high; below it stands "end".
+        Strip strip = new Strip();
+        List<Strip.Seen> newest = new ArrayList<Strip.Seen>();
+        newest.add(part(100.0, 250.0, false, "long"));
+        newest.addAll(look(350.0, "end"));
+        strip.add(newest, 0.0);
+        check("middle of a long message", added(strip, new ArrayList<Strip.Seen>(), 200.0), "200.0 0");
+        check("middle again", added(strip, new ArrayList<Strip.Seen>(), 200.0), "200.0 0");
+        List<Strip.Seen> oldest = look(100.0, "start");
+        oldest.add(part(150.0, 250.0, true, "long"));
+        check("upper end", added(strip, oldest, 200.0), "200.0 2");
+        check("no gap", strip.gaps, 0);
+        check("put together", texts(strip), "[start, 甲:long@09:05, end]");
+
+        // A part of a row that was seen whole is not a second message.
+        strip = new Strip();
+        List<Strip.Seen> first = look(100.0, "a");
+        first.add(part(150.0, 20.0, true, "b"));
+        strip.add(first, 0.0);
+        strip.add(look(80.0, "a", "b"), -20.0);
+        check("part then whole", texts(strip), "[a, b]");
+
+        // Looks at a moving list join into one chat.
+        strip = new Strip();
+        check("first look", added(strip, look(100.0, "c", "d", "e"), 0.0), "0.0 3");
+        check("moved by 100", added(strip, look(100.0, "a", "b", "c"), 90.0), "100.0 2");
+        check("did not move", added(strip, look(100.0, "a", "b", "c"), 90.0), "0.0 0");
+        check("no gap", strip.gaps, 0);
+        check("joined", texts(strip), "[a, b, c, d, e]");
+
+        // Rows that read the same leave the way a guess; from the tree that is not counted.
+        strip = new Strip();
+        strip.add(look(100.0, "p", "p", "p"), 0.0);
+        check("alike", added(strip, look(100.0, "p", "p", "p"), 90.0).split(" ")[0], "100.0");
+        check("alike, no gap", strip.gaps, 0);
+
+        // Rows that read the same are told apart by place.
+        strip = new Strip();
+        strip.add(look(100.0, "photo", "photo", "end"), 0.0);
+        check("photos 1", added(strip, look(100.0, "photo", "photo", "photo"), 100.0).split(" ")[1], "2");
+        check("photos 2", added(strip, look(100.0, "start", "photo", "photo"), 100.0).split(" ")[1], "2");
+        check("photos", texts(strip), "[start, photo, photo, photo, photo, photo, end]");
+
+        // A jump without a common row is counted.
+        strip = new Strip();
+        strip.add(look(100.0, "x", "y"), 0.0);
+        check("jump", added(strip, look(100.0, "a", "b"), 100.0), "null 2");
+        check("jump counted", strip.gaps, 1);
+        check("jump kept", texts(strip), "[a, b, x, y]");
+    }
+
+    private static void lines() {
+        // A phone leaves out years and names.
+        List<Item> items = new ArrayList<Item>(Arrays.asList(
+                Item.dayWithoutYear(12, 30),
+                Item.message(Item.NAMED, "Bob", "one", LocalTime.of(9, 0)),
+                Item.message(Item.UNNAMED, "", "two", LocalTime.of(10, 0)),
+                Item.dayWithoutYear(1, 2),
+                Item.message(Item.ME, "", "three", LocalTime.of(11, 0)),
+                Item.message(Item.UNNAMED, "", "four", LocalTime.of(12, 0))));
+        StringBuilder got = new StringBuilder();
+        for (Transcript.Line line : Transcript.toLines(items, LocalDate.of(2026, 1, 5), "Carol")) {
+            got.append(line.date).append(' ').append(line.sender).append(';');
+        }
+        check("years and names", got, "2025-12-30 Bob;2025-12-30 Bob;2026-01-02 ;2026-01-02 Carol;");
+
+        // Rows become dated lines: what stands before any divider is left out, a notice takes
+        // the time before it.
+        items = new ArrayList<Item>(Arrays.asList(
+                Item.message(Item.NAMED, "Alice", "before any divider", LocalTime.of(13, 0)),
+                Item.date(LocalDate.of(2026, 12, 27)),
+                Item.message(Item.NAMED, "Alice", "hi", LocalTime.of(9, 5)),
+                Item.notice("Alice unsent a message"),
+                Item.message(Item.ME, "", "mine", LocalTime.of(9, 6))));
+        List<Transcript.Line> lines = Transcript.toLines(items, LocalDate.of(2026, 12, 27), "Alice");
+        check("dated lines", lines.size(), 3);
+        check("notice time", lines.get(1).time + " " + lines.get(1).sender, "09:05 null");
+        check("own", lines.get(2).sender, "");
+
+        check("clock", Parse.clock("9:41\u202fPM"), "21:41");
+        check("clock zh", Parse.clock("下午 9:41"), "21:41");
+        check("clock noon", Parse.clock("上午 12:05"), "00:05");
+        check("clock 24", Parse.clock("21:41"), "21:41");
+        check("no clock", Parse.clock("21:41 or so"), "null");
+        check("day", Parse.day("Thu, Dec 24", LocalDate.of(2026, 12, 27)).key(), "day 12/24");
+        check("day zh", Parse.day("12月24日(四)", LocalDate.of(2026, 12, 27)).key(), "day 12/24");
+        check("day full", Parse.day("2026年12月24日(四)", LocalDate.of(2026, 12, 27)).key(), "day 2026-12-24");
+        check("yesterday", Parse.day("昨天", LocalDate.of(2026, 12, 27)).key(), "day 2026-12-26");
+        check("today", Parse.day("Today", LocalDate.of(2026, 12, 27)).key(), "day 2026-12-27");
+        check("no day", Parse.day("Bob joined the chat.", LocalDate.of(2026, 12, 27)), "null");
+
+        Transcript transcript = new Transcript();
+        transcript.title = "a \"b\"";
+        transcript.lines.addAll(lines);
+        check("json", transcript.json().contains("\"title\": \"a \\\"b\\\"\"") && transcript.json().contains("\"sender\": \"\""), true);
+        check("export", transcript.export("我").contains("09:06\t我\tmine\n") && transcript.export("我").contains("\n2026/12/27\n"), true);
+    }
+
+    private static String node(String id, String cls, String text, String bounds, String inner) {
+        return "<node text=\"" + text + "\" resource-id=\"jp.naver.line.android:id/" + id
+                + "\" class=\"android.widget." + cls + "\" content-desc=\"\" bounds=\"" + bounds + "\">" + inner + "</node>";
+    }
+
+    private static String messageRow(int top, String parts) {
+        String bounds = "[0," + top + "][1080," + (top + 200) + "]";
+        return node("", "FrameLayout", "", bounds, node("chat_ui_row_swipeable_framelayout", "FrameLayout", "", bounds, parts));
+    }
+
+    /** A chat screen is taken apart by the names of its elements. */
+    private static void phone() {
+        String day = node("chat_ui_row_date_indicator", "FrameLayout", "", "[0,300][1080,380]",
+                node("chat_ui_date_indicator_text", "TextView", "Thu, Dec 24", "[400,310][700,370]", ""));
+        String theirs = node("chat_ui_row_thumbnail", "ImageView", "", "[20,400][100,480]", "")
+                + node("chat_ui_row_sender", "TextView", "Alice", "[116,400][300,440]", "")
+                + node("chat_ui_row_message_layout", "FrameLayout", "", "[114,440][800,560]",
+                        node("chat_ui_message_text", "TextView", "see you, at eight", "[114,440][800,560]", ""))
+                + node("chat_ui_row_timestamp", "TextView", "9:41\u202fPM", "[850,520][950,560]", "");
+        String mine = node("chat_ui_row_read_count", "TextView", "Read", "[300,640][380,670]", "")
+                + node("chat_ui_row_timestamp", "TextView", "9:42\u202fPM", "[300,670][400,700]", "")
+                + node("chat_ui_row_message_layout", "FrameLayout", "", "[420,600][1060,760]",
+                        node("chat_ui_row_sticker_view", "ImageView", "", "[420,600][1060,760]", ""));
+        String joined = node("chat_ui_row_system_msg_layout", "FrameLayout", "", "[300,800][700,880]",
+                node("chat_ui_row_system_msg_text", "TextView", "Bob joined the chat.", "[300,800][700,880]", ""));
+        String list = node(Phone.MESSAGE_LIST, "RecyclerView", "", "[0,270][1080,2200]",
+                node("", "FrameLayout", "", "[0,300][1080,600]", day + messageRow(400, theirs))
+                        + messageRow(600, mine) + messageRow(800, joined));
+        String title = node(Phone.CHAT_TITLE, "TextView", "Book club", "[180,160][650,230]", "");
+        Node root = XmlDump.parse("<hierarchy>" + node("", "FrameLayout", "", "[0,0][1080,2400]", title + list) + "</hierarchy>");
+        check("title", root.named(Phone.CHAT_TITLE).text, "Book club");
+        StringBuilder got = new StringBuilder();
+        for (Node row : root.named(Phone.MESSAGE_LIST).children) {
+            for (Phone.Found found : Phone.entries(row, LocalDate.of(2026, 12, 27), 1080.0)) {
+                got.append(found.item.key()).append('|');
+            }
+        }
+        check("a chat screen", got, "day 12/24|message 1 <Alice> 21:41 see you, at eight|message 0 <> 21:42 [貼圖]|notice Bob joined the chat.|");
+    }
+
+    /** A made-up chat on a screen that moves as a phone's does. */
+    private static final class FakeChat implements Reader.Screen {
+        static final double TOP = 270.0;
+        static final double HEIGHT = 1930.0;
+        final List<String> rows = new ArrayList<String>();
+        final List<Double> heights = new ArrayList<Double>();
+        final List<Transcript.Line> truth = new ArrayList<Transcript.Line>();
+        final Random random;
+        /** Whether the device tells how far the list went. */
+        final boolean tells;
+        double total;
+        /** How far the top of the chat stands over the top of the list. */
+        double position;
+        double went;
+        int looks;
+
+        FakeChat(long seed, int messages, boolean tells) {
+            random = new Random(seed);
+            this.tells = tells;
+            LocalDate day = LocalDate.of(2026, 3, 1);
+            int minute = 8 * 60;
+            for (int at = 0; at < messages; at++) {
+                if (at % 17 == 0) {
+                    day = day.plusDays(1);
+                    minute = 8 * 60;
+                    add(80, node("chat_ui_row_date_indicator", "FrameLayout", "", "[0,%d][1080,%d]",
+                            node("chat_ui_date_indicator_text", "TextView", day.getMonthValue() + "月" + day.getDayOfMonth() + "日(一)", "[400,%d][700,%d]", "")));
+                }
+                minute += random.nextInt(3);
+                String time = (minute / 60 >= 12 ? "下午 " : "上午 ") + ((minute / 60 + 11) % 12 + 1) + ":" + String.format("%02d", minute % 60);
+                Transcript.Line line = new Transcript.Line();
+                line.date = day;
+                line.time = String.format("%02d:%02d", minute / 60, minute % 60);
+                int kind = random.nextInt(10);
+                boolean own = random.nextInt(3) == 0;
+                // Mostly rows a part of a screen high; photos that read alike, several in a row;
+                // now and then a message higher than the list.
+                double height = kind < 6 ? 120 + random.nextInt(300) : kind < 9 ? 600 : HEIGHT + 400 + random.nextInt(900);
+                String body;
+                if (kind >= 6 && kind < 9) {
+                    line.text = "[照片]";
+                    body = node("chat_ui_row_message_layout", "FrameLayout", "", own ? "[420,%d][1060,%d]" : "[114,%d][800,%d]",
+                            node("chat_ui_row_image", "ImageView", "", "[114,%d][800,%d]", ""));
+                } else {
+                    line.text = "message " + at + (kind == 9 ? " that goes on and on" : "");
+                    body = node("chat_ui_row_message_layout", "FrameLayout", "", own ? "[420,%d][1060,%d]" : "[114,%d][800,%d]",
+                            node("chat_ui_message_text", "TextView", line.text, "[114,%d][800,%d]", ""));
+                }
+                String name = "sender " + (at / 5 % 3);
+                line.sender = own ? "" : name;
+                String head = own ? "" : node("chat_ui_row_thumbnail", "ImageView", "", "[20,%d][100,T+80]", "")
+                        + node("chat_ui_row_sender", "TextView", name, "[116,%d][300,T+40]", "");
+                String stamp = node("chat_ui_row_timestamp", "TextView", time, "[850,B-40][950,%d]", "");
+                add(height, node("", "FrameLayout", "", "[0,%d][1080,%d]",
+                        node("chat_ui_row_swipeable_framelayout", "FrameLayout", "", "[0,%d][1080,%d]", head + body + stamp)));
+                truth.add(line);
+                if (at % 23 == 5) {
+                    add(70, node("", "FrameLayout", "", "[0,%d][1080,%d]",
+                            node("chat_ui_row_swipeable_framelayout", "FrameLayout", "", "[0,%d][1080,%d]",
+                                    node("chat_ui_row_system_msg_text", "TextView", "notice " + at, "[300,%d][700,%d]", ""))));
+                    Transcript.Line notice = new Transcript.Line();
+                    notice.date = day;
+                    notice.time = line.time;
+                    notice.text = "notice " + at;
+                    truth.add(notice);
+                }
+            }
+            // Opened somewhere in the middle, as a chat with unread messages is.
+            position = Math.max(0, total - HEIGHT) * 0.6;
+        }
+
+        private void add(double height, String row) {
+            rows.add(row);
+            heights.add(height);
+            total += height;
+        }
+
+        @Override
+        public Node look() {
+            looks += 1;
+            StringBuilder list = new StringBuilder();
+            double at = -position;
+            for (int i = 0; i < rows.size(); i++) {
+                double top = TOP + at;
+                double bottom = top + heights.get(i);
+                at += heights.get(i);
+                if (bottom <= TOP || top >= TOP + HEIGHT) {
+                    continue;
+                }
+                // Android tells only the part of a row that is in view, and of what is in it
+                // only what is in view too: the sender stands at the top, the time at the bottom.
+                long t = Math.round(Math.max(top, TOP));
+                long b = Math.round(Math.min(bottom, TOP + HEIGHT));
+                String row = rows.get(i);
+                if (top < TOP - 80) {
+                    row = row.replaceAll("<node text=\"[^\"]*\" resource-id=\"[^\"]*chat_ui_row_(thumbnail|sender)\"[^>]*></node>", "");
+                }
+                if (bottom > TOP + HEIGHT + 40) {
+                    row = row.replaceAll("<node text=\"[^\"]*\" resource-id=\"[^\"]*chat_ui_row_timestamp\"[^>]*></node>", "");
+                }
+                row = row.replace("T+80", String.valueOf(t + 80)).replace("T+40", String.valueOf(t + 40)).replace("B-40", String.valueOf(b - 40));
+                list.append(row.replaceAll("\\[(\\d+),%d\\]\\[(\\d+),%d\\]", "[$1," + t + "][$2," + b + "]").replace("%d", String.valueOf(b)));
+            }
+            String title = node(Phone.CHAT_TITLE, "TextView", "Made up", "[180,160][650,230]", "");
+            String all = node(Phone.MESSAGE_LIST, "RecyclerView", "", "[0," + (long) TOP + "][1080," + (long) (TOP + HEIGHT) + "]", list.toString());
+            return XmlDump.parse("<hierarchy>" + node("", "FrameLayout", "", "[0,0][1080,2400]", title + all) + "</hierarchy>");
+        }
+
+        @Override
+        public void drag(double x, double from, double to) {
+            // A list goes a little less far than the finger, and not past its ends.
+            double asked = (to - from) * (0.9 + random.nextDouble() * 0.08);
+            double before = position;
+            position = Math.max(0, Math.min(Math.max(0, total - HEIGHT), position - Math.round(asked)));
+            went = before - position;
+        }
+
+        @Override
+        public Double scrolled() {
+            return tells ? Double.valueOf(went) : null;
+        }
+
+        @Override
+        public boolean stopping() {
+            return false;
+        }
+
+        @Override
+        public void pause(long milliseconds) {}
+
+        @Override
+        public void progress(int rows, LocalDate oldest) {}
+    }
+
+    /** Chats read without the device's word that came out a line or two off. */
+    private static int inexact;
+
+    private static void chats() throws Exception {
+        int chats = Integer.getInteger("chats", 40);
+        for (int seed = 1; seed <= chats; seed++) {
+            for (int tells = 0; tells < 2; tells++) {
+                FakeChat chat = new FakeChat(seed, 60 + seed * 7, tells == 1);
+                Transcript read = new Reader(chat, LocalDate.of(2026, 12, 27), 0).read();
+                String what = "made-up chat " + seed + (tells == 1 ? " (device tells)" : " (rows tell)");
+                StringBuilder got = new StringBuilder();
+                for (Transcript.Line line : read.lines) {
+                    got.append(line.date).append(' ').append(line.time).append(' ').append(line.sender).append(' ').append(line.text).append('\n');
+                }
+                StringBuilder wanted = new StringBuilder();
+                for (Transcript.Line line : chat.truth) {
+                    wanted.append(line.date).append(' ').append(line.time).append(' ').append(line.sender).append(' ').append(line.text).append('\n');
+                }
+                boolean same = got.toString().equals(wanted.toString());
+                if (!same) {
+                    String[] g = got.toString().split("\n");
+                    String[] w = wanted.toString().split("\n");
+                    int at = 0;
+                    while (at < g.length && at < w.length && g[at].equals(w[at])) {
+                        at += 1;
+                    }
+                    System.out.println("  " + what + ": lines " + g.length + " of " + w.length + ", first difference at " + at
+                            + ": got <" + (at < g.length ? g[at] : "") + "> wanted <" + (at < w.length ? w[at] : "") + ">");
+                }
+                if (tells == 1) {
+                    check(what + " lines", same, true);
+                } else {
+                    // Without the device's word, photos that stand alike one after another
+                    // can be laid one too close: a known limit, counted here and held small.
+                    inexact += same ? 0 : 1;
+                    check(what + " lines but two", Math.abs(read.lines.size() - chat.truth.size()) <= 2, true);
+                }
+                check(what + " reached start", read.reachedStart, true);
+                check(what + " gaps", read.gaps, 0);
+            }
+        }
+    }
+
+    public static void main(String[] arguments) throws Exception {
+        strips();
+        lines();
+        phone();
+        chats();
+        System.out.println("made-up chats not read line for line where the device does not tell: " + inexact);
+        System.out.println(passed + " passed, " + failed + " failed");
+        if (failed > 0) {
+            System.exit(1);
+        }
+    }
+}

@@ -1,0 +1,316 @@
+package aletsch.app;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.accessibilityservice.GestureDescription;
+import android.content.Intent;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.Toast;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * The part of the app that Android lets see the screen: it reads the chat LINE shows from what
+ * Android tells of the screen, and moves the list of messages with a finger of its own. It
+ * presses nothing and types nothing.
+ */
+public final class ReadService extends AccessibilityService implements Reader.Screen {
+    static final String LINE = "jp.naver.line.android";
+    private static final int VIEW_SCROLLED = 0x1000;
+
+    /** The service, while Android keeps it switched on. */
+    static volatile ReadService running;
+    /** What the run is doing, for the app's screen. */
+    static volatile String state = "";
+    static volatile boolean reading;
+    /** The two files of the last chat read. */
+    static volatile File savedText;
+    static volatile File savedJson;
+    /** How the last rehearsal ended. */
+    static volatile String rehearsed = "";
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private volatile long lastEvent;
+    private final AtomicLong scrolled = new AtomicLong();
+    private volatile boolean told;
+    private volatile boolean stop;
+    /** The app whose chat is read: LINE, or this app itself in a rehearsal. */
+    private volatile String target = LINE;
+
+    @Override
+    protected void onServiceConnected() {
+        running = this;
+    }
+
+    @Override
+    public boolean onUnbind(Intent intent) {
+        stop = true;
+        running = null;
+        return false;
+    }
+
+    @Override
+    public void onInterrupt() {}
+
+    @Override
+    public void onAccessibilityEvent(AccessibilityEvent event) {
+        lastEvent = SystemClock.uptimeMillis();
+        try {
+            if (event.getEventType() == VIEW_SCROLLED) {
+                scrolled.addAndGet(event.getScrollDeltaY());
+                told = true;
+            }
+        } catch (Throwable none) {
+            // An event that does not tell: the rows themselves will.
+        }
+    }
+
+    /** Read the chat `app` shows, as soon as one is on screen. `minutes` 0 is no limit. */
+    void start(final String app, final int minutes, final java.util.List<String> expected) {
+        if (reading) {
+            return;
+        }
+        reading = true;
+        stop = false;
+        target = app;
+        // Android tells of what moves only in the apps the service names.
+        try {
+            AccessibilityServiceInfo info = getServiceInfo();
+            info.packageNames = new String[] {LINE, app};
+            setServiceInfo(info);
+        } catch (Throwable same) {
+            // As it was set up.
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    read(minutes, expected);
+                } catch (InterruptedException ended) {
+                    state = Words.of("已停止。", "Stopped.");
+                } catch (Throwable error) {
+                    state = Words.of("出錯了：", "It failed: ") + error;
+                } finally {
+                    reading = false;
+                }
+            }
+        }, "aletsch-reader").start();
+    }
+
+    void stop() {
+        stop = true;
+    }
+
+    private void read(int minutes, java.util.List<String> expected) throws Exception {
+        // The user presses Start in this app and then goes to the chat: wait for it.
+        state = Words.of("等待聊天室出現在畫面上（請切到 LINE 並打開要備份的聊天室）…",
+                "Waiting for the chat (switch to LINE and open the chat to back up)…");
+        int seen = 0;
+        for (int waited = 0; seen < 2; waited++) {
+            if (stop || waited > 120) {
+                state = Words.of("沒有等到聊天室，已停止。", "No chat came on screen. Stopped.");
+                return;
+            }
+            Node root = look();
+            seen = root != null && root.named(Phone.MESSAGE_LIST) != null ? seen + 1 : 0;
+            Thread.sleep(500);
+        }
+        say(Words.of("Aletsch 開始讀取，請不要碰螢幕。", "Aletsch is reading. Please do not touch the screen."));
+        Reader reader = new Reader(this, LocalDate.now(), minutes * 60000L);
+        Transcript transcript;
+        try {
+            transcript = reader.read();
+        } catch (Reader.NoChat none) {
+            state = Words.of("畫面上沒有聊天室，已停止。", "No chat is on screen. Stopped.");
+            return;
+        }
+        File folder = getExternalFilesDir(null);
+        if (folder == null) {
+            folder = getFilesDir();
+        }
+        folder.mkdirs();
+        String name = "[LINE] " + transcript.fileName();
+        File text = new File(folder, name + ".txt");
+        File json = new File(folder, name + ".json");
+        write(text, transcript.export(Words.of("我", "Me")));
+        write(json, transcript.json());
+        savedText = text;
+        savedJson = json;
+        String ended = Words.of("讀完了：", "Done: ") + transcript.lines.size() + Words.of(" 行", " lines")
+                + (transcript.reachedStart ? Words.of("，已讀到開頭", ", read to the beginning")
+                        : reader.left ? Words.of("，聊天室離開了畫面，只讀到這裡", ", the chat left the screen, read up to here")
+                        : Words.of("，沒有讀到開頭", ", not read to the beginning"))
+                + (transcript.gaps > 0 ? Words.of("，有 ", ", ") + transcript.gaps + Words.of(" 處可能不完整", " places may not be whole") : "")
+                + "\n" + text.getPath();
+        if (expected != null) {
+            // A rehearsal knows what it showed: say whether all of it was read.
+            java.util.List<String> got = new java.util.ArrayList<String>();
+            for (Transcript.Line line : transcript.lines) {
+                got.add(line.date + " " + line.time + " " + line.sender + " " + line.text);
+            }
+            rehearsed = got.equals(expected)
+                    ? "OK " + got.size() + " of " + expected.size()
+                    : "DIFFERENT " + got.size() + " of " + expected.size();
+            ended = (got.equals(expected) ? Words.of("試讀相符。", "The rehearsal agrees. ")
+                    : Words.of("試讀不相符！", "The rehearsal does NOT agree! ")) + ended;
+        }
+        state = ended;
+        say(Words.of("Aletsch 讀完了。", "Aletsch has finished."));
+    }
+
+    private static void write(File file, String text) throws Exception {
+        FileOutputStream out = new FileOutputStream(file);
+        try {
+            out.write(text.getBytes(StandardCharsets.UTF_8));
+        } finally {
+            out.close();
+        }
+    }
+
+    private void say(final String words) {
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Toast.makeText(ReadService.this, words, 1).show();
+                } catch (Throwable quiet) {
+                    // Nothing depends on it.
+                }
+            }
+        });
+    }
+
+    /** The screen once nothing on it has changed for a moment, or after a second and a half. */
+    @Override
+    public Node look() throws InterruptedException {
+        long began = SystemClock.uptimeMillis();
+        while (SystemClock.uptimeMillis() - lastEvent < 120 && SystemClock.uptimeMillis() - began < 1500) {
+            Thread.sleep(20);
+        }
+        AccessibilityNodeInfo root = null;
+        for (int tries = 0; tries < 10 && root == null; tries++) {
+            root = getRootInActiveWindow();
+            if (root == null) {
+                Thread.sleep(100);
+            }
+        }
+        if (root == null) {
+            return null;
+        }
+        try {
+            // Another app in front: nothing of the chat is on screen.
+            if (!target.contentEquals(String.valueOf(root.getPackageName()))) {
+                return new Node();
+            }
+            return describe(root);
+        } finally {
+            root.recycle();
+        }
+    }
+
+    private static Node describe(AccessibilityNodeInfo from) {
+        Node node = new Node();
+        Rect bounds = new Rect();
+        from.getBoundsInScreen(bounds);
+        node.x = bounds.left;
+        node.y = bounds.top;
+        node.width = bounds.right - bounds.left;
+        node.height = bounds.bottom - bounds.top;
+        CharSequence text = from.getText();
+        node.text = text == null ? "" : text.toString().replace("\r", "");
+        CharSequence cls = from.getClassName();
+        node.cls = cls == null ? "" : cls.toString();
+        String id = from.getViewIdResourceName();
+        node.id = id == null ? "" : id.substring(id.lastIndexOf('/') + 1);
+        int count = from.getChildCount();
+        for (int at = 0; at < count; at++) {
+            AccessibilityNodeInfo child = from.getChild(at);
+            if (child == null) {
+                continue;
+            }
+            if (child.isVisibleToUser()) {
+                node.children.add(describe(child));
+            }
+            child.recycle();
+        }
+        return node;
+    }
+
+    /**
+     * A finger put down, moved in a straight line and held still before it is lifted, so that
+     * the list stops where the finger does and does not run on.
+     */
+    @Override
+    public void drag(double x, double from, double to) throws InterruptedException {
+        scrolled.set(0);
+        told = false;
+        Path way = new Path();
+        way.moveTo((float) x, (float) from);
+        way.lineTo((float) x, (float) to);
+        GestureDescription.StrokeDescription move = new GestureDescription.StrokeDescription(way, 0, 220, true);
+        if (!gesture(move)) {
+            return;
+        }
+        Path rest = new Path();
+        rest.moveTo((float) x, (float) to);
+        rest.lineTo((float) x, (float) to + 1);
+        gesture(move.continueStroke(rest, 0, 160, false));
+    }
+
+    private boolean gesture(GestureDescription.StrokeDescription stroke) throws InterruptedException {
+        final CountDownLatch over = new CountDownLatch(1);
+        final boolean[] done = {false};
+        GestureDescription gesture = new GestureDescription.Builder().addStroke(stroke).build();
+        boolean taken = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription gestureDescription) {
+                done[0] = true;
+                over.countDown();
+            }
+
+            @Override
+            public void onCancelled(GestureDescription gestureDescription) {
+                over.countDown();
+            }
+        }, main);
+        if (!taken) {
+            return false;
+        }
+        over.await(4, TimeUnit.SECONDS);
+        return done[0];
+    }
+
+    @Override
+    public Double scrolled() {
+        // Android counts a list as scrolled further the further down it shows: the rows then
+        // moved up the screen.
+        return told ? Double.valueOf(-(double) scrolled.get()) : null;
+    }
+
+    @Override
+    public boolean stopping() {
+        return stop;
+    }
+
+    @Override
+    public void pause(long milliseconds) throws InterruptedException {
+        Thread.sleep(milliseconds);
+    }
+
+    @Override
+    public void progress(int rows, LocalDate oldest) {
+        state = Words.of("讀取中：", "Reading: ") + rows + Words.of(" 列", " rows")
+                + (oldest == null ? "" : Words.of("，已到 ", ", back to ") + oldest);
+    }
+}

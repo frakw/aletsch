@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the service asks of Android: to see what is on screen with the names of its parts,
+     and to move a finger. It is told of LINE only. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="讀取 LINE 畫面上開著的聊天室並捲動訊息列表，把內容存成這支手機上的文字檔。不輸入、不傳送、不按任何東西。 Reads the chat open in LINE and scrolls its list of messages, to save it as a text file on this phone. Types, sends and presses nothing."
+    android:accessibilityEventTypes="typeAllMask"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagIncludeNotImportantViews|flagReportViewIds"
+    android:notificationTimeout="0"
+    android:canRetrieveWindowContent="true"
+    android:canPerformGestures="true"
+    android:packageNames="jp.naver.line.android" />

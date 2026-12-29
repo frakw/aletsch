@@ -1,0 +1,12 @@
+package android.view.accessibility;
+public class AccessibilityNodeInfo {
+    public void getBoundsInScreen(android.graphics.Rect outBounds) { throw new RuntimeException("outline"); }
+    public CharSequence getText() { throw new RuntimeException("outline"); }
+    public CharSequence getClassName() { throw new RuntimeException("outline"); }
+    public CharSequence getPackageName() { throw new RuntimeException("outline"); }
+    public String getViewIdResourceName() { throw new RuntimeException("outline"); }
+    public int getChildCount() { throw new RuntimeException("outline"); }
+    public AccessibilityNodeInfo getChild(int index) { throw new RuntimeException("outline"); }
+    public boolean isVisibleToUser() { throw new RuntimeException("outline"); }
+    public void recycle() { throw new RuntimeException("outline"); }
+}
