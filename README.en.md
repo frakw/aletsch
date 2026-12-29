@@ -297,12 +297,12 @@ aletsch --source picture --ocr http://host:port background 7   # the same by pic
 * The names of the menu item and the tab were seen on LINE in Chinese (Taiwan) only; the
   English and Japanese ones are guesses (the table at the top of `src/plain.rs`).
 
-#### The kind of a chat (`--kind`, `--no-official`, `aletsch kinds`; experimental)
+#### The kind of a chat (`--chat-kind`, `--no-official`, `aletsch kinds`; experimental)
 
 **Experimental: not yet run on a real LINE**, tested on made-up contents of a window only.
 
 Over LINE's chat list are tabs: all, friends, groups, communities (OpenChat), official
-accounts. With `--kind`, each tab is chosen in turn before the chat is read, to see under
+accounts. With `--chat-kind`, each tab is chosen in turn before the chat is read, to see under
 which the open chat is listed; the kind is written into the report and the JSON (`kind`:
 `friend`, `group`, `community`, `official`), and the tab with all chats is chosen again.
 `--no-official` does not read the chat if it is an official account (nor if its kind

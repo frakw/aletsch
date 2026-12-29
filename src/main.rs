@@ -68,7 +68,7 @@ struct Cli {
     /// group, community, official account) and write it into the backup: LINE for Windows,
     /// `--source tree`
     #[arg(global = true, long)]
-    kind: bool,
+    chat_kind: bool,
     /// Experimental, not yet run on a real LINE. Do not read the chat if it is an official
     /// account: LINE for Windows, `--source tree`
     #[arg(global = true, long)]
@@ -205,7 +205,7 @@ fn settings(cli: &Cli) -> Result<Settings> {
             .as_deref()
             .map(str::parse)
             .transpose()?,
-        kind: cli.kind,
+        kind: cli.chat_kind,
         no_official: cli.no_official,
         android: cli.android.clone(),
         out: cli.out.clone(),

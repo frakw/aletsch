@@ -355,7 +355,7 @@ fn desktop() -> Result<(Box<dyn Screen>, &'static str)> {
 
 /// What kind of chat LINE's window shows, as LINE itself sorts its chats.
 fn kind_of_open_chat(cli: &Settings, by_sight: bool) -> Result<Option<crate::plain::ChatKind>> {
-    let how = "What kind a chat is (--kind, --no-official) is told by what LINE for Windows \
+    let how = "What kind a chat is (--chat-kind, --no-official) is told by what LINE for Windows \
                tells of its window";
     if cli.android.is_some() {
         anyhow::bail!("{how}: not on an Android device");

@@ -128,11 +128,11 @@ aletsch --source picture --ocr http://host:port background 7   # 只換背景：
 * 選到哪個顏色，LINE 只用綠色外框表示；aletsch 看到外框才算成功。
 * 選單與分頁的名稱目前只在繁體中文的 LINE 上看過；英文、日文的名稱是推測的（`src/plain.rs` 最上面的表，可以加）。
 
-#### 聊天的種類（`--kind`、`--no-official`、`aletsch kinds`；實驗性）
+#### 聊天的種類（`--chat-kind`、`--no-official`、`aletsch kinds`；實驗性）
 
 **實驗性功能：還沒有在實際的 LINE 上跑過**，只用合成的視窗內容測過。
 
-LINE 的聊天清單上方有「全部／好友／群組／社群／官方帳號」的分頁。`--kind` 會在開始讀之前逐一切到每個分頁，看目前開著的聊天列在哪一個底下，把種類寫進報告與 JSON（`kind`：`friend`、`group`、`community`、`official`），最後切回「全部」。`--no-official` 則是遇到官方帳號就不讀（判斷不出種類時也不讀，並說明）。`aletsch kinds` 只數每一種有幾個聊天（加 `--titles` 列出名稱）。這些都要靠 LINE 視窗自己說的內容，所以只能配 `--source tree`；只看畫面的模式不提供。
+LINE 的聊天清單上方有「全部／好友／群組／社群／官方帳號」的分頁。`--chat-kind` 會在開始讀之前逐一切到每個分頁，看目前開著的聊天列在哪一個底下，把種類寫進報告與 JSON（`kind`：`friend`、`group`、`community`、`official`），最後切回「全部」。`--no-official` 則是遇到官方帳號就不讀（判斷不出種類時也不讀，並說明）。`aletsch kinds` 只數每一種有幾個聊天（加 `--titles` 列出名稱）。這些都要靠 LINE 視窗自己說的內容，所以只能配 `--source tree`；只看畫面的模式不提供。
 
 ## 下載
 
