@@ -92,6 +92,13 @@ pub fn parse_date(text: &str) -> Option<NaiveDate> {
 }
 
 /// A time standing alone, as a phone shows it next to a message: `9:41 PM`, `下午 9:41`, `21:41`.
+/// What LINE for Windows adds after the time of a message that has answers in a thread of
+/// its own: how many there are (with the number set in bold), or that they can be looked at.
+static RE_THREAD_TAIL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:, 查看討論串內的訊息|, <b><font color=[^>]*>[^<]*</font></b>[^,<]{0,16})$")
+        .unwrap()
+});
+
 static RE_CLOCK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"^(?:(?P<pre>上午|下午|午前|午後|AM|PM|am|pm) ?)?(?P<h>\d{1,2}):(?P<min>\d{2})(?: ?(?P<post>AM|PM|am|pm))?$",
@@ -223,6 +230,17 @@ pub fn parse_row(value: &str, known_senders: &[String]) -> Item {
     if let Some(date) = parse_date(value) {
         return Item::Date(date);
     }
+    // A message with answers in a thread says so after its time: without that it is a
+    // message like any other. Only where a time is left at the end is anything taken off.
+    let mut without = value;
+    while let Some(tail) = RE_THREAD_TAIL.find(without) {
+        without = &without[..tail.start()];
+    }
+    let value = if without.len() < value.len() && RE_TIME_TAIL.is_match(without) {
+        without
+    } else {
+        value
+    };
     let Some(c) = RE_TIME_TAIL.captures(value) else {
         return Item::Notice(value.trim().to_string());
     };
@@ -292,6 +310,43 @@ mod tests {
             text: text.to_string(),
             time: time(h, m),
         }
+    }
+
+    #[test]
+    fn a_message_with_answers_in_a_thread_is_a_message() {
+        assert_eq!(
+            parse_row("阿明, 明天見, 下午 9:05, 查看討論串內的訊息", &[]),
+            message("阿明", "明天見", 21, 5)
+        );
+        assert_eq!(
+            parse_row(
+                "阿明, 明天見, 下午 9:05, <b><font color='#07b53b'>12</font></b>則訊息",
+                &[]
+            ),
+            message("阿明", "明天見", 21, 5)
+        );
+        // Both at once, and on a message of one's own.
+        assert_eq!(
+            parse_row(
+                "好, 上午 8:00, 已讀 3, <b><font color='#07b53b'>2</font></b>則訊息, 查看討論串內的訊息",
+                &[]
+            ),
+            Item::Message {
+                sender: Sender::Me,
+                text: "好".to_string(),
+                time: time(8, 0),
+            }
+        );
+        // Words that only look like it, with no time before them, stay what they are.
+        assert_eq!(
+            parse_row("阿明已將聊天室設為, 查看討論串內的訊息", &[]),
+            Item::Notice("阿明已將聊天室設為, 查看討論串內的訊息".to_string())
+        );
+        // A message that says those words is not cut.
+        assert_eq!(
+            parse_row("阿明, 請, 查看討論串內的訊息, 下午 9:05", &[]),
+            message("阿明", "請, 查看討論串內的訊息", 21, 5)
+        );
     }
 
     #[test]
