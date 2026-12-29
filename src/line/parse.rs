@@ -25,7 +25,7 @@ pub enum Item {
     Notice(String),
     /// A message whose time could not be told, though all of it was in view (read from a
     /// picture, a time may not be found or not be read): it is kept, with the time of the
-    /// message before it, rather than left out.
+    /// message after it, rather than left out.
     Untimed { sender: Sender, text: String },
 }
 

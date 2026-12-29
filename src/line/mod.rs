@@ -1516,6 +1516,70 @@ mod tests {
     }
 
     #[test]
+    fn a_message_read_without_a_time_takes_the_time_that_follows_and_none_is_made_up() {
+        let day = |d| Entry::Item(Item::Date(NaiveDate::from_ymd_opt(2026, 3, d).unwrap()));
+        let said = |text: &str, h| {
+            Entry::Item(Item::Message {
+                sender: Sender::Me,
+                text: text.into(),
+                time: chrono::NaiveTime::from_hms_opt(h, 30, 0).unwrap(),
+            })
+        };
+        let untimed = |text: &str| {
+            Entry::Item(Item::Untimed {
+                sender: Sender::Named("Bob".into()),
+                text: text.into(),
+            })
+        };
+        let entries = vec![
+            day(1),
+            said("one", 9),
+            // Two of the minute of the message after them, which alone shows the time.
+            untimed("two"),
+            untimed("three"),
+            said("four", 11),
+            // The last of its day: nothing follows, it keeps the time before it.
+            untimed("five"),
+            // A day of which no time was read at all.
+            day(2),
+            untimed("six"),
+            day(3),
+            said("seven", 8),
+            // And the same at the very end.
+            day(4),
+            untimed("eight"),
+        ];
+        let today = NaiveDate::from_ymd_opt(2026, 3, 9).unwrap();
+        let lines = to_lines(entries, None, today, "Bob");
+        let got: Vec<(u32, &str, Option<&str>, &str)> = lines
+            .iter()
+            .map(|l| {
+                use chrono::Datelike;
+                (
+                    l.date.day(),
+                    l.time.as_str(),
+                    l.sender.as_deref(),
+                    l.text.as_str(),
+                )
+            })
+            .collect();
+        let unread = crate::sight::UNREAD;
+        assert_eq!(
+            got,
+            [
+                (1, "09:30", Some(""), "one"),
+                (1, "11:30", Some("Bob"), "two"),
+                (1, "11:30", Some("Bob"), "three"),
+                (1, "11:30", Some(""), "four"),
+                (1, "11:30", Some("Bob"), "five"),
+                (2, "00:00", None, unread),
+                (3, "08:30", Some(""), "seven"),
+                (4, "00:00", None, unread),
+            ]
+        );
+    }
+
+    #[test]
     fn the_member_count_is_not_part_of_the_title() {
         assert_eq!(strip_member_count("讀書會, 12人"), "讀書會");
         assert_eq!(strip_member_count("Open chat, 7,819"), "Open chat");
