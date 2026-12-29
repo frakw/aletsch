@@ -73,7 +73,7 @@ source to check it against (no `seen` in the JSON). What it cannot do yet:
   a picture in the background were told within the first three looks, and none of 16 chats
   on a plain background was taken for one. The plain backgrounds measured are the default
   ones of the dark and the light theme; other plain colours a user may pick have unit tests
-  only. Setting `ALETSCH_SIGHT_PICTURED=1` makes aletsch try such a chat all the same (it
+  only (13 colours, 5 of them measured on another device where a user had picked them). Setting `ALETSCH_SIGHT_PICTURED=1` makes aletsch try such a chat all the same (it
   moves the chat a few screens back and forth to learn the picture first). That is an
   experiment: much is missed or misread there, and nothing takes that path by default.
 * How far the list went is measured from the two pictures themselves (where the same rows
@@ -94,6 +94,14 @@ source to check it against (no `seen` in the JSON). What it cannot do yet:
   divider (it used to give a whole day of messages the date before). Not verified yet: at
   the very start of such a chat, if the first divider is under the announcement, the oldest
   messages may have no day and are then not written.
+* A message that the top or the bottom of the list cuts in every look (a long text with a
+  preview card) may still be read in part, with 00:00 for its time, or be left out without
+  being counted as a place that could not be joined. Joining the upper and the lower half
+  of one message across looks is not done yet.
+* A sticker sent in answer to a message: the bubble over it, which holds only what is
+  answered, and the sticker are one message, written as `[貼圖]`. Where the sticker is
+  large and runs into the day divider under it, it is still written as `[未能讀出的內容]`
+  and what it answers as a line of its own.
 * A text and the preview card of the address in it, right under it, are one message; only
   the text is kept.
 * Where reading stops before a day divider was seen, the messages older than the oldest

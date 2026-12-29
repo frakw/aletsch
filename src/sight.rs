@@ -1463,6 +1463,32 @@ impl Layout {
         let mut groups: Vec<(Side, Vec<Timed>)> = Vec::new();
         for (side, mut part) in parts {
             let timed = beside_foot(side, &part);
+            // A sticker sent in answer to a message stands under a bubble that holds only
+            // what it answers, which has no time: the two are one message, and it says the
+            // sticker. (Only where the wallpaper is of one colour is a sticker known well
+            // enough for that.)
+            let answers = model.is_none()
+                && part.loose
+                && groups
+                    .last()
+                    .filter(|(before, _)| *before == side)
+                    .and_then(|(_, group)| group.last())
+                    .is_some_and(|(last, time)| {
+                        let gap = (part.frame.y0 + 2).saturating_sub(last.frame.y1);
+                        last.text
+                            && !last.loose
+                            && !last.file
+                            && time.is_none()
+                            && gap > px(16.0) + 2
+                            && gap <= px(100.0)
+                    });
+            if answers && let Some((_, group)) = groups.last_mut() {
+                for (quoted, _) in group.iter_mut() {
+                    quoted.under = true;
+                }
+                group.push((part, timed));
+                continue;
+            }
             let joins = groups
                 .last()
                 .filter(|(before, _)| *before == side)
@@ -2191,6 +2217,8 @@ pub struct SightPhone {
     /// The lowest bubble with text seen so far: it holds one line, and tells how far the
     /// lines of the chat are apart.
     lowest: usize,
+    /// The colours the bubbles of each side had so far (left, right), with how many.
+    fills: [Vec<(Colour, usize)>; 2],
     /// How far lines of texts were seen apart while reading, until `pitch` is settled.
     apart: Vec<f64>,
     /// How far the lines of the chat are apart, measured on texts of several lines.
@@ -2230,6 +2258,7 @@ impl SightPhone {
             metrics: None,
             frames: Vec::new(),
             lowest: 0,
+            fills: [Vec::new(), Vec::new()],
             apart: Vec::new(),
             pitch: None,
             latest: None,
@@ -2534,7 +2563,34 @@ impl SightPhone {
         let from = layout.free_from.max(layout.top);
         // What the edge of the list cuts off is not whole: it is read when it is.
         let under = if self.early { px(FLOATS) } else { 2 };
-        let whole = |frame: &Rect| frame.y0 > from + under && frame.y1 + 2 < layout.bottom;
+        // A bubble that the bottom of the list cuts ends a few dots over where the list is
+        // found to end; the newest message of a chat stands well clear of it.
+        let whole = |frame: &Rect| frame.y0 > from + under && frame.y1 + px(20.0) < layout.bottom;
+
+        // The bubbles of one side are all of one colour. A field of another colour, once
+        // that colour is known well, is no bubble: a photo with a flat ground.
+        for one in &layout.found {
+            let Found::Message(message) = one else {
+                continue;
+            };
+            let side = &mut self.fills[usize::from(message.side == Side::Right)];
+            for part in message.parts.iter().filter(|p| p.text) {
+                match side.iter_mut().find(|(fill, _)| near(*fill, part.fill, 10)) {
+                    Some((_, seen)) => *seen += 1,
+                    None => side.push((part.fill, 1)),
+                }
+            }
+        }
+        let fills = self.fills.clone();
+        let odd = |side: Side, part: &Part| {
+            let side = &fills[usize::from(side == Side::Right)];
+            let most = side.iter().map(|(_, seen)| *seen).max().unwrap_or(0);
+            let own = side
+                .iter()
+                .find(|(fill, _)| near(*fill, part.fill, 10))
+                .map_or(0, |(_, seen)| *seen);
+            part.text && most >= 12 && own * 8 <= most
+        };
 
         // Everything to be read, asked for at once.
         enum What {
@@ -2575,7 +2631,11 @@ impl SightPhone {
                     }
                 }
                 Found::Message(message) => {
-                    for part in message.parts.iter().filter(|p| p.text && !p.under) {
+                    for part in message
+                        .parts
+                        .iter()
+                        .filter(|p| p.text && !p.under && !odd(message.side, p))
+                    {
                         let field = Rect {
                             x0: if part.file {
                                 part.frame.x0 + px(FILE_WORDS)
@@ -2789,7 +2849,10 @@ impl SightPhone {
                         .filter(|p| p.text && !p.under)
                         .any(|p| p.frame.width() + px(4.0) >= widest);
                     let text = joined(&texts[at], wrapped);
-                    let spoken = message.parts.iter().any(|p| p.text && !p.under);
+                    let spoken = message
+                        .parts
+                        .iter()
+                        .any(|p| p.text && !p.under && !odd(message.side, p));
                     if message.parts.iter().any(|p| p.file) && !texts[at].is_empty() {
                         // As the app tells a file: its name, until when, how large.
                         let ids = [
@@ -2815,7 +2878,11 @@ impl SightPhone {
                             message.frame,
                             vec![],
                         ));
-                    } else if let Some(part) = message.parts.iter().find(|p| !p.text) {
+                    } else if let Some(part) = message
+                        .parts
+                        .iter()
+                        .find(|p| !p.text || odd(message.side, p))
+                    {
                         // A photo fills its box; a sticker has the wallpaper around it.
                         let kind = if part.solid >= 0.9 && !part.loose {
                             "chat_ui_row_image"
@@ -3603,6 +3670,12 @@ mod tests {
             [40, 90, 60],
             [120, 80, 160],
             [128, 128, 128],
+            // Plain colours measured on chats whose background a user had changed.
+            [186, 213, 217],
+            [255, 255, 255],
+            [193, 210, 230],
+            [45, 46, 48],
+            [37, 41, 51],
         ] {
             let looks: Vec<Layout> = [400, 880, 1300]
                 .iter()
@@ -3697,6 +3770,25 @@ mod tests {
         assert_eq!(parts.len(), 2, "{:#?}", layout.found);
         assert!(parts[0].file && parts[0].text);
         assert!(!parts[1].file && parts[1].text);
+    }
+
+    #[test]
+    fn a_sticker_in_answer_is_one_message_with_what_it_answers() {
+        let mut canvas = Canvas::new();
+        // The bubble holds only what is answered and has no time; the sticker under it
+        // has the time.
+        let foot = canvas.bubble(114, 500, 600, 1, WHITE);
+        drawing(&mut canvas, 150, foot + 70, 450, foot + 330);
+        canvas.fill(480, foot + 320, 560, foot + 340, BLACK);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        assert_eq!(layout.found.len(), 1, "{:#?}", layout.found);
+        let Found::Message(message) = &layout.found[0] else {
+            panic!("a message")
+        };
+        assert_eq!(message.parts.len(), 2);
+        assert!(message.parts[0].text && message.parts[0].under);
+        assert!(message.parts[1].loose && !message.parts[1].under);
+        assert!(message.time.is_some());
     }
 
     #[test]
