@@ -706,16 +706,31 @@ fn to_lines(
             _ => {}
         }
     }
-    let mut lines = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
     let mut day: Option<NaiveDate> = None;
     let mut last_time = "00:00".to_string();
+    // Whether a message of this day gave `last_time`, and which lines still wait for the
+    // time of the message after them.
+    let mut timed = false;
+    let mut waiting: Vec<usize> = Vec::new();
     // Who wrote the message before, if it was not the user.
     let mut before: Option<String> = None;
     for item in items {
         match item {
             Item::Date(date) => {
+                // What waited in vain was the last of its day: it keeps the time before it.
+                // Where its day has no time at all, it is a part of something that was not
+                // read whole, and is said to be that rather than given a time nobody read.
+                if !timed {
+                    for at in waiting.drain(..) {
+                        lines[at].sender = None;
+                        lines[at].text = crate::sight::UNREAD.to_string();
+                    }
+                }
+                waiting.clear();
                 day = Some(date);
                 last_time = "00:00".to_string();
+                timed = false;
             }
             Item::DayWithoutYear { .. } => {}
             Item::Message { sender, text, time } => {
@@ -727,6 +742,12 @@ fn to_lines(
                 before = (!sender.is_empty()).then(|| sender.clone());
                 let Some(date) = day else { continue };
                 last_time = time.format("%H:%M").to_string();
+                timed = true;
+                // LINE shows no time beside a message where the next one of the same minute
+                // has it: a message read without a time is of the time that follows.
+                for at in waiting.drain(..) {
+                    lines[at].time = last_time.clone();
+                }
                 lines.push(Line {
                     date,
                     time: last_time.clone(),
@@ -743,6 +764,7 @@ fn to_lines(
                 };
                 before = (!sender.is_empty()).then(|| sender.clone());
                 let Some(date) = day else { continue };
+                waiting.push(lines.len());
                 lines.push(Line {
                     date,
                     time: last_time.clone(),
@@ -764,6 +786,12 @@ fn to_lines(
                     seen: None,
                 });
             }
+        }
+    }
+    if !timed {
+        for at in waiting.drain(..) {
+            lines[at].sender = None;
+            lines[at].text = crate::sight::UNREAD.to_string();
         }
     }
     if let Some(since) = since {

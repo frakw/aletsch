@@ -95,9 +95,12 @@ source to check it against (no `seen` in the JSON). What it cannot do yet:
   the very start of such a chat, if the first divider is under the announcement, the oldest
   messages may have no day and are then not written.
 * A message that the top or the bottom of the list cuts in every look (a long text with a
-  preview card) may still be read in part, with 00:00 for its time, or be left out without
-  being counted as a place that could not be joined. Joining the upper and the lower half
-  of one message across looks is not done yet.
+  preview card) is not put together from its halves yet: it may not be read at all, or
+  leave only a line `[未能讀出的內容]` in its place, and is not always counted as a place
+  that could not be joined.
+* A message with no time beside it (LINE shows the time of several messages sent within a
+  minute beside the last of them only) takes the time of the message after it; no time is
+  made up.
 * A sticker sent in answer to a message: the bubble over it, which holds only what is
   answered, and the sticker are one message, written as `[貼圖]`. Where the sticker is
   large and runs into the day divider under it, it is still written as `[未能讀出的內容]`
