@@ -199,6 +199,11 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         } catch (Reader.NoChat none) {
             state = Words.of("畫面上沒有聊天室，已停止。", "No chat is on screen. Stopped.");
             return;
+        } catch (Reader.NotUnderstood strange) {
+            state = Words.of("看不懂 LINE 顯示的日期或時間「" + strange.words + "」，已停止。請把 LINE 的語言改成中文、日文、英文或泰文再讀。",
+                    "LINE shows a day or a time as \"" + strange.words + "\", which is not understood. Stopped."
+                            + " Set LINE to Chinese, Japanese, English or Thai and read again.");
+            return;
         }
         String name = "[LINE] " + transcript.fileName();
         long writing = SystemClock.uptimeMillis();

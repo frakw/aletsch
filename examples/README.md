@@ -27,7 +27,7 @@ LINE 自己「匯出聊天」的格式：第一行是標題，每一天前面有
 | `source` | 從哪一種 LINE 讀的：`line-windows`、`line-mac`、`line-android`、`line-android-app` |
 | `title` | 聊天的名稱 |
 | `reached_start` | 有沒有讀到 LINE 給的最前面。範例裡是 `false`：這份只是聊天後面的一段 |
-| `ended` | 為什麼停下：`beginning`（讀到開頭）、`since`（只要求讀到那一天）、`time`（時間到）、`stopped`（使用者停止）、`memory`（LINE 的記憶體快用完）、`lines`（手機 App 一次能讀的行數）、`left`（聊天室離開畫面或 LINE 關閉）、`stuck`（捲不上去）、`failed`（中途出錯） |
+| `ended` | 為什麼停下：`beginning`（讀到開頭）、`since`（只要求讀到那一天）、`time`（時間到）、`stopped`（使用者停止）、`memory`（LINE 的記憶體快用完）、`lines`（手機 App 一次能讀的行數）、`left`（聊天室離開畫面或 LINE 關閉）、`stuck`（捲不上去）、`words`（日期或時間的寫法看不懂）、`failed`（中途出錯） |
 | `read_back_to` | 沒有讀到開頭時，讀到的最早一天；讀到開頭就沒有這一欄 |
 | `gaps` | 有幾處前後兩個畫面接不上，那裡可能少了訊息。範例裡是 `1` |
 | `kind` | 聊天的種類（`friend`、`group`、`community`、`official`）。只有在 Windows 上加了 `--chat-kind` 才有，所以範例裡沒有 |
@@ -66,7 +66,7 @@ LINE 自己「匯出聊天」的格式：第一行是標題，每一天前面有
 | `source` | which LINE it was read from: `line-windows`, `line-mac`, `line-android`, `line-android-app` |
 | `title` | the chat's title |
 | `reached_start` | whether the beginning of what LINE holds was reached. `false` in the example: it is only the later part of the chat |
-| `ended` | why reading ended: `beginning`, `since` (the day asked for), `time`, `stopped` (by the user), `memory` (LINE's was nearly used up), `lines` (the Android app's limit), `left` (the chat left the screen, or LINE ended), `stuck` (the list went no further), `failed` (something broke) |
+| `ended` | why reading ended: `beginning`, `since` (the day asked for), `time`, `stopped` (by the user), `memory` (LINE's was nearly used up), `lines` (the Android app's limit), `left` (the chat left the screen, or LINE ended), `stuck` (the list went no further), `words` (a day or a time written in a way that is not understood), `failed` (something broke) |
 | `read_back_to` | the oldest day read, where the beginning was not reached; absent otherwise |
 | `gaps` | how often two screens could not be joined; messages may be missing there. `1` in the example |
 | `kind` | `friend`, `group`, `community` or `official`; only with `--chat-kind` on Windows, so absent here |

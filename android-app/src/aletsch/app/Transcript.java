@@ -28,6 +28,7 @@ final class Transcript {
         LINES("lines", "已讀到一次能安全讀取的行數", "as many lines were read as are safe at one time"),
         LEFT("left", "聊天室離開了畫面，或 LINE 關閉了", "the chat left the screen, or LINE ended"),
         STUCK("stuck", "聊天室捲不上去了", "the list would not go further back"),
+        WORDS("words", "看不懂那裡的日期或時間寫法", "a day or a time there is written in a way that is not understood"),
         FAILED("failed", "中途出錯", "something went wrong on the way");
 
         final String name;

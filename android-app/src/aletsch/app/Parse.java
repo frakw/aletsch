@@ -21,6 +21,17 @@ final class Parse {
             "^(?<m>\\d{1,2})\\s?[月/.]\\s?(?<d>\\d{1,2})日?(?:\\s*[(（]?[^\\d\\s]{1,4}[)）]?)?$");
     private static final Pattern MONTH_DAY_EN = Pattern.compile(
             "^(?:[A-Za-z]{3,9},?\\s+)?(?<mon>[A-Za-z]{3,9})\\.?\\s+(?<d>\\d{1,2})$");
+    /** English where the day comes before the month: `Thu, 24 Dec`. */
+    private static final Pattern DAY_MONTH_EN = Pattern.compile(
+            "^(?:[A-Za-z]{3,9},?\\s+)?(?<d>\\d{1,2})\\s+(?<mon>[A-Za-z]{3,9})\\.?(?:,?\\s+(?<y>20\\d{2}))?$");
+    /** Thai, with or without a year, which may be counted the Thai way (543 more). */
+    private static final Pattern DAY_MONTH_TH = Pattern.compile(
+            "^(?:[^\\d\\s]+\\s+)?(?<d>\\d{1,2})\\s+(?<mon>[\u0e00-\u0e7f.]+)(?:\\s+(?<y>2[05]\\d{2}))?$");
+    private static final String[][] THAI_MONTHS = {
+        {"ม.ค.", "มกราคม"}, {"ก.พ.", "กุมภาพันธ์"}, {"มี.ค.", "มีนาคม"}, {"เม.ย.", "เมษายน"},
+        {"พ.ค.", "พฤษภาคม"}, {"มิ.ย.", "มิถุนายน"}, {"ก.ค.", "กรกฎาคม"}, {"ส.ค.", "สิงหาคม"},
+        {"ก.ย.", "กันยายน"}, {"ต.ค.", "ตุลาคม"}, {"พ.ย.", "พฤศจิกายน"}, {"ธ.ค.", "ธันวาคม"}
+    };
     private static final String[] MONTHS = {
         "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"
     };
@@ -43,6 +54,37 @@ final class Parse {
             }
         }
         return 0;
+    }
+
+    private static int thaiMonth(String name) {
+        for (int at = 0; at < THAI_MONTHS.length; at++) {
+            if (name.equals(THAI_MONTHS[at][0]) || name.equals(THAI_MONTHS[at][1])) {
+                return at + 1;
+            }
+        }
+        return 0;
+    }
+
+    /** The forms in which the month comes after the day; null if this is none of them. */
+    private static Item dayThenMonth(String text) {
+        Matcher found = DAY_MONTH_EN.matcher(text);
+        int month;
+        if (found.matches()) {
+            month = monthByName(found.group("mon"));
+        } else {
+            found = DAY_MONTH_TH.matcher(text);
+            if (!found.matches()) {
+                return null;
+            }
+            month = thaiMonth(found.group("mon"));
+        }
+        int day = Integer.parseInt(found.group("d"));
+        if (found.group("y") == null) {
+            return ymd(2024, month, day) == null ? null : Item.dayWithoutYear(month, day);
+        }
+        int year = Integer.parseInt(found.group("y"));
+        LocalDate date = ymd(year > 2400 ? year - 543 : year, month, day);
+        return date == null ? null : Item.date(date);
     }
 
     /** Spaces of every kind become plain ones: phones put narrow and non-breaking ones into times. */
@@ -72,7 +114,12 @@ final class Parse {
 
     /** A time standing alone, as a phone shows it next to a message. */
     static LocalTime clock(String text) {
-        Matcher found = CLOCK.matcher(plainSpaces(text));
+        text = plainSpaces(text);
+        // Thai has a word for the hour after the time: `13:46 น.`.
+        if (text.endsWith("น.")) {
+            text = text.substring(0, text.length() - 2).trim();
+        }
+        Matcher found = CLOCK.matcher(text);
         if (!found.matches()) {
             return null;
         }
@@ -111,6 +158,10 @@ final class Parse {
         }
         if (clock(text) != null) {
             return Item.date(today);
+        }
+        Item turned = dayThenMonth(text);
+        if (turned != null) {
+            return turned;
         }
         Matcher found = MONTH_DAY.matcher(text);
         int month;

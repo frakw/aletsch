@@ -350,6 +350,11 @@ public final class SelfTest {
         check("day", Parse.day("Thu, Dec 24", LocalDate.of(2026, 12, 27)).key(), "day 12/24");
         check("day zh", Parse.day("12月24日(四)", LocalDate.of(2026, 12, 27)).key(), "day 12/24");
         check("day full", Parse.day("2026年12月24日(四)", LocalDate.of(2026, 12, 27)).key(), "day 2026-12-24");
+        check("day th", Parse.day("อา. 27 ธ.ค.", LocalDate.of(2026, 12, 31)).key(), "day 12/27");
+        check("day th full", Parse.day("ส. 7 มี.ค. 2569", LocalDate.of(2026, 12, 31)).key(), "day 2026-03-07");
+        check("day first", Parse.day("Thu, 24 Dec 2025", LocalDate.of(2026, 12, 31)).key(), "day 2025-12-24");
+        check("no day", Parse.day("xyz 24", LocalDate.of(2026, 12, 31)), "null");
+        check("clock th", Parse.clock("13:46 น."), "13:46");
         check("yesterday", Parse.day("昨天", LocalDate.of(2026, 12, 27)).key(), "day 2026-12-26");
         check("today", Parse.day("Today", LocalDate.of(2026, 12, 27)).key(), "day 2026-12-27");
         check("no day", Parse.day("Bob joined the chat.", LocalDate.of(2026, 12, 27)), "null");
@@ -443,6 +448,9 @@ public final class SelfTest {
         private int tornFrom;
         private double tornBy;
 
+        /** Up to this message days are worded in a way nobody knows. */
+        static int strangeUntil;
+
         FakeChat(long seed, int messages, boolean tells, boolean lively) {
             random = new Random(seed);
             this.tells = tells;
@@ -455,7 +463,7 @@ public final class SelfTest {
                     day = day.plusDays(1);
                     minute = 8 * 60;
                     add(80, node("chat_ui_row_date_indicator", "FrameLayout", "", "[0,%d][1080,%d]",
-                            node("chat_ui_date_indicator_text", "TextView", day.getMonthValue() + "月" + day.getDayOfMonth() + "日(一)", "[400,%d][700,%d]", "")));
+                            node("chat_ui_date_indicator_text", "TextView", (at < strangeUntil ? "xyz " + at : day.getMonthValue() + "月" + day.getDayOfMonth() + "日(一)"), "[400,%d][700,%d]", "")));
                 }
                 boolean again = lively && at % 17 > 1 && random.nextInt(8) == 0;
                 minute += again ? 0 : random.nextInt(3);
@@ -619,6 +627,36 @@ public final class SelfTest {
         }
     }
 
+    /** Days in words nobody knows: refused where there is no other, else read as far as they are known. */
+    private static void strange() throws Exception {
+        LocalDate today = LocalDate.of(2026, 12, 27);
+        try {
+            FakeChat.strangeUntil = 1000;
+            String said = "";
+            try {
+                new Reader(new FakeChat(7, 60, true, false), today, 0).read();
+            } catch (Reader.NotUnderstood none) {
+                said = none.words;
+            }
+            check("strange days are refused", said, "xyz 51");
+            FakeChat.strangeUntil = 30;
+            FakeChat chat = new FakeChat(7, 100, true, false);
+            Transcript read = new Reader(chat, today, 0).read();
+            check("strange days end the reading", read.reachedStart, false);
+            check("and are told", read.gaps, 1);
+            // The days are 0, 17, 34, ...: from the third on they are known.
+            LocalDate known = LocalDate.of(2026, 3, 4);
+            check("nothing under a wrong day", read.lines.get(0).date, known);
+            int wanted = 0;
+            for (Transcript.Line line : chat.truth) {
+                wanted += line.date.isBefore(known) ? 0 : 1;
+            }
+            check("all that is newer is there", read.lines.size(), wanted);
+        } finally {
+            FakeChat.strangeUntil = 0;
+        }
+    }
+
     /** Chats read without the device's word that came out a line or two off. */
     private static int inexact;
 
@@ -726,6 +764,7 @@ public final class SelfTest {
         lines();
         phone();
         chats();
+        strange();
         lively(0);
         lively(6);
         System.out.println("made-up chats not read line for line where the device does not tell: " + inexact);

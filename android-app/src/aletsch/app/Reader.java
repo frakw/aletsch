@@ -32,6 +32,17 @@ final class Reader {
         void soFar(Transcript transcript);
     }
 
+    /** LINE shows its days or times in words that are not understood. */
+    static final class NotUnderstood extends Exception {
+        /** The words for a day or a time, as LINE shows them. */
+        final String words;
+
+        NotUnderstood(String words) {
+            super("a day or a time is not understood");
+            this.words = words;
+        }
+    }
+
     /** No chat is on screen. */
     static final class NoChat extends Exception {
         NoChat() {
@@ -48,6 +59,8 @@ final class Reader {
     private double listWidth;
     private double listHeight;
     private double screenWidth;
+    /** The day or time of the last look that is not understood; null if there is none. */
+    private String strange;
     /** Whether the chat left the screen while it was read. */
     boolean left;
     /** Where the time went, for whoever measures a run. */
@@ -119,6 +132,12 @@ final class Reader {
             if (list == null) {
                 return null;
             }
+            strange = null;
+            for (Node row : list.children) {
+                if (strange == null) {
+                    strange = Phone.strangeWords(row, today);
+                }
+            }
             return Strip.seen(list.children, listY, listY + listHeight, screenWidth, today, top, bottom);
         } finally {
             nanosParsing += System.nanoTime() - began;
@@ -174,7 +193,7 @@ final class Reader {
         return items;
     }
 
-    Transcript read() throws NoChat, InterruptedException {
+    Transcript read() throws NoChat, NotUnderstood, InterruptedException {
         Node root = screen.look();
         Node list = root == null ? null : root.named(Phone.MESSAGE_LIST);
         if (list == null) {
@@ -253,6 +272,20 @@ final class Reader {
                 if (now == null) {
                     left = true;
                     transcript.ended = Transcript.Ended.LEFT;
+                    break;
+                }
+                if (strange != null) {
+                    // Reading on would put messages under a wrong day or leave them out. What was
+                    // read before is good and is kept, and that older ones are missing is told.
+                    boolean dated = false;
+                    for (Strip.Placed row : strip.rows) {
+                        dated |= row.row.day(today) != null;
+                    }
+                    if (!dated) {
+                        throw new NotUnderstood(strange);
+                    }
+                    transcript.ended = Transcript.Ended.WORDS;
+                    transcript.gaps += 1;
                     break;
                 }
                 bottom = false;

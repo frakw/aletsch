@@ -2267,8 +2267,8 @@ impl<'a> Reader<'a> {
                 if !strip.rows.iter().any(|row| is_day(&row.entry)) {
                     anyhow::bail!(
                         "LINE shows a day or a time as \"{words}\", which is not understood, so \
-                         no message could be put under its day. Set LINE to Chinese, Japanese \
-                         or English while it is read (on the phone: Settings, Apps, LINE, \
+                         no message could be put under its day. Set LINE to Chinese, Japanese, \
+                         English or Thai while it is read (on the phone: Settings, Apps, LINE, \
                          Language) and read the chat again"
                     );
                 }

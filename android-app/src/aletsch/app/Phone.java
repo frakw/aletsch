@@ -177,6 +177,34 @@ final class Phone {
         return false;
     }
 
+    /**
+     * A day or a time this row shows in words that are not understood; null if there is none.
+     * Without the day what stands under it would be put under the day before, and a message
+     * without its time be left out.
+     */
+    static String strangeWords(Node row, LocalDate today) {
+        for (Node node : row.walk()) {
+            if (node.id.equals("chat_ui_row_date_indicator")) {
+                for (Node inner : node.walk()) {
+                    if (!inner.text.isEmpty()) {
+                        if (Parse.day(inner.text, today) == null) {
+                            return inner.text;
+                        }
+                        break;
+                    }
+                }
+            } else if (node.id.equals("chat_ui_row_timestamp") && Parse.clock(node.text) == null) {
+                // (Only what holds a figure is a time: a message on its way may say so there.)
+                for (int at = 0; at < node.text.length(); at++) {
+                    if (Character.isDigit(node.text.charAt(at))) {
+                        return node.text;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
     /** Take one row of the message list apart. A row may hold a day divider and a message. */
     static List<Found> entries(Node row, LocalDate today, double screenWidth) {
         List<Found> found = new ArrayList<Found>();
