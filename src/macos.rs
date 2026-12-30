@@ -198,6 +198,9 @@ fn role_of(native: &str) -> Role {
     }
 }
 
+/// How often a look at a list is taken again because the list moved meanwhile.
+const LOOKS_AT_REST: usize = 25;
+
 /// How far apart the points are at which a list is asked for its rows; less than a row is high.
 const ROW_PROBE_STEP: f64 = 12.0;
 /// How far across the list a row is asked for, as parts of its width.
@@ -480,6 +483,44 @@ impl MacLine {
         rows
     }
 
+    /// Whether a row is still where it was found.
+    fn stands(&self, row: &Node) -> bool {
+        self.handles.get(row.handle).is_some_and(|element| {
+            let top = pair_attribute(element.0, "AXPosition", AX_VALUE_POINT).b;
+            (top - row.frame.y).abs() < 0.5
+        })
+    }
+
+    /// The rows of a list as they are found right now, at rest or not.
+    fn rows_now(&mut self, list: Frame) -> Vec<Node> {
+        self.handles.clear();
+        // Which of the two ways tells the rows of a list is the same for every look at it: the
+        // first look that finds any row tries both, and the one that found more is kept. (The
+        // app, asked at a point over the messages of a newer LINE, may still answer with a
+        // label that floats over them, which is no row.)
+        let known = self
+            .ways
+            .iter()
+            .find(|(x, _)| (x - list.x).abs() < 1.0)
+            .map(|way| way.1);
+        match known {
+            Some(true) => self.rows_at_points(list),
+            Some(false) => self.rows_by_probing(list),
+            None => {
+                let by_app = self.rows_by_probing(list);
+                let by_list = self.rows_at_points(list);
+                if !by_app.is_empty() || !by_list.is_empty() {
+                    self.ways.push((list.x, by_list.len() > by_app.len()));
+                }
+                if by_list.len() > by_app.len() {
+                    by_list
+                } else {
+                    by_app
+                }
+            }
+        }
+    }
+
     /// The rows in view, found by asking the list itself what is at a point, down the list.
     ///
     /// Newer versions of LINE answer a point over a message with the pane around the list
@@ -630,32 +671,20 @@ impl Screen for MacLine {
     }
 
     fn rows_in_view(&mut self, list: Frame) -> Result<Vec<Node>> {
-        self.handles.clear();
-        // Which of the two ways tells the rows of a list is the same for every look at it: the
-        // first look that finds any row tries both, and the one that found more is kept. (The
-        // app, asked at a point over the messages of a newer LINE, may still answer with a
-        // label that floats over them, which is no row.)
-        let known = self
-            .ways
-            .iter()
-            .find(|(x, _)| (x - list.x).abs() < 1.0)
-            .map(|way| way.1);
-        let rows = match known {
-            Some(true) => self.rows_at_points(list),
-            Some(false) => self.rows_by_probing(list),
-            None => {
-                let by_app = self.rows_by_probing(list);
-                let by_list = self.rows_at_points(list);
-                if !by_app.is_empty() || !by_list.is_empty() {
-                    self.ways.push((list.x, by_list.len() > by_app.len()));
-                }
-                if by_list.len() > by_app.len() {
-                    by_list
-                } else {
-                    by_app
-                }
+        // The list glides on for a while after the wheel, and its rows are asked one after the
+        // other: a look at a list that moves meanwhile can hold one row twice, at two heights,
+        // or miss one. So a look counts only if every row still stands where it was found.
+        let mut rows = self.rows_now(list);
+        for _ in 0..LOOKS_AT_REST {
+            if rows.iter().all(|row| self.stands(row)) {
+                break;
             }
-        };
+            if std::env::var_os("ALETSCH_TRACE").is_some() {
+                eprintln!("  the list moved while it was looked at: again");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            rows = self.rows_now(list);
+        }
         Ok(rows)
     }
 
