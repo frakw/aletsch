@@ -65,6 +65,18 @@ impl Desk {
         let bottom = (h / 2..h - 20)
             .rev()
             .find(|y| across(*y).is_some() && mostly_own(y + 1) && mostly_own(y + 3))?;
+        // A message being answered stands in a bar of LINE's own colour over that line, with
+        // a line of its own over it: the list ends there, and the bar is no part of it.
+        let own_share = |y: usize| (x0..x1).filter(|x| is_own(*x, y)).count() * 100 / (x1 - x0);
+        let bar = (bottom.saturating_sub(h / 6)..bottom)
+            .rev()
+            .take_while(|y| own_share(*y) >= 60)
+            .count();
+        let bottom = if bar >= 16 && across(bottom - bar - 1).is_some() {
+            bottom - bar - 1
+        } else {
+            bottom
+        };
         let line = (8..h / 3).find(|y| across(*y).is_some() && mostly_own(y + 2))?;
         (line + 100 < bottom).then_some(Self { left, line, bottom })
     }
@@ -333,6 +345,29 @@ mod tests {
         let px = |length: f64| (length * measures.unit).round() as usize;
         assert_eq!(measures.above + px(measures.head), 108);
         assert_eq!((px(measures.left), px(measures.right)), (60, 19));
+    }
+
+    #[test]
+    fn the_bar_of_a_message_being_answered_is_not_part_of_the_list() {
+        let mut picture = window();
+        let w = picture.width as usize;
+        let mut fill = |x0: usize, y0: usize, x1: usize, y1: usize, colour: Colour| {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    picture.pixels[(y * w + x) * 3..(y * w + x) * 3 + 3].copy_from_slice(&colour);
+                }
+            }
+        };
+        // The bar: a line, LINE's own colour under it, a face and a name at its left and
+        // a small picture with a cross at its right.
+        fill(301, 545, w, 546, [63, 63, 63]);
+        fill(301, 546, w, 600, OWN);
+        fill(312, 561, 336, 585, [150, 120, 90]);
+        fill(344, 567, 384, 579, [247, 247, 247]);
+        fill(820, 553, 858, 593, [223, 223, 223]);
+        fill(872, 566, 882, 576, [163, 164, 166]);
+        let desk = Desk::of(&picture).unwrap();
+        assert_eq!((desk.left, desk.line, desk.bottom), (301, 45, 545));
     }
 
     #[test]
