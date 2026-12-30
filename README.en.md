@@ -17,6 +17,11 @@ aletsch **exports**: it writes the text of a chat, as far as the screen shows it
 that are yours. It is **not** LINE's backup and restore: what it writes cannot be put back
 into LINE. To move your chats to a new phone, use LINE's own backup.
 
+**If the text of one chat is all you want, use LINE's own export on the phone first** (it sends
+the chat history as a text file): it is quick and needs nothing else. aletsch is for where that
+does not do: a JSON, the screens kept beside the text, only the days since a date, or only LINE
+on a computer at hand.
+
 | | |
 |---|---|
 | The text of one chat as TXT (the format of LINE's "export chat") and JSON | yes |
