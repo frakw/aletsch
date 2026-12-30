@@ -465,6 +465,29 @@ fn part_of(whole: &Entry, part: &Entry) -> bool {
         }
 }
 
+/// Whether the two are views of the same end of one message, as far as they tell.
+fn same_end(a: &Entry, b: &Entry) -> bool {
+    matches!((a, b), (Entry::Piece { upper: a, .. }, Entry::Piece { upper: b, .. }) if a == b)
+        && !unlike(a, b)
+}
+
+/// Whether two rows an app told are certainly not the same one: they are of another kind, or
+/// say something else.
+fn unlike(a: &Entry, b: &Entry) -> bool {
+    match (a, b) {
+        (Entry::Piece { upper: a, piece: p }, Entry::Piece { upper: b, piece: q }) => {
+            a != b || p.said.is_some() && q.said.is_some() && p.said != q.said
+        }
+        (Entry::Piece { piece, .. }, whole) | (whole, Entry::Piece { piece, .. }) => match whole {
+            Entry::Item(Item::Message { text, .. }) => {
+                piece.said.as_ref().is_some_and(|said| said != text)
+            }
+            _ => true,
+        },
+        _ => a != b,
+    }
+}
+
 /// How far a row went between two looks, if `old` and `new` may be the same one.
 fn way(old: &Seen, new: &Seen) -> Option<f64> {
     let end = |whole: &Seen, part: &Seen| match part.entry {
@@ -1003,6 +1026,8 @@ impl Strip {
                 Some(known) => {
                     let id = self.rows[known].id;
                     let was = &self.rows[known];
+                    // What an app tells of a row is what it says: another one may stand there.
+                    let other = !self.read && !placed.names(was) && unlike(&was.entry, &row.entry);
                     // The whole row is worth more than a part of it seen before.
                     let better = row.whole() && !was.whole()
                         // And a message with its time more than the same without.
@@ -1013,11 +1038,15 @@ impl Strip {
                         // and words.
                         || placed.names(was)
                         // And how high a row is now more than how high it was.
-                        || !self.read && row.whole() && was.entry == row.entry;
-                    if better {
+                        || !self.read && row.whole() && was.entry == row.entry
+                        // And of two views of one end of a message the one that shows more:
+                        // of the lower end no more may have been in view before than a strip
+                        // without its words and its time.
+                        || !self.read && same_end(&was.entry, &row.entry) && row.height > was.height;
+                    if better && !other {
                         ids.push(id);
                         self.rows[known] = Placed { id, ..placed };
-                    } else if !self.read && row.whole() && was.whole() && was.entry != row.entry {
+                    } else if other {
                         // What an app tells of a row is what it says: another row stands
                         // there, one that has gone since, or a look was put a little wrong.
                         // Whichever it is, this row is one more and is not left out for it.
@@ -3029,6 +3058,31 @@ mod tests {
         parted.extend(look(736.0, &["e", "f"]));
         assert_eq!(strip.add(parted, 236.0).1, 4);
         assert_eq!(texts(strip), ["a", "b", "x", "y", "c", "d", "e", "f"]);
+    }
+
+    #[test]
+    fn a_message_whose_lower_end_was_first_seen_as_a_strip_is_not_left_out() {
+        let time = chrono::NaiveTime::from_hms_opt(15, 35, 0);
+        let lower = |height: f64, said: Option<&str>| {
+            let mut row = part(271.0, height, false, said.unwrap_or("[photo]"));
+            if let Entry::Piece { piece, .. } = &mut row.entry {
+                piece.said = said.map(str::to_string);
+                piece.time = time.filter(|_| said.is_some());
+            }
+            row
+        };
+        let mut upper = part(727.0, 1342.0, true, "long");
+        if let Entry::Piece { piece, .. } = &mut upper.entry {
+            piece.said = Some("long".to_string());
+            piece.time = None;
+        }
+        let mut strip = Strip::default();
+        strip.add(vec![lower(65.0, None)], 0.0);
+        strip.sure = true;
+        strip.add(vec![lower(1152.0, Some("long"))], 1087.0);
+        strip.add(vec![upper], 1087.0);
+        let (entries, _, loose) = strip.oldest_first_placed();
+        assert_eq!((entries.len(), loose.len()), (1, 0));
     }
 
     #[test]
