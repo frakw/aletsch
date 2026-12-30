@@ -481,13 +481,22 @@ impl Strip {
     /// everywhere), no row of the look may stand where another one is known, and no other
     /// place may do as well.
     fn among(&self, now: &[Seen]) -> Option<f64> {
+        let (offset, _) = self.among_rows(now, |_| true)?;
+        Some(self.offset - offset)
+    }
+
+    /// As [`Strip::among`], among the rows `of` holds for only: what must be added to a
+    /// row's place on the screen for its place in the chat by them, and the stretch of the
+    /// first row found again.
+    fn among_rows(&self, now: &[Seen], of: impl Fn(&Placed) -> bool) -> Option<(f64, usize)> {
+        let known: Vec<&Placed> = self.rows.iter().filter(|row| of(row)).collect();
         let rows: Vec<&Seen> = now.iter().filter(|row| row.whole()).collect();
         let alike = |row: &Seen, known: &Placed| {
             known.entry == row.entry && (known.height - row.height).abs() < 1.0
         };
         let mut offsets: Vec<f64> = Vec::new();
         for row in &rows {
-            for known in self.rows.iter().filter(|known| alike(row, known)) {
+            for known in known.iter().filter(|known| alike(row, known)) {
                 let offset = known.at - row.top;
                 if !offsets
                     .iter()
@@ -501,13 +510,12 @@ impl Strip {
             let mut found: Vec<&Entry> = Vec::new();
             for row in &rows {
                 let at = row.top + offset;
-                if self
-                    .rows
+                if known
                     .iter()
                     .any(|known| alike(row, known) && (known.at - at).abs() < SAME_PLACE)
                 {
                     found.push(&row.entry);
-                } else if self.rows.iter().any(|known| {
+                } else if known.iter().any(|known| {
                     known.whole()
                         && same_room((at, at + row.height), (known.at, known.at + known.height))
                 }) {
@@ -518,7 +526,17 @@ impl Strip {
         };
         let mut fitting = offsets.into_iter().filter(|offset| fits(*offset));
         let offset = fitting.next()?;
-        fitting.next().is_none().then_some(self.offset - offset)
+        if fitting.next().is_some() {
+            return None;
+        }
+        let stretch = rows.iter().find_map(|row| {
+            let at = row.top + offset;
+            known
+                .iter()
+                .find(|known| alike(row, known) && (known.at - at).abs() < SAME_PLACE)
+                .map(|known| known.stretch)
+        })?;
+        Some((offset, stretch))
     }
 
     /// How far the rows moved since the last look that was taken in, by where the screen
@@ -691,6 +709,18 @@ impl Strip {
             };
             if alone(&before, &after) + alone(&after, &before) > 0 {
                 self.gaps += 1;
+            }
+        }
+        // In a stretch set apart from the others (nothing was known where it began): where
+        // a look of it shows rows of another one, it is known where it lies, and its rows
+        // are put there. Reading upwards from messages that came in meanwhile comes to
+        // those that were read before.
+        if moved.is_some() && self.apart.contains(&self.stretch) {
+            let here = self.stretch;
+            if let Some((offset, other)) = self.among_rows(&now, |row| row.stretch != here) {
+                let shift = offset - self.offset;
+                self.stretch = other;
+                self.laid_to(here, shift);
             }
         }
         self.last_offset = self.offset;
@@ -1800,6 +1830,34 @@ mod tests {
             places
         };
         assert!(places.windows(2).all(|pair| pair[1] - pair[0] == 50.0));
+        assert_eq!(
+            words(strip),
+            [
+                "m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "n1", "n2", "n3", "n4"
+            ]
+        );
+    }
+
+    #[test]
+    fn reading_upwards_from_messages_that_came_in_meets_the_rows_read_before() {
+        // As above, on a screen that tells only how far the list went from look to look.
+        let mut strip = read_upwards();
+        strip.newest = true;
+        assert_eq!(
+            strip.add(look(100.0, &["n1", "n2", "n3", "n4"]), 0.0),
+            (None, 4)
+        );
+        strip.newest = false;
+        (strip.sure, strip.exact) = (true, true);
+        // Two known rows in view: too few to say where this is.
+        strip.add(look(100.0, &["m7", "m8", "n1", "n2"]), 100.0);
+        assert_eq!(strip.gaps, 1);
+        // Four: the stretch is laid to them, and what it held of them is not kept twice.
+        assert_eq!(
+            strip.add(look(100.0, &["m5", "m6", "m7", "m8"]), 100.0).1,
+            0
+        );
+        assert_eq!(strip.gaps, 0);
         assert_eq!(
             words(strip),
             [

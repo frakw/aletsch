@@ -3165,6 +3165,11 @@ pub struct Sight<G: Glass> {
     reading: Duration,
 }
 
+/// How many looks back a look is found again by: the list is moved back a few times after
+/// a look that could not be followed, no further. Looks from long before are not asked: in
+/// a chat of many photos alike, some look of all would always seem to show the same.
+const RECENT: usize = 12;
+
 /// A look whose place was known: the stretch it was in, how far the list had gone then, and
 /// what each of its rows showed.
 struct Stood {
@@ -3520,6 +3525,7 @@ impl<G: Glass> Sight<G> {
             .stood
             .iter()
             .rev()
+            .take(RECENT)
             .filter(|stood| !others || stood.stretch != self.stretch)
         {
             match laid_over(&stood.marks, now) {
@@ -3535,6 +3541,9 @@ impl<G: Glass> Sight<G> {
 
     /// Keep this look for finding the place of later ones, its place being known.
     fn stood_here(&mut self) {
+        if self.stood.len() >= RECENT {
+            self.stood.remove(0);
+        }
         self.stood.push(Stood {
             stretch: self.stretch,
             travel: self.travel,
