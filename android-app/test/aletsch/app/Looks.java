@@ -95,9 +95,19 @@ final class Looks {
         Transcript transcript = new Transcript();
         transcript.title = arguments[2];
         transcript.gaps = strip.gaps;
-        transcript.lines.addAll(Transcript.toLines(strip.oldestFirst(), LocalDate.parse(arguments[1]), arguments[2]));
+        List<Item> items = strip.oldestFirst();
+        // Where parts could not be kept: by how many lines are newer.
+        StringBuilder newer = new StringBuilder();
+        for (int place : strip.loosePlaces) {
+            int count = 0;
+            for (Item item : items.subList(place, items.size())) {
+                count += item.kind == Item.DATE || item.kind == Item.DAY_WITHOUT_YEAR ? 0 : 1;
+            }
+            newer.append(' ').append(count);
+        }
+        transcript.lines.addAll(Transcript.toLines(items, LocalDate.parse(arguments[1]), arguments[2]));
         transcript.gaps += strip.loose;
         Files.write(Paths.get(arguments[3]), transcript.json().getBytes(StandardCharsets.UTF_8));
-        System.out.println(lines.size() + " lines kept, " + transcript.lines.size() + " lines of the chat, gaps " + transcript.gaps + ", rows in the room of others " + strip.crowded);
+        System.out.println(lines.size() + " lines kept, " + transcript.lines.size() + " lines of the chat, gaps " + transcript.gaps + ", looks joined to nothing " + strip.gaps + ", rows in the room of others " + strip.crowded + ", parts not kept, with so many newer:" + newer);
     }
 }

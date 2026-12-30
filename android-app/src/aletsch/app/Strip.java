@@ -333,8 +333,27 @@ final class Strip {
     /**
      * Whether a row that stands once in both looks cannot be where the told distance puts it,
      * and nothing says where it is: its lower end was seen, and now its upper end below that.
+     * Or whether one that ought to be well in view by that distance is nowhere to be seen.
      */
     private boolean disagrees(List<Seen> now, double expected) {
+        if (!now.isEmpty()) {
+            Seen end = now.get(now.size() - 1);
+            double from = now.get(0).top + 60.0;
+            double to = end.top + end.height - 60.0;
+            for (Seen old : last) {
+                String words = words(old);
+                double at = old.anchor() + expected;
+                // (A mark such as [照片] may become another one when the picture comes.)
+                // An upper end at the edge that does not show its words yet may be the row.
+                if (end.piece != null && end.upper && end.piece.said == null && Math.abs(end.top - at) < 200.0) {
+                    continue;
+                }
+                if (words != null && !words.startsWith("[") && !(old.piece != null && old.piece.said == null) && !old.upper
+                        && at > from && at < to && count(now, words) == 0) {
+                    return true;
+                }
+            }
+        }
         for (Seen old : last) {
             String words = words(old);
             if (words == null || count(last, words) != 1 || count(now, words) != 1) {

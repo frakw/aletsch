@@ -854,11 +854,36 @@ impl Strip {
 
     /// Whether a row that stands once in both looks cannot be where the told distance puts it,
     /// and nothing says where it is: or its lower end was seen, and now its upper end below.
+    /// Or whether one that ought to be well in view by that distance is nowhere to be seen.
     fn disagrees(&self, now: &[Seen], expected: f64) -> bool {
-        !self.read
-            && self.sure
-            && expected > 0.0
-            && self.known_again(now).any(|(old, new)| {
+        if self.read || !self.sure || expected <= 0.0 {
+            return false;
+        }
+        let gone = now.first().zip(now.last()).is_some_and(|(first, last)| {
+            let view = first.top + 60.0..last.top + last.height - 60.0;
+            self.last.iter().any(|old| {
+                // Of an upper end, or a part that does not show its words, too little is known.
+                let says = !matches!(
+                    &old.entry,
+                    Entry::Piece { upper, piece } if *upper || piece.said.is_none()
+                );
+                // (A mark such as `[照片]` may become another one when the picture comes.)
+                let words = old.words().filter(|words| says && !words.starts_with('['));
+                // An upper end at the edge that does not show its words yet may be the row.
+                let at = old.anchor() + expected;
+                let hidden = matches!(
+                    &last.entry,
+                    Entry::Piece { upper: true, piece } if piece.said.is_none()
+                ) && (last.top - at).abs() < SHIFT;
+                words.filter(|_| !hidden).is_some_and(|words| {
+                    view.contains(&at)
+                        && !now.iter().any(|new| new.words() == Some(words))
+                })
+            })
+        });
+        gone || self
+            .known_again(now)
+            .any(|(old, new)| {
                 way(old, new).is_some_and(|way| way > expected + SHIFT)
                     || matches!(
                         (&old.entry, &new.entry),
@@ -3300,6 +3325,10 @@ mod tests {
         assert_eq!(strip.joins(&now("[照片]"), 900.0), None);
         // What the device told holds where nothing speaks against it.
         assert_eq!(strip.joins(&now("other"), 900.0), Some(900.0));
+        // A text that ought to be well in view and is nowhere was pushed out of it.
+        let strip = begun(vec![row(300.0, 319.0, "one", 5)]);
+        assert_eq!(strip.joins(&now("other"), 900.0), None);
+        assert_eq!(strip.joins(&now("other"), 1900.0), Some(1900.0));
     }
 
     fn said(sender: &str, text: &str, minute: u32) -> Entry {

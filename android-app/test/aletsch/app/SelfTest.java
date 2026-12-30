@@ -240,6 +240,13 @@ public final class SelfTest {
         strip.add(new ArrayList<Strip.Seen>(Arrays.asList(said("[照片]", 5, 300, 319), said("two", 6, 640, 377))), 0.0);
         strip.sure = true;
         check("one mark is no proof", String.valueOf(strip.joins(new ArrayList<Strip.Seen>(Arrays.asList(said("a", 3, 280, 1400), said("[照片]", 5, 1700, 319))), 900.0)), "null");
+        // What ought to be well in view is nowhere: pushed out of it.
+        strip = new Strip();
+        strip.add(new ArrayList<Strip.Seen>(Arrays.asList(said("one", 5, 300, 319), said("two", 6, 640, 377))), 0.0);
+        strip.sure = true;
+        check("a row that is not there", String.valueOf(strip.joins(new ArrayList<Strip.Seen>(Arrays.asList(said("a", 3, 280, 1700))), 900.0)), "null");
+        check("it may be the end at the edge", String.valueOf(strip.joins(new ArrayList<Strip.Seen>(Arrays.asList(said("a", 3, 280, 900), part(true, null, null, 1204, 300))), 900.0)), "900.0");
+        check("beyond the edge says nothing", String.valueOf(strip.joins(new ArrayList<Strip.Seen>(Arrays.asList(said("a", 3, 280, 900))), 900.0)), "900.0");
         // Its lower end was seen, and now its upper end stands below where that would be.
         strip = new Strip();
         strip.add(new ArrayList<Strip.Seen>(Arrays.asList(part(false, "long", LocalTime.of(9, 5), 271, 198), said("two", 6, 487, 269))), 0.0);
