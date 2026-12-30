@@ -234,7 +234,7 @@ final class Strip {
         }
         // The upper end shows who sent it, the lower end when.
         if (part.upper) {
-            return part.piece.sender == whole.item.sender && part.piece.name.equals(whole.item.name);
+            return mayBeOf(part.piece, whole.item);
         }
         return part.piece.time == null || part.piece.time.equals(whole.item.time);
     }
@@ -829,9 +829,15 @@ final class Strip {
         return moved;
     }
 
+    /** Whether nothing a part shows of its sender speaks against its being of this message. */
+    private static boolean mayBeOf(Piece part, Item whole) {
+        return part.sender == Item.UNKNOWN || whole.sender == Item.UNKNOWN && part.sender != Item.NAMED
+                || part.sender == whole.sender && part.name.equals(whole.name);
+    }
+
     private static boolean sameMessage(Item whole, Item pieced) {
         return whole.text.equals(pieced.text) && whole.time != null && whole.time.equals(pieced.time)
-                && (pieced.sender == Item.UNNAMED
+                && (pieced.sender == Item.UNNAMED || pieced.sender == Item.UNKNOWN || whole.sender == Item.UNKNOWN
                         || pieced.sender == whole.sender && pieced.name.equals(whole.name));
     }
 
@@ -848,7 +854,7 @@ final class Strip {
         }
         if (part.row.upper) {
             return Math.abs(part.at - whole.at) < Math.min(200.0, whole.height * 0.95)
-                    && piece.sender == item.sender && piece.name.equals(item.name);
+                    && mayBeOf(piece, item);
         }
         return sameEnd(whole, part) && (piece.time == null || piece.time.equals(item.time));
     }
@@ -931,7 +937,10 @@ final class Strip {
             Item message;
             if (head != null) {
                 String text = head.said != null ? head.said : piece.said != null ? piece.said : head.text;
-                message = Item.message(head.sender, head.name, text, piece.time);
+                // The upper end shows the name; whose a message without one is the side of the
+                // time tells, which the lower end shows.
+                boolean byTheLower = head.sender != Item.NAMED && piece.sender != Item.UNKNOWN;
+                message = Item.message(byTheLower ? piece.sender : head.sender, byTheLower ? piece.name : head.name, text, piece.time);
             } else {
                 message = Item.message(piece.sender, piece.name, piece.said != null ? piece.said : piece.text, piece.time);
             }

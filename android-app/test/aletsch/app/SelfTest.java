@@ -336,7 +336,10 @@ public final class SelfTest {
         for (Transcript.Line line : Transcript.toLines(items, LocalDate.of(2026, 1, 5), "Carol")) {
             got.append(line.date).append(' ').append(line.sender).append(';');
         }
-        check("years and names", got, "2025-12-30 Bob;2025-12-30 Bob;2026-01-02 ;2026-01-02 Carol;");
+        check("years and names", got, "2025-12-30 Bob;2025-12-30 Bob;2026-01-02 ;2026-01-02 null;");
+        // Where nobody of another name wrote, the chat is named after the other person.
+        check("a chat between two", Transcript.toLines(new ArrayList<Item>(Arrays.asList(Item.date(LocalDate.of(2026, 1, 2)),
+                Item.message(Item.UNNAMED, "", "hi", LocalTime.of(9, 0)))), LocalDate.of(2026, 1, 5), "Carol").get(0).sender, "Carol");
 
         // Rows become dated lines: what stands before any divider is left out, a notice has
         // no time.
@@ -391,6 +394,33 @@ public final class SelfTest {
     private static String node(String id, String cls, String text, String bounds, String inner) {
         return "<node text=\"" + text + "\" resource-id=\"jp.naver.line.android:id/" + id
                 + "\" class=\"android.widget." + cls + "\" content-desc=\"\" bounds=\"" + bounds + "\">" + inner + "</node>";
+    }
+
+    /** Whose a message without a name is: by the read mark, the side of the time, then the nearer side. */
+    private static void sides() {
+        String[][] all = {
+                {"read, whatever its width", "0", "[60,440][1060,760]", "[60,770][200,800]", "Read"},
+                {"wide, the time before it", "0", "[230,440][1060,760]", "[90,720][220,760]", ""},
+                {"wide, the time after it", "2", "[30,440][850,760]", "[860,720][990,760]", ""},
+                {"no time beside it, nearer the left", "2", "[114,440][800,560]", "", ""},
+                {"no time beside it, nearer the right", "0", "[400,440][1060,560]", "", ""},
+                {"in the middle", "3", "[100,440][980,560]", "", ""},
+                {"no bubble", "3", "", "[860,720][990,760]", ""}};
+        for (String[] one : all) {
+            String parts = (one[2].isEmpty() ? "" : node("chat_ui_row_message_layout", "FrameLayout", "", one[2],
+                            node("chat_ui_message_text", "TextView", "hi", one[2], "")))
+                    + (one[3].isEmpty() ? "" : node("chat_ui_row_timestamp", "TextView", "9:41\u202fPM", one[3], ""))
+                    + (one[4].isEmpty() ? "" : node("chat_ui_row_read_count", "TextView", one[4], "[60,740][200,765]", ""));
+            Node row = XmlDump.parse("<hierarchy>" + messageRow(400, parts) + "</hierarchy>");
+            Phone.Found found = Phone.entries(row, LocalDate.of(2026, 12, 27)).get(0);
+            check(one[0], found.piece.sender, Integer.parseInt(one[1]));
+        }
+        Transcript told = new Transcript();
+        told.title = "Book club";
+        told.lines.addAll(Transcript.toLines(new ArrayList<Item>(Arrays.asList(Item.date(LocalDate.of(2026, 1, 2)),
+                Item.message(Item.UNKNOWN, "", "hi", LocalTime.of(9, 0)), Item.notice("a notice"))), LocalDate.of(2026, 1, 5), "Book club"));
+        check("nobody known in the text", told.export("me").contains("09:00\t[LINE 沒有說是誰]\thi\n09:00\ta notice\n"), true);
+        check("nobody known in the JSON", told.json().split("\"sender\": null", -1).length, 2);
     }
 
     private static String messageRow(int top, String parts) {
@@ -771,6 +801,7 @@ public final class SelfTest {
         card();
         keptLooks();
         lines();
+        sides();
         phone();
         chats();
         strange();

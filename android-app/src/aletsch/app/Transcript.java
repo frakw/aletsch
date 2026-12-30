@@ -88,14 +88,22 @@ final class Transcript {
         LocalDate day = null;
         // Who wrote the message before, if it was not the user.
         String before = null;
+        // A chat is named after the other person only where there is one other person: where
+        // somebody of another name wrote, it says nothing of who sent a message.
+        boolean several = false;
+        for (Item item : items) {
+            several |= item.kind == Item.MESSAGE && item.sender == Item.NAMED && !item.name.equals(title);
+        }
         for (Item item : items) {
             if (item.kind == Item.DATE) {
                 day = item.date;
             } else if (item.kind == Item.MESSAGE) {
                 String sender = item.sender == Item.ME ? ""
                         : item.sender == Item.NAMED ? item.name
-                        : before != null ? before : title;
-                before = sender.isEmpty() ? null : sender;
+                        : item.sender == Item.UNKNOWN ? null
+                        : before != null ? before
+                        : several ? null : title;
+                before = sender == null || sender.isEmpty() ? null : sender;
                 if (day == null) {
                     continue;
                 }
@@ -168,6 +176,9 @@ final class Transcript {
             if (line.sender != null) {
                 out.append(",\n      \"sender\": ");
                 quoted(line.sender, out);
+            } else if (line.time != null) {
+                // A message LINE does not tell the sender of; a notice has none.
+                out.append(",\n      \"sender\": null");
             }
             out.append(",\n      \"text\": ");
             quoted(line.text, out);
@@ -201,6 +212,9 @@ final class Transcript {
         return zh.isEmpty() ? null : "不完整：" + zh + "。Incomplete: " + en + ".";
     }
 
+    /** Stands for the sender of a message LINE does not tell the sender of. */
+    static final String NOBODY_KNOWN = "[LINE 沒有說是誰]";
+
     /** The chat as LINE's phone apps write one out as text: a format other programs read. */
     String export(String ownName) {
         StringBuilder out = new StringBuilder("[LINE] " + title + "的聊天記錄\n");
@@ -213,7 +227,7 @@ final class Transcript {
         String last = "00:00";
         for (Line line : lines) {
             // LINE's own export has a line for a message somebody else unsent, and none for one's own.
-            if (line.sender == null && saysOwnUnsent(line.text)) {
+            if (line.sender == null && line.time == null && saysOwnUnsent(line.text)) {
                 continue;
             }
             if (!line.date.equals(day)) {
@@ -229,6 +243,8 @@ final class Transcript {
             out.append(last).append('\t');
             if (line.sender != null) {
                 out.append(line.sender.isEmpty() ? ownName : line.sender).append('\t');
+            } else if (line.time != null) {
+                out.append(NOBODY_KNOWN).append('\t');
             }
             out.append(text).append('\n');
         }

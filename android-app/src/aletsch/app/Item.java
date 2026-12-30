@@ -14,6 +14,8 @@ final class Item {
     static final int ME = 0;
     static final int NAMED = 1;
     static final int UNNAMED = 2;
+    /** Whose it is the row does not tell at all: said to be unknown, never taken for the user's own. */
+    static final int UNKNOWN = 3;
 
     int kind;
     LocalDate date;

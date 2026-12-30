@@ -109,28 +109,41 @@ final class Phone {
     }
 
     /**
-     * Whether a message without a name is somebody else's. The user's own stand on the right,
-     * their time on the left of them. Told by the parts of the row alone: on a tablet the chat
-     * takes only a part of the screen, beside the list of chats, so where a bubble is on the
-     * screen says nothing.
+     * Whose a message without a name is, by which side it is on. Where nothing tells the side it
+     * is nobody's: a wrong name that nobody notices is worse than none. Told by the parts of the
+     * row alone: on a tablet the chat takes only a part of the screen, beside the list of chats,
+     * so where a bubble is on the screen says nothing.
      */
-    private static boolean fromLeft(Node row, List<Node> all) {
+    private static int sideOf(Node row, List<Node> all) {
         if (first(all, "chat_ui_row_thumbnail") != null) {
-            return true;
+            return Item.UNNAMED;
+        }
+        // Only the user's own messages say who has read them.
+        if (first(all, "chat_ui_row_read_count") != null) {
+            return Item.ME;
         }
         Node bubble = first(all, "chat_ui_row_message_layout");
         if (bubble == null) {
-            return false;
+            return Item.UNKNOWN;
         }
+        // The time stands towards the middle: before a message of the user's own, after one of
+        // somebody else. A wide message begins at the left whoever wrote it.
         Node time = first(all, "chat_ui_row_timestamp");
-        if (time != null && time.x + time.width <= bubble.x) {
-            return false;
-        }
-        if (time != null && time.x >= bubble.x + bubble.width) {
-            return true;
+        if (time != null && time.width > 0.0) {
+            if (time.x + time.width <= bubble.x) {
+                return Item.ME;
+            }
+            if (time.x >= bubble.x + bubble.width) {
+                return Item.UNNAMED;
+            }
         }
         // The time is under the message or out of view: then by the side it stands nearer to.
-        return bubble.x - row.x < row.x + row.width - (bubble.x + bubble.width);
+        double left = bubble.x - row.x;
+        double right = row.x + row.width - (bubble.x + bubble.width);
+        if (Math.abs(left - right) < row.width * 0.02) {
+            return Item.UNKNOWN;
+        }
+        return left < right ? Item.UNNAMED : Item.ME;
     }
 
     private static Found message(Node node) {
@@ -152,8 +165,7 @@ final class Phone {
         if (name != null) {
             sender = Item.NAMED;
         } else {
-            boolean fromLeft = fromLeft(node, all);
-            sender = fromLeft ? Item.UNNAMED : Item.ME;
+            sender = sideOf(node, all);
         }
         // A row with the picture of its sender or a bubble is a message, whether its time is in
         // view or not.
