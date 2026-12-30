@@ -3516,11 +3516,21 @@ impl<G: Glass> Sight<G> {
     /// view now: the stretch and how far the list had gone there. The latest looks first;
     /// `others` asks only looks of other stretches than the one the list is in.
     fn stands_by(&self, now: &[u64], others: bool) -> Option<(u32, f64)> {
-        self.stood
+        for stood in self
+            .stood
             .iter()
             .rev()
             .filter(|stood| !others || stood.stretch != self.stretch)
-            .find_map(|stood| Some((stood.stretch, stood.travel + stands_at(&stood.marks, now)?)))
+        {
+            match laid_over(&stood.marks, now) {
+                Over::At(moved) => return Some((stood.stretch, stood.travel + moved)),
+                // What is in view lies over a look in several ways: it would over others
+                // as well, and none of them says where it is.
+                Over::Unsure => return None,
+                Over::Apart => {}
+            }
+        }
+        None
     }
 
     /// Keep this look for finding the place of later ones, its place being known.
@@ -4888,18 +4898,37 @@ pub fn moved_by(before: &[u64], now: &[u64]) -> Option<f64> {
 /// several ways, and two looks in a row are told apart by how far the finger went, which
 /// is not known of two looks far apart.
 pub fn stands_at(before: &[u64], now: &[u64]) -> Option<f64> {
-    let moved = match said(before, now)? {
-        Said::Stands => 0.0,
-        Said::Went(_, best, most, next) if most >= 24 && next * 2 < most => {
-            best as f64 - now.len() as f64
-        }
-        Said::Went(..) => return None,
+    match laid_over(before, now) {
+        Over::At(moved) => Some(moved),
+        Over::Unsure | Over::Apart => None,
+    }
+}
+
+/// How a look lies over one taken some time before: see [`stands_at`].
+enum Over {
+    /// Its rows went this far down the screen since.
+    At(f64),
+    /// In several ways, none of them to be believed.
+    Unsure,
+    /// Not at all, as far as can be told.
+    Apart,
+}
+
+fn laid_over(before: &[u64], now: &[u64]) -> Over {
+    let moved = match said(before, now) {
+        None => return Over::Apart,
+        Some(Said::Stands) => 0.0,
+        Some(Said::Went(_, _, most, _)) if most < 24 => return Over::Apart,
+        Some(Said::Went(_, _, most, next)) if next * 2 >= most => return Over::Unsure,
+        Some(Said::Went(_, best, ..)) => best as f64 - now.len() as f64,
     };
     let marked = |marks: &[u64]| {
         let first = marks.iter().position(|mark| *mark != 0)?;
         Some((first, marks.iter().rposition(|mark| *mark != 0)?))
     };
-    let (was, is) = (marked(before)?, marked(now)?);
+    let (Some(was), Some(is)) = (marked(before), marked(now)) else {
+        return Over::Apart;
+    };
     let (from, to) = (was.0.min(is.0) as isize, was.1.max(is.1) as isize);
     let by = moved as isize;
     let (mut shown, mut same) = (0usize, 0usize);
@@ -4910,7 +4939,12 @@ pub fn stands_at(before: &[u64], now: &[u64]) -> Option<f64> {
             same += usize::from(old == new);
         }
     }
-    (same >= 24 && same * 2 >= shown).then_some(moved)
+    // Nearly twice the rows that two looks in a row are believed by.
+    if same >= 40 && same * 2 >= shown {
+        Over::At(moved)
+    } else {
+        Over::Apart
+    }
 }
 
 /// As [`moved_by`], knowing how far the list was asked to go. Where the same thing stands
