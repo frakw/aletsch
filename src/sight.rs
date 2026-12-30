@@ -2064,7 +2064,7 @@ impl Layout {
                             small
                                 && line.x0 > x0 + 2
                                 && line.x1 + 2 < x1
-                                && line.width() <= px(138.0)
+                                && line.width() <= px(m.time[4])
                         })
                     })
                     .collect();
@@ -2081,7 +2081,22 @@ impl Layout {
             if part.loose {
                 return loose();
             }
-            strict().or_else(|| if part.text { None } else { loose() })
+            // What is drawn of a sticker can end well before its box does: a time that goes
+            // on past where one beside a bubble would end is cut off there, and is looked
+            // for as that of a sticker.
+            let cut = |time: &Rect| {
+                let far = px(m.time[4]);
+                match side {
+                    Side::Left => time.x1 + 1 >= part.frame.x1 + far,
+                    Side::Right => time.x0 <= part.frame.x0.saturating_sub(far) + 1,
+                }
+            };
+            match strict() {
+                Some((time, _)) if !part.text && cut(&time) => loose().or_else(strict),
+                Some(found) => Some(found),
+                None if part.text => None,
+                None => loose(),
+            }
         };
         // The parts of one message stand right under each other. A part with no time beside
         // it is not the last of its message: what follows closely on its side belongs to it.
@@ -5963,6 +5978,57 @@ mod tests {
         assert_eq!(sticker.side, Side::Left);
         assert!(sticker.parts[0].loose && !sticker.parts[0].text);
         assert_eq!(sticker.time.map(|time| time.y0), Some(850));
+    }
+
+    #[test]
+    fn a_time_with_an_hour_of_two_digits_is_found_whole_beside_a_sticker_on_a_computer() {
+        const WALL: Colour = [45, 46, 48];
+        // As on a screen with two points for a unit: "下午 10:38" is 104 wide there, and
+        // stands at the foot of the sticker's box, not of what is drawn of it.
+        for (right, foot) in [(439, 700), (435, 722)] {
+            let mut picture = Picture {
+                width: 1328,
+                height: 1200,
+                pixels: WALL.repeat(1328 * 1200),
+            };
+            let mut fill = |x0: usize, y0: usize, x1: usize, y1: usize, of: Colour| {
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        picture.pixels[(y * 1328 + x) * 3..][..3].copy_from_slice(&of);
+                    }
+                }
+            };
+            fill(24, 380, 100, 456, [200, 90, 60]);
+            for step in 0..29 {
+                let (dx, y) = (step % 7 * 6, 404 + step * 10);
+                let shade = 120 + (step * 37 % 130) as u8;
+                fill(150 + dx, y, right - 30 - dx, y + 10, [250, shade, 200]);
+            }
+            fill(150, 540, right, 560, [90, 50, 20]);
+            for glyph in 0..8 {
+                let x = 485 + glyph * 13;
+                fill(x, foot - 23, x + 11, foot, [150, 150, 150]);
+            }
+            let desk = Desk {
+                left: 0,
+                line: 100,
+                bottom: 1190,
+            };
+            let layout = Layout::by(&picture, &Measures::desk(&desk, 2.0), None);
+            let time = layout.found.iter().find_map(|found| match found {
+                Found::Message(message) if message.frame.y0 < 500 => message.time,
+                _ => None,
+            });
+            assert_eq!(
+                time,
+                Some(Rect {
+                    x0: 485,
+                    y0: foot - 23,
+                    x1: 485 + 7 * 13 + 11,
+                    y1: foot
+                })
+            );
+        }
     }
 
     #[test]
