@@ -136,6 +136,8 @@ final class Strip {
     boolean sure;
     /** How often a look shared no row with the one before, so that rows may be missing. */
     int gaps;
+    /** How often a row fell on the place of a row that reads otherwise. */
+    int clashes;
     /** Whether the look to come shows just what the last one did: then the list did not move. */
     boolean rests;
 
@@ -149,6 +151,11 @@ final class Strip {
             return false;
         }
         return a.text.equals(b.text) && Math.abs(a.height - b.height) < 1.0;
+    }
+
+    /** Whether two rows seen whole are certainly not the same one. */
+    private static boolean unlike(Seen a, Seen b) {
+        return a.whole() && b.whole() && !a.text.equals(b.text);
     }
 
     /**
@@ -172,6 +179,83 @@ final class Strip {
     /** The end of the whole row `whole` that the part `part` shows. */
     private static double end(Seen whole, Seen part) {
         return part.upper ? whole.top : whole.top + whole.height;
+    }
+
+    /** The whole rows of `rows` whose words stand there only once, a part of a row counted too. */
+    private static java.util.Map<String, Seen> once(List<Seen> rows) {
+        java.util.Map<String, Seen> found = new java.util.HashMap<String, Seen>();
+        java.util.Set<String> more = new java.util.HashSet<String>();
+        for (Seen row : rows) {
+            if (found.put(row.text, row) != null) {
+                more.add(row.text);
+            }
+        }
+        for (Seen row : rows) {
+            if (more.contains(row.text) || !row.whole()) {
+                found.remove(row.text);
+            }
+        }
+        return found;
+    }
+
+    /**
+     * How far the list went by the rows alone, where no distance fits every one of them: a row
+     * went away or came between the looks (LINE's sign that it fetches older messages), or
+     * changed its height when its picture came, and the rows over and under it went differently
+     * far. Rows that read alike are left out. New rows come in at the end the list is moved
+     * to, so the row nearest to that end holds, if another one says the same; else the nearest,
+     * where the device told of such a distance too.
+     */
+    private Double agreed(List<Seen> now, double expected) {
+        double near = Math.abs(expected) * 0.25 + 160.0;
+        java.util.Map<String, Seen> before = once(last);
+        java.util.Map<String, Seen> known = once(now);
+        List<Double> ways = new ArrayList<Double>();
+        for (Seen fresh : now) {
+            Seen old = before.get(fresh.text);
+            if (old != null && known.get(fresh.text) == fresh && Math.abs(fresh.top - old.top - expected) <= near) {
+                ways.add(expected >= 0.0 ? ways.size() : 0, fresh.top - old.top);
+            }
+        }
+        for (Double way : ways) {
+            int say = 0;
+            for (Double other : ways) {
+                say += Math.abs(way - other) < SAME_PLACE ? 1 : 0;
+            }
+            if (say >= 2) {
+                return way;
+            }
+        }
+        return ways.isEmpty() || !sure ? null : ways.get(0);
+    }
+
+    /** Whether a row of the last look ought to stand in this one after such a move, and does not. */
+    boolean contradicted(List<Seen> now, double moved) {
+        double first = Double.POSITIVE_INFINITY;
+        double lowest = Double.POSITIVE_INFINITY;
+        for (Seen row : now) {
+            if (row.whole()) {
+                first = Math.min(first, row.top);
+                lowest = lowest == Double.POSITIVE_INFINITY ? row.top : Math.max(lowest, row.top);
+            }
+        }
+        return first != Double.POSITIVE_INFINITY && !possible(now, moved, first, lowest);
+    }
+
+    /** For the trace: how far each row of the last look is from where it ought to be, and how its height changed. */
+    String offsets(List<Seen> now, double moved) {
+        StringBuilder out = new StringBuilder();
+        for (Seen old : last) {
+            if (!old.whole()) {
+                continue;
+            }
+            for (Seen fresh : now) {
+                if (fresh.whole() && fresh.text.equals(old.text)) {
+                    out.append(Math.round(fresh.top - old.top - moved)).append('/').append(Math.round(fresh.height - old.height)).append(' ');
+                }
+            }
+        }
+        return out.toString();
     }
 
     private boolean possible(List<Seen> now, double moved, double nowFirst, double nowLast) {
@@ -342,6 +426,9 @@ final class Strip {
             return 0.0;
         }
         Double moved = movement(now, expected);
+        if (moved == null) {
+            moved = agreed(now, expected);
+        }
         if (moved != null) {
             return moved;
         }
@@ -360,6 +447,11 @@ final class Strip {
 
     Double add(List<Seen> now, double expected) {
         Double found = begun ? movement(now, expected) : null;
+        boolean unlike = begun && found == null;
+        if (unlike) {
+            found = agreed(now, expected);
+            unlike = found != null;
+        }
         Double moved = joins(now, expected);
         begun = true;
         gained = 0;
@@ -396,7 +488,15 @@ final class Strip {
                 offset = lowest + 10000.0 - now.get(0).top;
             }
         }
+        // Where rows went differently far, one that stood in the last look too is known,
+        // wherever it stands now: a row that changed its height moved those beyond it.
+        java.util.Map<String, Seen> before = unlike ? once(last) : new java.util.HashMap<String, Seen>();
+        java.util.Map<String, Seen> single = once(now);
         for (Seen row : now) {
+            if (single.get(row.text) == row && before.containsKey(row.text)
+                    && Math.abs(row.top - before.get(row.text).top - moved) < 400.0) {
+                continue;
+            }
             // A lower part is put just above its lower end: after everything above the row and
             // before everything below it, wherever the row begins.
             double at = (row.piece != null && !row.upper ? row.top + row.height - 2.0 * SAME_PLACE : row.top) + offset;
@@ -404,7 +504,9 @@ final class Strip {
             for (int i = 0; i < rows.size(); i++) {
                 if (Math.abs(rows.get(i).at - at) < SAME_PLACE) {
                     known = i;
-                    break;
+                    if (!unlike(rows.get(i).row, row)) {
+                        break;
+                    }
                 }
             }
             Placed placed = new Placed();
@@ -412,6 +514,12 @@ final class Strip {
             placed.height = row.height;
             placed.row = row;
             if (known < 0) {
+                rows.add(placed);
+                gained += 1;
+            } else if (unlike(rows.get(known).row, row)) {
+                // Another row stands there: one that has gone since, or a look was put a little
+                // wrong. Whichever it is, this row is one more, and is never left out for it.
+                clashes += 1;
                 rows.add(placed);
                 gained += 1;
             } else if (row.whole() && !rows.get(known).row.whole()) {

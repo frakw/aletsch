@@ -51,6 +51,8 @@ final class Reader {
     int looks;
     int looksGoingDown;
     int steppedBack;
+    /** One line a look, numbers only, for whoever looks for a fault; null: not kept. */
+    StringBuilder trace;
     int looksWithNothingNew;
     int looksGuessed;
     int looksTold;
@@ -209,6 +211,10 @@ final class Reader {
             if (apart) {
                 lost += 1;
                 steppedBack += 1;
+                if (trace != null) {
+                    trace.append(looks).append(" apart told=").append(told).append(" expected=").append(expected)
+                            .append(" rows=").append(now.size()).append('\n');
+                }
                 step = Math.max(Math.round(step / 2.0), Math.round(listHeight * 0.15));
                 scroll(-Math.round(listHeight * 0.3));
                 asked = 0.0;
@@ -217,6 +223,9 @@ final class Reader {
             lost = 0;
             LocalDate oldest = oldestDay(now, today);
             joining = System.nanoTime();
+            boolean against = trace != null && strip.begun && strip.sure && strip.contradicted(now, expected);
+            String byRow = against ? strip.offsets(now, expected) : "";
+            int clashesBefore = strip.clashes;
             Double moved = strip.add(now, expected);
             nanosJoining += System.nanoTime() - joining;
             if (strip.gained == 0) {
@@ -231,18 +240,33 @@ final class Reader {
             if (told != null) {
                 looksTold += 1;
             }
+            if (trace != null) {
+                // Numbers only: nothing of what a row says.
+                trace.append(looks).append(" asked=").append(Math.round(asked)).append(" told=").append(told)
+                        .append(" moved=").append(moved).append(" gained=").append(strip.gained)
+                        .append(" rows=").append(now.size()).append(" against=").append(against)
+                        .append(" clashes=").append(strip.clashes - clashesBefore)
+                        .append(" top=").append(now.isEmpty() ? -1 : Math.round(now.get(0).top))
+                        .append(" all=").append(strip.rows.size()).append(against ? " by row " + byRow : "").append('\n');
+            }
             told = 0.0;
             screen.progress(strip.rows.size(), oldest);
             // At the beginning LINE may still be fetching older messages: give it a few tries.
-            still = strip.gained == 0 && moved != null && Math.abs(moved) < 1.0 ? still + 1 : 0;
+            // The list gives a little there and springs back (some 40 points of 1800 on LINE for
+            // Android 17), so a small part of what was asked for counts as not having moved.
+            double give = Math.max(1.0, Math.min(asked * 0.3, listHeight * 0.04));
+            still = strip.gained == 0 && moved != null && Math.abs(moved) < give ? still + 1 : 0;
             if (still <= 1) {
                 stillSince = System.currentTimeMillis();
             }
             if (still >= 5 || (still >= 3 && System.currentTimeMillis() - stillSince > 4000)) {
                 transcript.reachedStart = true;
                 // The list stands at its beginning, so the row at its upper edge is whole.
+                // It may just be springing back: the look is laid where its rows say.
                 List<Strip.Seen> first = rows(true, false);
                 if (first != null) {
+                    strip.sure = false;
+                    strip.rests = false;
                     strip.add(first, 0.0);
                 }
                 break;

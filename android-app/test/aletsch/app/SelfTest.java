@@ -93,6 +93,26 @@ public final class SelfTest {
         strip.add(look(80.0, "a", "b"), -20.0);
         check("part then whole", texts(strip), "[a, b]");
 
+        // A row goes away between two looks (LINE's sign that it fetches) and the device counts
+        // its height as movement: the rows that stayed say how far the list went.
+        strip = new Strip();
+        strip.add(look(100.0, "sign", "d", "e", "f"), 0.0);
+        strip.sure = true;
+        check("a row went away", added(strip, look(100.0, "b", "c", "d", "e"), 150.0), "50.0 2");
+        check("in order", String.valueOf(texts(strip)).replace("sign, ", ""), "[b, c, d, e, f]");
+        check("no gap", strip.gaps, 0);
+
+        // A row grows between two looks (its picture came): new rows go over the row above it,
+        // and those under it are not taken for others.
+        strip = new Strip();
+        strip.add(look(100.0, "d", "e", "f", "g"), 0.0);
+        strip.sure = true;
+        List<Strip.Seen> grown = look(100.0, "b", "c", "d", "e", "f");
+        grown.get(3).height += 40.0;
+        grown.get(4).top += 40.0;
+        check("a row grew", added(strip, grown, 140.0), "100.0 2");
+        check("in order", texts(strip), "[b, c, d, e, f, g]");
+
         // Looks at a moving list join into one chat.
         strip = new Strip();
         check("first look", added(strip, look(100.0, "c", "d", "e"), 0.0), "0.0 3");

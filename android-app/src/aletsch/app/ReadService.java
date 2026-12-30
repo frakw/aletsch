@@ -51,6 +51,8 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
     private boolean narrow = true;
     /** Whether a row is asked for with all under it at once (`single=1` in `tune.txt`: not). */
     private boolean together = true;
+    /** Whether `looks.txt` is written: one line a look, numbers only (`trace=1`). */
+    private boolean traced;
     /** FLAG_PREFETCH_DESCENDANTS_DEPTH_FIRST | FLAG_PREFETCH_UNINTERRUPTIBLE. */
     private static final int WITH_ALL_UNDER_IT = 0x8 | 0x20;
     /** The title of the chat, asked for once in a run. */
@@ -175,6 +177,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         title = null;
         Reader reader = new Reader(this, LocalDate.now(), minutes * 60000L);
         reader.stepPart = step;
+        reader.trace = traced ? new StringBuilder() : null;
         Transcript transcript;
         try {
             transcript = reader.read();
@@ -190,6 +193,9 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         write(json, transcript.json());
         savedText = text;
         savedJson = json;
+        if (reader.trace != null) {
+            write(new File(folder, "looks.txt"), reader.trace.toString());
+        }
         // Numbers only: how long the run took and where the time went.
         write(new File(folder, "timing.txt"), "lines=" + transcript.lines.size()
                 + " reached_start=" + transcript.reachedStart + " gaps=" + transcript.gaps
@@ -236,6 +242,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         step = 0.65;
         narrow = true;
         together = true;
+        traced = false;
         try {
             for (String line : new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).split("\n")) {
                 String[] pair = line.trim().split("=");
@@ -248,6 +255,8 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
                     move = Long.parseLong(pair[1]);
                 } else if (pair[0].equals("hold")) {
                     hold = Long.parseLong(pair[1]);
+                } else if (pair[0].equals("trace")) {
+                    traced = pair[1].equals("1");
                 } else if (pair[0].equals("single")) {
                     together = !pair[1].equals("1");
                 } else if (pair[0].equals("whole")) {
