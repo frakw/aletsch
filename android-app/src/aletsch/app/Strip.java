@@ -415,12 +415,16 @@ final class Strip {
     private Double settle(List<Seen> now, double moved, double told) {
         int n = last.size();
         int m = now.size();
+        // A row whose words stand once in each of the two looks is the same one however far
+        // the change moved it, though that be more than its own height.
+        java.util.Map<String, Seen> before = once(last);
+        java.util.Map<String, Seen> after = once(now);
         // The most pairs, and of as many those that went most nearly as far as `moved`.
         double[][] best = new double[n + 1][m + 1];
         for (int i = n - 1; i >= 0; i--) {
             for (int j = m - 1; j >= 0; j--) {
                 best[i][j] = Math.max(best[i + 1][j], best[i][j + 1]);
-                double worth = worth(last.get(i), now.get(j), moved, told);
+                double worth = worth(last.get(i), now.get(j), moved, told, before, after);
                 if (worth > 0.0) {
                     best[i][j] = Math.max(best[i][j], worth + best[i + 1][j + 1]);
                 }
@@ -428,7 +432,7 @@ final class Strip {
         }
         List<Seen[]> pairs = new ArrayList<Seen[]>();
         for (int i = 0, j = 0; i < n && j < m;) {
-            double worth = worth(last.get(i), now.get(j), moved, told);
+            double worth = worth(last.get(i), now.get(j), moved, told, before, after);
             if (worth > 0.0 && best[i][j] == worth + best[i + 1][j + 1]) {
                 pairs.add(new Seen[] {last.get(i), now.get(j)});
                 i += 1;
@@ -467,8 +471,24 @@ final class Strip {
         return by;
     }
 
+    /** Whether a row whose words stand once in each of the two looks went a little less or more far than `moved`. */
+    private boolean parted(List<Seen> now, double moved) {
+        java.util.Map<String, Seen> before = once(last);
+        for (Seen fresh : once(now).values()) {
+            Seen old = before.get(fresh.text);
+            if (old != null) {
+                double off = Math.abs(fresh.top - old.top - moved);
+                if (off >= SAME_PLACE && off < 200.0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /** What it is worth to take the two for the same row: 0 if they cannot be. */
-    private static double worth(Seen old, Seen fresh, double moved, double told) {
+    private static double worth(Seen old, Seen fresh, double moved, double told,
+            java.util.Map<String, Seen> before, java.util.Map<String, Seen> after) {
         Double way = old.place == null ? null : way(old, fresh);
         if (way == null) {
             return 0.0;
@@ -477,7 +497,8 @@ final class Strip {
         // as far as the device told. Two rows that read alike stand at least the height of
         // one apart.
         double off = Math.min(Math.abs(way - moved), Math.abs(way - told));
-        double most = old.whole() && fresh.whole() ? Math.min(200.0, Math.min(old.height, fresh.height) * 0.95) : 200.0;
+        boolean alone = before.get(old.text) == old && after.get(fresh.text) == fresh;
+        double most = old.whole() && fresh.whole() && !alone ? Math.min(200.0, Math.min(old.height, fresh.height) * 0.95) : 200.0;
         return off < most ? 1.0 - off / 100000.0 : 0.0;
     }
 
@@ -710,6 +731,11 @@ final class Strip {
 
     Double add(List<Seen> now, double expected) {
         Double found = begun ? movement(now, expected) : null;
+        // A distance that lays the two looks over each other may still leave a row elsewhere
+        // that changed its height, where little else is in view.
+        if (found != null && !rests && parted(now, found)) {
+            found = null;
+        }
         boolean unlike = begun && found == null;
         if (unlike) {
             found = agreed(now, expected);

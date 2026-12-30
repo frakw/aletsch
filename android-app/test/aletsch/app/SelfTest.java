@@ -708,9 +708,9 @@ public final class SelfTest {
         System.out.println("lively chats, " + torn + " of 100 looks torn: " + chats + ", lines " + lines + ", lost " + lost + ", too many " + twice
                 + ", whole but out of order " + disordered + ", gaps " + gaps + ", read to the beginning " + begun);
         check("lively chats: nothing lost", lost, 0);
-        // Short rows that make room for more than their own height can be written twice: a known
-        // limit, held small. A line too many is better than one that is lost.
-        check("lively chats: few lines twice", twice * 100 <= lines, true);
+        // Short rows that read alike and make room for more than their own height can be written
+        // twice: a known limit, held small. A line too many is better than one that is lost.
+        check("lively chats: few lines twice", twice * 1000 <= lines, true);
         check("lively chats: in order", disordered, 0);
         check("lively chats: read to the beginning", begun, chats);
     }
