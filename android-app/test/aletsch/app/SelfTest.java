@@ -428,6 +428,12 @@ public final class SelfTest {
             Phone.Found found = Phone.entries(row, LocalDate.of(2026, 12, 27)).get(0);
             check(one[0], found.piece.sender, Integer.parseInt(one[1]));
         }
+        // A wide card on a tablet, beside the list of chats, with its time under it.
+        String card = "[800,100][1600,220]";
+        Node wide = XmlDump.parse("<hierarchy>" + node("", "FrameLayout", "", card, node("chat_ui_row_swipeable_framelayout", "FrameLayout", "", card,
+                node("chat_ui_row_message_layout", "FrameLayout", "", "[886,100][1500,180]", "")
+                        + node("chat_ui_row_timestamp", "TextView", "9:41\u202fPM", "[886,185][980,215]", ""))) + "</hierarchy>");
+        check("a wide card on a tablet", Phone.entries(wide, LocalDate.of(2026, 12, 27)).get(0).piece.sender, Item.UNNAMED);
         Transcript told = new Transcript();
         told.title = "Book club";
         told.lines.addAll(Transcript.toLines(new ArrayList<Item>(Arrays.asList(Item.date(LocalDate.of(2026, 1, 2)),

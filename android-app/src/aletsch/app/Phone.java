@@ -140,7 +140,7 @@ final class Phone {
         // The time is under the message or out of view: then by the side it stands nearer to.
         double left = bubble.x - row.x;
         double right = row.x + row.width - (bubble.x + bubble.width);
-        if (Math.abs(left - right) < row.width * 0.02) {
+        if (Math.abs(left - right) < row.width * 0.01) {
             return Item.UNKNOWN;
         }
         return left < right ? Item.UNNAMED : Item.ME;
