@@ -64,6 +64,8 @@ final class Reader {
     boolean left;
     /** Where the time went, for whoever measures a run. */
     int looks;
+    /** Whether reading begins where the chat stands, not at the newest message. */
+    boolean fromHere;
     int looksGoingDown;
     int steppedBack;
     /** One line a look, numbers only, for whoever looks for a fault; null: not kept. */
@@ -207,10 +209,12 @@ final class Reader {
         transcript.title = header == null ? "" : header.text;
 
         long began = System.currentTimeMillis();
-        // To the newest message first: the chat may stand further up.
+        // To the newest message first: the chat may stand further up. Not where a reading goes on
+        // from a day the user went to.
+        transcript.fromHere = fromHere;
         String before = null;
         int same = 0;
-        for (int tries = 0; tries < 5000; tries++) {
+        for (int tries = 0; tries < 5000 && !fromHere; tries++) {
             List<Strip.Seen> now = rows(true, true);
             if (now == null) {
                 throw new NoChat();
@@ -243,6 +247,7 @@ final class Reader {
         double fullStep = Math.round(listHeight * stepPart);
         double step = fullStep;
         Strip strip = new Strip();
+        strip.fromHere = fromHere;
         double asked = 0.0;
         // How far the device says the list has moved since the last look that was taken in.
         Double told = 0.0;
@@ -251,7 +256,7 @@ final class Reader {
         // How often in a row a look could not be joined to the one before.
         int lost = 0;
         // The list stands at its end now, so the row at its lower edge is whole.
-        boolean bottom = true;
+        boolean bottom = !fromHere;
         String shown = null;
         // How many looks in a row brought nothing new: a list that seems to move and shows
         // nothing new is not followed for ever.
@@ -262,6 +267,7 @@ final class Reader {
                 if (System.currentTimeMillis() - saved > millisBetweenSaves) {
                     Transcript soFar = new Transcript();
                     soFar.title = transcript.title;
+                    soFar.fromHere = fromHere;
                     gather(strip.copy(), soFar);
                     screen.soFar(soFar);
                     saved = System.currentTimeMillis();

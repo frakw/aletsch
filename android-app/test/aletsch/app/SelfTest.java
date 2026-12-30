@@ -294,6 +294,19 @@ public final class SelfTest {
                 + "，更早的訊息不在這裡（已讀到一次能安全讀取的行數）。Incomplete: read back to " + some.lines.get(0).date
                 + ", nothing older is here (as many lines were read as are safe at one time).");
         check("and the JSON", some.json().contains("\"ended\": \"lines\",\n  \"read_back_to\": \"" + some.lines.get(0).date + "\""), true);
+        // Read on from where the chat stands: nothing newer, everything older, and it says so.
+        reader = new Reader(new FakeChat(7, 200, true, false), LocalDate.of(2026, 12, 27), 0);
+        reader.fromHere = true;
+        Transcript older = reader.read();
+        List<String> above = new ArrayList<String>();
+        for (Transcript.Line line : older.lines) {
+            above.add(key(line));
+        }
+        check("from here", above.size() > truth.size() / 4 && above.size() < truth.size() * 3 / 4 && above.equals(truth.subList(0, above.size())), true);
+        LocalDate newest = older.lines.get(older.lines.size() - 1).date;
+        check("from here says so", older.export("我").split("\n", 3)[1], "不完整：從 " + newest
+                + " 的一則訊息開始往回讀，比它新的不在這裡。Incomplete: read back from a message of " + newest + ", nothing newer is here.");
+        check("and its JSON", older.json().contains("\"ended\": \"beginning\",\n  \"read_from\": \"" + newest + "\""), true);
         FakeChat breaks = new FakeChat(7, 200, true, false);
         breaks.breaksAt = whole.looks / 2;
         reader = new Reader(breaks, LocalDate.of(2026, 12, 27), 0);

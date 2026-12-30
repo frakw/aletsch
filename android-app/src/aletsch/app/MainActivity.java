@@ -25,6 +25,7 @@ public final class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private TextView status;
     private Button start;
+    private Button here;
     private Button stop;
     private Button restarted;
     private Button rehearse;
@@ -84,6 +85,15 @@ public final class MainActivity extends Activity {
                 ReadService service = ReadService.running;
                 if (service != null) {
                     service.start(ReadService.LINE, 0, null);
+                }
+            }
+        });
+        here = button(all, Words.of("從畫面上這裡繼續往回讀（分段讀很長的聊天室）", "Read on from here (a very long chat, in parts)"), new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                ReadService service = ReadService.running;
+                if (service != null) {
+                    service.startFromHere();
                 }
             }
         });
@@ -172,6 +182,7 @@ public final class MainActivity extends Activity {
             boolean on = ReadService.running != null;
             boolean busy = ReadService.reading;
             start.setEnabled(on && !busy);
+            here.setEnabled(on && !busy);
             restarted.setEnabled(on && !busy);
             rehearse.setEnabled(on && !busy);
             stop.setEnabled(busy);

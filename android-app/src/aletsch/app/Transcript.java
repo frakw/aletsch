@@ -47,6 +47,8 @@ final class Transcript {
     String title = "";
     /** False if reading stopped before the beginning of what the app holds. */
     boolean reachedStart;
+    /** Whether reading began where the chat stood: what is newer than the last line is not here. */
+    boolean fromHere;
     /** How often the list jumped while it was read, so that messages may be missing there. */
     int gaps;
     final List<Line> lines = new ArrayList<Line>();
@@ -162,6 +164,11 @@ final class Transcript {
             out.append(",\n  \"read_back_to\": ");
             quoted(lines.get(0).date.toString(), out);
         }
+        if (fromHere && !lines.isEmpty()) {
+            // This day itself may be here in part only.
+            out.append(",\n  \"read_from\": ");
+            quoted(lines.get(lines.size() - 1).date.toString(), out);
+        }
         out.append(",\n  \"gaps\": ").append(gaps);
         out.append(",\n  \"lines\": [");
         for (int at = 0; at < lines.size(); at++) {
@@ -204,6 +211,11 @@ final class Transcript {
                 zh = "只往回讀到 " + day + "，更早的訊息不在這裡（" + ended.chinese + "）";
                 en = "read back to " + day + ", nothing older is here (" + ended.english + ")";
             }
+        }
+        if (fromHere && !lines.isEmpty()) {
+            LocalDate day = lines.get(lines.size() - 1).date;
+            zh = "從 " + day + " 的一則訊息開始往回讀，比它新的不在這裡" + (zh.isEmpty() ? "" : "；") + zh;
+            en = "read back from a message of " + day + ", nothing newer is here" + (en.isEmpty() ? "" : "; ") + en;
         }
         if (gaps > 0) {
             zh += (zh.isEmpty() ? "" : "；") + "有 " + gaps + " 處可能少了訊息";

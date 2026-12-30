@@ -114,6 +114,17 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         }
     }
 
+    /** Go on from where the chat on screen stands, for a chat that is read in parts. */
+    void startFromHere() {
+        if (!reading) {
+            fromHere = true;
+            start(LINE, 0, null);
+        }
+    }
+
+    /** Whether the reading to come begins where the chat stands; true for one reading. */
+    private boolean fromHere;
+
     /** Read the chat `app` shows, as soon as one is on screen. `minutes` 0 is no limit. */
     void start(final String app, final int minutes, final java.util.List<String> expected) {
         if (reading) {
@@ -140,6 +151,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
                 } catch (Throwable error) {
                     state = Words.of("出錯了：", "It failed: ") + error;
                 } finally {
+                    fromHere = false;
                     reading = false;
                 }
             }
@@ -188,6 +200,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         }
         Reader reader = new Reader(this, LocalDate.now(), minutes * 60000L);
         reader.stepPart = step;
+        reader.fromHere = fromHere;
         reader.mostLines = LINE.equals(target) ? most - held : 0;
         reader.trace = traced ? new StringBuilder() : null;
         reader.kept = kept ? new StringBuilder() : null;

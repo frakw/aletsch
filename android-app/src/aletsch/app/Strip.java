@@ -153,11 +153,15 @@ final class Strip {
         return count;
     }
 
+    /** Whether the first look was somewhere in the chat, not at its newest message. */
+    boolean fromHere;
+
     /** The rows gathered so far, to be put in order without touching these. */
     Strip copy() {
         Strip copy = new Strip();
         copy.rows.addAll(rows);
         copy.gaps = gaps;
+        copy.fromHere = fromHere;
         return copy;
     }
 
@@ -948,7 +952,8 @@ final class Strip {
             entries.add(message);
             places.add(placed);
         }
-        apart(upper != null, entries);
+        // (Where reading began in the middle of the chat, the row at the lower edge was cut there.)
+        apart(upper != null && !fromHere, entries);
         // A part put a little off its place may be of a row that was seen whole as well: that
         // message is there already, right next to it. It has to be that very message: people
         // say the same thing twice, and photos all read alike.
