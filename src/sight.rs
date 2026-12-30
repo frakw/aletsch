@@ -2968,6 +2968,14 @@ const STILL_WITHIN: Duration = Duration::from_secs(9);
 /// How far under the top of the list the day may float that LINE shows while the list moves
 /// and a while after, in the units bubbles are measured in.
 const FLOATS: f64 = 76.0;
+/// Lower than the field of a day or a notice is with one line in it (66 on a phone).
+const LABEL: f64 = 56.0;
+
+/// Whether a label is only what the day floating under the top of the list leaves of it:
+/// lower than a label with one line is, and right under where that day may stand.
+fn half_covered(label: &Rect, from: usize, floats: usize, whole: usize) -> bool {
+    label.height() < whole && label.y0 <= from + floats + whole
+}
 
 /// What a message says, as far as it was made out.
 #[derive(Debug, Clone, PartialEq)]
@@ -4385,6 +4393,15 @@ impl<G: Glass> Sight<G> {
                     if text.is_empty() {
                         continue;
                     }
+                    // What is left of a divider under the floating day: read as it is, it
+                    // would pass for a notice and stand where the divider belongs. The whole
+                    // of it comes into view lower down.
+                    if (layout.free_from > layout.top || metrics.day_floats)
+                        && self.moved != Some(0.0)
+                        && half_covered(frame, from, px(metrics.floats), px(LABEL))
+                    {
+                        continue;
+                    }
                     let row = if parse::parse_day(&text, today).is_some() {
                         // The day LINE lets float under the top of the list while it moves
                         // is the day of what stands at the very top. Where something lies
@@ -5466,6 +5483,23 @@ mod tests {
         assert!(message.parts[0].text, "{:?}", message.parts);
         // And it is known to be cut: it begins where the announcement ends at its sides.
         assert!(message.frame.y0 <= 426, "{:?}", message.frame);
+    }
+
+    #[test]
+    fn the_foot_of_a_divider_under_the_floating_day_is_no_label() {
+        let label = |y0, y1| Rect {
+            x0: 439,
+            y0,
+            x1: 641,
+            y1,
+        };
+        let covered = |label: Rect| half_covered(&label, 403, 76, 56);
+        // The floating day lies over all but the last rows of the divider.
+        assert!(covered(label(490, 520)));
+        // The whole divider in the same place, and one lower down that is cut by something
+        // else.
+        assert!(!covered(label(490, 556)));
+        assert!(!covered(label(1247, 1277)));
     }
 
     #[test]
