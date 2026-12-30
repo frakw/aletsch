@@ -1529,7 +1529,8 @@ impl<'a> Reader<'a> {
             anyhow::bail!(
                 "{read} rows were read from the pictures of this chat, but no day among them \
                  (the dividers between the days were not made out, or reading stopped before \
-                 the first one), so nothing can be written. Read it with `--source tree`"
+                 the first one), so nothing can be written. Give it more time (`--minutes`), or read \
+                 it with `--source tree`"
             );
         }
         Ok(Transcript {

@@ -203,9 +203,10 @@ Get-FileHash aletsch-windows-x64.zip -Algorithm SHA256   # Windows PowerShell
   raises that risk.
 * While it reads, LINE's window or the phone cannot be used for anything else, and a long
   chat takes long (see "Speed").
-* When new messages arrive while a chat is read, a stretch already read may at present be
-  written a second time (seen on Windows; it is counted in `gaps`). Read a chat that matters
-  when it is quiet, and look at `gaps` in the JSON.
+* When the list jumps or new messages arrive while a chat is read, what follows may not be
+  joined to what was read before (it is counted in `gaps`). A stretch written a second time
+  was seen once on Windows; that is fixed, but not yet confirmed by another run on LINE.
+  Read a chat that matters when it is quiet, and look at `gaps` in the JSON.
 * This is not a product of LINE and has nothing to do with LINE or its company.
 
 ## How it reads
@@ -456,7 +457,9 @@ two chats of 54 and 246 messages, each read twice, a person could follow 98 % of
 messages the tree reader told, 0 to 2 were missing, and every time was right. What was seen there
 and is not solved:
 
-* An official account came out without any time and could not be compared at all.
+* An official account came out without any time and could not be compared at all. Reading
+  from pictures therefore leaves official accounts out now unless told otherwise (see "The
+  kind of a chat" below).
 * In a busy chat the list went further than asked three times while it was read (by 92 to
   131 dots more), so that two looks shared too little to be joined. Once, six moves back
   did not find what was read already, and a stretch already read was written a second
@@ -471,9 +474,16 @@ and is not solved:
   in view) and they are put after everything with one `gaps`, while on Windows this cannot
   be told and they are taken for older ones, with one `gaps`, as before. These two cases
   have unit tests only.
-* One chat on a plain colour was refused as not of one colour.
+* One chat on a plain colour was refused as not of one colour. The cause: the bar of a
+  message being answered stood over that chat's input field and was taken for a part of the
+  list. Fixed; the same chat was run again: judged plain and read, all 45 messages could be
+  followed and every time was right.
 * A run of a few minutes that does not reach the divider of the day before writes only the
-  messages under a divider it saw.
+  messages under a divider it saw. Where the time is over and no divider was seen at all,
+  reading goes on to the first one, for as long again at most; if there is still none,
+  nothing is written, and that is said. Seen on a community with over two hundred messages
+  that day: one minute and one more (74 rows) did not reach the day's divider; it needs a
+  longer `--minutes`.
 
 What differs from Android:
 
@@ -554,8 +564,11 @@ aletsch --source picture --ocr http://host:port background 7   # the same by pic
 
 **Experimental.** Run on one real LINE for Windows (Chinese): `aletsch kinds` counted the
 chats under the four tabs, and the kind of the open chat was told for chats of all four
-kinds (for a friend and an OpenChat it was checked against what the chat is). `--no-official` was not run
-there.
+kinds (for a friend and an OpenChat it was checked against what the chat is). An official account met while
+reading from pictures (left out without being told to), `--no-official` and
+`--with-official` were all run there on the same official account: the first two said why
+and read nothing, the third read it (what it read could not be paired with the tree's
+reading, so there is no score).
 
 Over LINE's chat list are tabs: all, friends, groups, communities (OpenChat), official
 accounts. With `--chat-kind`, each tab is chosen in turn before the chat is read, to see under
@@ -563,8 +576,14 @@ which the open chat is listed; the kind is written into the report and the JSON 
 `friend`, `group`, `community`, `official`), and the tab with all chats is chosen again.
 `--no-official` does not read the chat if it is an official account (nor if its kind
 cannot be told, and says so). `aletsch kinds` counts the chats of each kind (`--titles`
-lists them). All of this goes by what LINE's window tells of itself, so it works with
-`--source tree` only, not from pictures alone.
+lists them). All of this goes by what LINE's window tells of itself (the tabs over the list), so it is
+not offered for an Android device or for pictures kept in files.
+
+On Windows, reading from pictures (`--source picture`) **leaves official accounts out
+unless told otherwise**: the kind is told by the tabs before reading, and an official
+account is not read, with the reason said (their cards and announcements are not read well
+from pictures yet and came out without times); where the kind cannot be told the chat is
+read, and that is said. To try one all the same, add `--with-official`.
 
 ### Mac: from pictures of LINE's window alone (`--source picture`, experimental, not yet run on a LINE)
 
