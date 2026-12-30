@@ -35,7 +35,7 @@ into LINE. To move your chats to a new phone, use LINE's own backup.
 | LINE is on | aletsch runs on | needs | reading the UI tree (default) | pictures alone (`--source picture`) |
 |---|---|---|---|---|
 | LINE for Windows | the same Windows 10/11 computer | nothing to install; a recognition service for pictures alone | usable | **experimental**. Measured on a real LINE: two chats, each read twice, 98 % of messages can be followed, 0 to 2 missed, every time right |
-| LINE for Mac | the same Mac (Apple silicon) | Accessibility and Screen Recording allowed | usable | **experimental, never run on a real LINE** |
+| LINE for Mac | the same Mac (Apple silicon) | Accessibility and Screen Recording allowed | usable | **experimental**. On one Mac, four chats on plain backgrounds: 96 to 99 % of messages can be followed, 0.5 to 1.4 % missed (details below) |
 | LINE on an Android phone | a computer the phone is plugged into | `adb`, USB debugging on the phone; **no root**; a recognition service for pictures alone | usable | **experimental**. On one phone, six of ten chats on plain backgrounds reached 95 % of messages that can be followed; on an emulator four of the five with 20 messages or more |
 | LINE on an Android phone | the phone itself (the Android app) | Android 8 or later; you build and install the APK and switch on its accessibility service | **experimental**. Run against a real LINE on an emulator only | none |
 
@@ -178,7 +178,8 @@ What to know:
   are not encrypted.
 * **How large they get**: measured on kept screens, about 0.16–0.20 MB a picture on a phone and
   about 0.02 MB in a window on Windows; that is 6–7 MB for a hundred messages of an ordinary chat
-  on a phone (one that was nearly all photos came to 28 MB) and under 1 MB on Windows. Not measured on a Mac.
+  on a phone (one that was nearly all photos came to 28 MB) and under 1 MB on Windows. On a Mac with a Retina display it is
+  about 0.08–0.09 MB a picture and 3.3 MB for a hundred messages.
 * **How to delete them**: delete the folder `[LINE] <title> screens` and the page
   `[LINE] <title>.html` together. The text file and the JSON do not need them. Reading the same
   chat again with the option on replaces the old pictures.
@@ -644,41 +645,76 @@ account is not read, with the reason said (their cards and announcements are not
 from pictures yet and came out without times); where the kind cannot be told the chat is
 read, and that is said. To try one all the same, add `--with-official`.
 
-### Mac: from pictures of LINE's window alone (`--source picture`, experimental, not yet run on a LINE)
+### Mac: from pictures of LINE's window alone (`--source picture`, experimental)
 
-The same way of reading is wired up on a Mac:
+The same way of reading on a Mac:
 
 ```
 aletsch --source picture --ocr http://host:port
 ```
 
-**It has not been run on a real LINE for Mac yet.** What was checked: the window is found
-and pictured (tried on another app's window), the program builds and its tests pass, and the
-layout was verified on rows of messages kept earlier from LINE for Mac, put together into
-pictures — not on whole windows. On the 36 such pictures that were read: 93 of 95 text
-messages can be followed (the other two are an answer and a message of one character), all
-20 days are told as days, all 21 photos and cards as a message, and 73 of the 75 times shown
-are right; 12 more pictures were refused as not plain (a replay has three or four pictures
-to judge by and is judged strictly; whether a real run does the same is not known). Take it
-as experimental; for a backup to rely on, use the
-default `--source tree` on a Mac.
+**Experimental.** Run on one Mac only: LINE for Mac 26.7.0, macOS 27.2, Traditional Chinese,
+dark theme, a Retina display (two points for a unit). Each chat was read from pictures and
+then by its tree, and the two were laid beside each other message by message (spaces, signs
+and emoji do not count; a message is followed where 85 % of its text is there). For a backup to
+rely on, use the default, which reads the tree:
 
+| Chat (about 4 minutes each, the group 3) | Messages compared | Followed | Missed | Time right |
+|---|---|---|---|---|
+| a friend | 184 | 98.4 % | 0.5 % | 98.9 % |
+| another friend | 131 | 98.5 % | 0.8 % | 96.9 % |
+| a community | 92 | 95.7 % | 1.1 % | 100 % |
+| a group | 70 | 98.6 % | 1.4 % | 100 % |
+
+The group was read twice; the other time 98.6 % of the times were right and the rest was the
+same. Who sent a message was the same in all of them but the calls told of below. A second group had only 16 messages, too few for a share: one was missed (two photos side
+by side, written as content that could not be read) and two that were a single "." were taken
+for photos. Getting ready (judging the background, going to the newest message) takes 1 to 2.5
+minutes.
+
+**What still goes wrong**:
+
+* Where a very dark screenshot runs into the dark background its edge is not seen: the photo may
+  be given the time of the next message, and nothing in the output says so.
+* Photos and stickers are sometimes taken for each other, and a message of a single sign or emoji
+  may be taken for a photo.
+* The card of an album is written as a photo only.
+* The messages missed were mostly photos, videos or stickers; most are written as content that could
+  not be read.
+
+**Reading the tree (the default) has a known fault too**: LINE for Mac does not say who made a
+call ("取消", "未接來電", the length of a call), and aletsch writes them all as one's own. From
+pictures the side is seen.
+
+* A chat with a picture behind it is refused: seen on three communities, after half a minute
+  to two minutes.
+* **`--plain-background`, `aletsch background`, `aletsch kinds` and `--chat-kind` work on a
+  Mac too**, as the two sections on Windows above tell. The whole of it was run on one
+  community with a picture behind it: found not to be of one colour, set to the eighth
+  colour through LINE's window, judged again, and read to the end of its time. What differs:
+  * The buttons are found by what LINE's windows tell and are asked to act; the pointer is
+    not moved. The menu of a community has "背景設定" itself. With `--source picture` the
+    background is set this way too (there is no way by pictures alone on a Mac).
+  * The tabs over the chat list do not take that: to tell the kind of a chat they are
+    clicked with the pointer, which is put back. Before reading from pictures the kind is
+    asked for by default (official accounts are left out). Nothing is clicked unless LINE's
+    window is what lies there.
 * The window is asked of the system's window server and pictured alone with `screencapture`.
-  The accessibility interface is not asked what the window shows. The program that runs
-  aletsch (a terminal, say) needs **Screen & System Audio Recording** (for the pictures) and
-  **Accessibility** (for sending wheel events), both under System Settings → Privacy &
-  Security.
-* Moving the list: wheel events that tell where they happen, in the middle of the message
-  list, so the pointer stays where it is; every turn is measured on the pictures, as on
-  Windows. LINE is brought to the front for the reading and the app that was in front is
-  brought back after it.
-* The lengths of the layout are those measured on Windows (the two apps share their
-  interface), scaled by how many points the picture has for a unit of the screen (two on a
-  Retina display); dark theme. Whether the line under the window's title and the height of
-  the chat's header are the same on a Mac was not yet laid against a picture of a whole
-  window.
-* Plain backgrounds only; `--plain-background`, `background`, `kinds` and `--chat-kind` exist on
-  Windows only so far.
+  The program that runs aletsch (a terminal, say) needs **Screen & System Audio Recording**
+  (for the pictures) and **Accessibility** (for wheel events, the kinds and the
+  background), both under System Settings → Privacy & Security.
+* Moving the list: wheel events that tell where they happen, at the left edge of the
+  message list, so the pointer stays where it is; every turn is measured on the pictures.
+  Where another window lies there LINE is brought to the front, and if that does not help
+  the reading stops and says so. LINE is brought to the front for the reading and the app
+  that was in front is brought back after it.
+* A list that stands still is turned a little the other way, to see that it follows the
+  wheel, before it is taken to be at its beginning.
+* What never stops moving in a chat (an animated sticker, a video) is waited for up to 9
+  seconds once, then about 2.5 seconds a look.
+* The lengths of the layout are those measured on Windows, scaled by how many points the
+  picture has for a unit of the screen. A light theme and a display with one point for a
+  unit were not measured.
 * The other limits are those of Windows (above).
 
 ## Speed
@@ -729,7 +765,7 @@ long chat to take long; `--since` and `--minutes` cut it into parts.
 | Windows | LINE for Windows, Traditional Chinese, dark theme, display at 100 % (the version numbers of LINE and Windows were not written down) | UI tree; pictures alone; setting a background; kinds of chats |
 | Android phone | Android 17, LINE 26.20.0, Traditional Chinese, dark theme | UI tree; pictures alone; setting a background (one chat) |
 | Android emulator | Android 14, 1080x2400, LINE in English, light theme (LINE's version was not written down) | UI tree; pictures alone; setting a background; the Android app |
-| macOS | Apple silicon, LINE for Mac (version not written down) | UI tree. Pictures alone were never run on a real LINE |
+| macOS | Apple silicon, LINE for Mac 26.7.0, macOS 27.2, Traditional Chinese, dark theme | UI tree; pictures alone; setting a background (one chat); kinds of chats |
 
 * Not measured: Windows in the light theme or at other display scales, LINE in Japanese,
   tablets, phones of other makers.
