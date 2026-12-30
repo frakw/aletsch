@@ -295,6 +295,11 @@ final class Reader {
         long joining = System.nanoTime();
         transcript.gaps += strip.gaps;
         List<Item> items = strip.oldestFirst();
+        // A message of which only a part could be read is a gap too, and is told as one.
+        transcript.gaps += strip.loose;
+        if (trace != null) {
+            trace.append("parts not kept: ").append(strip.loose).append('\n');
+        }
         // A chat begins with the divider of its first day. Where it was read to its beginning
         // and messages stand over the first divider that was seen, they have no day and cannot
         // be written: that is a place where the chat is not whole.

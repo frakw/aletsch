@@ -140,6 +140,11 @@ final class Strip {
     int gaps;
     /** How often a row fell on the place of a row that reads otherwise. */
     int clashes;
+    /**
+     * Parts of messages that could not be kept, because their other end was not seen, and that
+     * no whole row explains: something may be missing there. Known after `oldestFirst`.
+     */
+    int loose;
     /** Whether the look to come shows just what the last one did: then the list did not move. */
     boolean rests;
 
@@ -636,6 +641,24 @@ final class Strip {
                         || pieced.sender == whole.sender && pieced.name.equals(whole.name));
     }
 
+    /**
+     * Whether a part is of the row seen whole: at the same end of it, and nothing it shows
+     * speaks against that. The next row begins a few points under the end of a part, so the
+     * place alone would lose a message where the device told a distance a little wrong.
+     */
+    private static boolean ofIt(Placed whole, Placed part) {
+        Piece piece = part.row.piece;
+        Item item = whole.row.item;
+        if (item.kind != Item.MESSAGE || piece.said != null && !piece.said.equals(item.text)) {
+            return false;
+        }
+        if (part.row.upper) {
+            return Math.abs(part.at - whole.at) < Math.min(200.0, whole.height * 0.95)
+                    && piece.sender == item.sender && piece.name.equals(item.name);
+        }
+        return sameEnd(whole, part) && (piece.time == null || piece.time.equals(item.time));
+    }
+
     /** Whether the lower part of a row ends where the whole row does. */
     private static boolean sameEnd(Placed whole, Placed lower) {
         return Math.abs(whole.at + whole.height - 2.0 * SAME_PLACE - lower.at) < Math.min(200.0, whole.height * 0.95);
@@ -657,9 +680,11 @@ final class Strip {
         List<Integer> pieced = new ArrayList<Integer>();
         List<Placed> places = new ArrayList<Placed>();
         Piece upper = null;
+        loose = 0;
         for (Placed placed : rows) {
             Seen row = placed.row;
             if (row.piece == null) {
+                loose += upper != null ? 1 : 0;
                 upper = null;
                 entries.add(row.item);
                 places.add(placed);
@@ -668,8 +693,7 @@ final class Strip {
             // Where rows were seen as a whole: a part that lies in one of them is that row again.
             boolean inside = false;
             for (Placed other : rows) {
-                if (other.row.whole() && placed.at > other.at - SAME_PLACE
-                        && placed.at < other.at + other.height - SAME_PLACE) {
+                if (other.row.whole() && ofIt(other, placed)) {
                     inside = true;
                     break;
                 }
@@ -678,6 +702,7 @@ final class Strip {
                 continue;
             }
             if (row.upper) {
+                loose += upper != null ? 1 : 0;
                 upper = row.piece;
                 continue;
             }
@@ -687,10 +712,12 @@ final class Strip {
             Piece above = upper;
             upper = null;
             if (above != null && above.said != null && piece.said != null && !above.said.equals(piece.said)) {
+                loose += 1;
                 above = null;
             }
             // Without its time a message cannot be kept; the lower part has it.
             if (piece.time == null) {
+                loose += 1;
                 continue;
             }
             Item message;
@@ -704,6 +731,7 @@ final class Strip {
             entries.add(message);
             places.add(placed);
         }
+        loose += upper != null ? 1 : 0;
         // A part put a little off its place may be of a row that was seen whole as well: that
         // message is there already, right next to it. It has to be that very message: people
         // say the same thing twice, and photos all read alike.

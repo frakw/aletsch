@@ -399,6 +399,10 @@ public final class SelfTest {
             if (random.nextInt(25) == 0) {
                 went += 136;
             }
+            if (random.nextInt(4) == 0) {
+                // And a few points, now and then.
+                went += random.nextInt(13) - 6;
+            }
             if (random.nextInt(7) == 0) {
                 // One of the rows in view changes its height, and those over it or those under
                 // it make room.
