@@ -39,6 +39,9 @@ impl Bubble {
 /// How much closer than the lines of the chat the lines of a field must stand at most, for
 /// it to be a picture of text.
 const SMALL: f64 = 0.7;
+/// How broad the bar beside what lies behind an address is, at least and at most, in the
+/// lengths of [`Measures::phone`].
+const BAR: [f64; 2] = [3.0, 10.0];
 /// How many lines tell how far the lines of a field are apart.
 const LINES: usize = 4;
 
@@ -83,21 +86,19 @@ pub fn small_writing(picture: &Picture, field: Rect, fill: Colour, step: f64) ->
     lines_apart(picture, field, fill, step).is_some_and(|apart| apart <= SMALL * step)
 }
 
-/// Whether something is drawn where the words of a bubble never are: close along its left,
-/// upper or lower edge. `top` and `bottom` say whether those edges of the field are in view
-/// and its own (not the line under what a message answers).
+/// Where something is drawn that the words of a bubble keep clear of: close along its left,
+/// its upper and its lower edge, in that order.
 pub fn drawn_to_the_edge(
     picture: &Picture,
     frame: Rect,
     fill: Colour,
     bubble: &Bubble,
     unit: f64,
-    (top, bottom): (bool, bool),
-) -> bool {
+) -> [bool; 3] {
     let px = |length: f64| (length * unit).round() as usize;
     let (from, to, corner) = (px(bubble.clear[0]), px(bubble.clear[1]), px(bubble.corner));
     if frame.width() < 2 * corner + px(30.0) || frame.height() < 2 * to {
-        return false;
+        return [false; 3];
     }
     let drawn = |band: Rect| {
         let all = band.width() * band.height();
@@ -124,7 +125,11 @@ pub fn drawn_to_the_edge(
             y0: frame.y0 + corner,
             y1: frame.y1 - corner,
         });
-    left || (top && drawn(across(frame.y0 + from))) || (bottom && drawn(across(frame.y1 - to)))
+    [
+        left,
+        drawn(across(frame.y0 + from)),
+        drawn(across(frame.y1 - to)),
+    ]
 }
 
 /// The row a thin upright bar begins at, in a bubble: under it stands what lies behind an
@@ -139,6 +144,7 @@ pub fn bar_of_a_card(
     let px = |length: f64| (length * unit).round() as usize;
     let [from, to, high, clear] = bubble.bar;
     let (high, clear) = (px(high).max(8), px(clear).max(2));
+    let broad = (px(BAR[0]).max(2), px(BAR[1]));
     let ground = |x: usize, y: usize| near(pixel(picture, x, y), fill, 6);
     ((field.x0 + px(from))..(field.x0 + px(to) + 1).min(field.x1.saturating_sub(clear)))
         .filter_map(|x| {
@@ -154,7 +160,13 @@ pub fn bar_of_a_card(
                             let free = (start..y)
                                 .filter(|row| ground(x - clear, *row) && ground(x + clear, *row))
                                 .count();
-                            if free * 10 >= (y - start) * 9 {
+                            // And a bar, not a line: the frame of a sign is thinner.
+                            let (middle, of) = ((start + y) / 2, pixel(picture, x, start));
+                            let same = |x: &usize| pixel(picture, *x, middle) == of;
+                            let wide = 1
+                                + (field.x0..x).rev().take_while(same).count()
+                                + (x + 1..field.x1).take_while(same).count();
+                            if free * 10 >= (y - start) * 9 && (broad.0..=broad.1).contains(&wide) {
                                 found = Some(start);
                                 break;
                             }
@@ -305,14 +317,10 @@ mod tests {
             y1: 300,
         };
         written(&mut picture, (34, 560), 29, 36, 56, 4);
-        assert!(!drawn_to_the_edge(
-            &picture,
-            frame,
-            FILL,
-            &PHONE,
-            1.0,
-            (true, true)
-        ));
+        assert_eq!(
+            drawn_to_the_edge(&picture, frame, FILL, &PHONE, 1.0),
+            [false; 3]
+        );
     }
 
     #[test]
@@ -336,14 +344,10 @@ mod tests {
             },
             INK,
         );
-        assert!(drawn_to_the_edge(
-            &picture,
-            frame,
-            FILL,
-            &PHONE,
-            1.0,
-            (true, true)
-        ));
+        assert_eq!(
+            drawn_to_the_edge(&picture, frame, FILL, &PHONE, 1.0),
+            [true, false, false]
+        );
         // And one with a heading right under its upper edge.
         let mut picture = canvas(600, 300);
         paint(
@@ -356,23 +360,10 @@ mod tests {
             },
             INK,
         );
-        assert!(drawn_to_the_edge(
-            &picture,
-            frame,
-            FILL,
-            &PHONE,
-            1.0,
-            (true, true)
-        ));
-        // Not where that edge is not in view.
-        assert!(!drawn_to_the_edge(
-            &picture,
-            frame,
-            FILL,
-            &PHONE,
-            1.0,
-            (false, true)
-        ));
+        assert_eq!(
+            drawn_to_the_edge(&picture, frame, FILL, &PHONE, 1.0),
+            [false, true, false]
+        );
     }
 
     #[test]
@@ -418,6 +409,19 @@ mod tests {
                 x1: 200,
                 y0: 120,
                 y1: 300,
+            },
+            [70, 70, 70],
+        );
+        assert_eq!(bar_of_a_card(&picture, field, FILL, &PHONE, 1.0), None);
+        // Nor is the frame of a sign, a line as high as a bar.
+        let mut picture = canvas(700, 400);
+        paint(
+            &mut picture,
+            Rect {
+                x0: 30,
+                x1: 32,
+                y0: 60,
+                y1: 160,
             },
             [70, 70, 70],
         );

@@ -3591,22 +3591,22 @@ impl<G: Glass> Sight<G> {
                 // How far the lines of the chat are apart is known once it was measured.
                 let small =
                     self.pitch.is_some() && blocks::small_writing(picture, field, part.fill, step);
-                let edge = bubble.is_some_and(|bubble| {
-                    let own = whole(&part.frame);
-                    let sides = (own && part.text_from == part.frame.y0, own);
-                    blocks::drawn_to_the_edge(
+                // An edge the list cuts, or something over the list, is not the bubble's.
+                let sides = match bubble {
+                    Some(bubble) if whole(&part.frame) => blocks::drawn_to_the_edge(
                         picture,
                         part.frame,
                         part.fill,
                         &bubble,
                         metrics.unit,
-                        sides,
-                    )
-                });
+                    ),
+                    _ => [false; 3],
+                };
+                let edge = sides[0] || (sides[1] && part.text_from == part.frame.y0) || sides[2];
                 if small || edge {
                     if std::env::var_os("ALETSCH_TRACE").is_some() {
                         eprintln!(
-                            "sight: a field of {}x{} at {} is a picture of text (small {small}, to the edge {edge})",
+                            "sight: a field of {}x{} at {} is a picture of text (small {small}, to the edge {sides:?})",
                             part.frame.width(),
                             part.frame.height(),
                             part.frame.y0
