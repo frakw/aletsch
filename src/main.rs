@@ -43,7 +43,7 @@ struct Cli {
     ocr: String,
     /// What tells the chat: `tree` (what the app tells of its screen, checked against
     /// pictures of it) or `picture` (pictures of the screen alone, read by the recognition
-    /// service given with --ocr: LINE on an Android device, or LINE for Windows)
+    /// service given with --ocr: LINE on an Android device, or LINE on this computer)
     #[arg(global = true, long, default_value = "tree")]
     source: String,
     /// The languages the chat is mostly in, the main one first
@@ -55,26 +55,26 @@ struct Cli {
     /// Show nothing over LINE's window while reading
     #[arg(global = true, long)]
     no_panel: bool,
-    /// With `--source picture`, on an Android device (`--android`) or LINE for Windows:
+    /// With `--source picture`, on an Android device (`--android`) or this computer:
     /// when the background of the chat is not of one colour, set it to one of the colours
     /// LINE offers, through LINE itself, and read the chat then. `auto` or the number of
     /// the colour, counted from 1, row by row from the left (`auto`: the first colour on
-    /// Android; on Windows the one that suits LINE's theme, of eight). LINE keeps the
+    /// Android; on a computer the one that suits LINE's theme, of eight). LINE keeps the
     /// colour for that chat; aletsch does not put the old background back. Experimental:
     /// the README says what was run on a real LINE
     #[arg(global = true, long, value_name = "COLOUR", num_args = 0..=1, default_missing_value = "auto")]
     plain_background: Option<String>,
     /// Experimental. Tell what kind of chat it is (friend,
-    /// group, community, official account) and write it into the backup: LINE for Windows,
+    /// group, community, official account) and write it into the backup: LINE on this computer,
     /// `--source tree`
     #[arg(global = true, long)]
     chat_kind: bool,
     /// Experimental. Do not read the chat if it is an official
-    /// account: LINE for Windows (`--source picture` leaves official accounts out without
+    /// account: LINE on this computer (`--source picture` leaves official accounts out without
     /// being told to)
     #[arg(global = true, long)]
     no_official: bool,
-    /// Experimental. With `--source picture` in LINE for Windows: read the chat from
+    /// Experimental. With `--source picture` on this computer: read the chat from
     /// pictures even if it is an official account (their cards are not read well yet)
     #[arg(global = true, long, conflicts_with = "no_official")]
     with_official: bool,
@@ -141,13 +141,13 @@ enum Command {
     },
     /// Set the background of the chat LINE shows to one of the colours LINE offers,
     /// through LINE itself, and read nothing. On an Android device (`--android`): through
-    /// LINE's screens, found by what they tell of themselves. On LINE for Windows: through
+    /// LINE's screens, found by what they tell of themselves. On this computer: through
     /// LINE's window, by what it tells of itself (`--source tree`) or by pictures of it
-    /// alone (`--source picture`, with `--ocr`). LINE keeps the colour for that chat; the
+    /// alone (`--source picture`, with `--ocr`; Windows only). LINE keeps the colour for that chat; the
     /// old background is not put back. Experimental: the README says what was run on a real LINE
     Background {
         /// `auto` or the number of the colour, counted from 1, row by row from the left
-        /// (`auto`: the first colour on Android; on Windows the one that suits LINE's
+        /// (`auto`: the first colour on Android; on a computer the one that suits LINE's
         /// theme, of eight)
         #[arg(default_value = "auto")]
         colour: String,

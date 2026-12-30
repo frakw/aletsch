@@ -886,6 +886,7 @@ pub struct MacGlass {
     /// The turn of the wheel, in 120ths of [`MacGlass::NOTCH`], after which two looks still
     /// share rows.
     turn: i32,
+    stride: Stride,
     /// The place of the screen the wheel was last turned over.
     at: Option<Pair>,
     /// The app that was in front before LINE was brought forward, to put it back.
@@ -922,6 +923,7 @@ impl MacGlass {
             scale: 1.0,
             desk: None,
             turn: 360,
+            stride: Stride::default(),
             at: None,
             was_in_front: None,
             plain: None,
@@ -1001,14 +1003,26 @@ impl MacGlass {
     }
 }
 
-/// The next turn of the wheel, where one moved the list `by` on the average and it is to go
-/// `want`: about as far in one turn, but never more than three times what was tried.
-fn next_turn(turn: i32, by: f64, want: f64) -> i32 {
-    if by < 1.0 {
-        return turn;
+/// How many rows of the picture LINE's list goes for a 120th of a turn of the wheel: the
+/// most it was ever seen to go. A list seen before it came to rest, or at its end, went
+/// less than that, and a turn worked out from such a look would go too far.
+#[derive(Debug, Clone, Copy, Default)]
+struct Stride(f64);
+
+impl Stride {
+    fn went(&mut self, turned: i32, by: f64) {
+        if turned != 0 && by * f64::from(turned) > 0.0 {
+            self.0 = self.0.max(by / f64::from(turned));
+        }
     }
-    let share = (want / by).clamp(0.5, 3.0);
-    ((f64::from(turn) * share).round() as i32).clamp(60, 7200)
+
+    fn turn_for(self, want: f64) -> Option<i32> {
+        (self.0 > 0.05).then(|| (want / self.0).round() as i32)
+    }
+
+    fn falls_short(self, turned: i32, by: f64) -> bool {
+        by.abs() < f64::from(turned).abs() * self.0 * 0.95
+    }
 }
 
 /// The app in front, by the name macOS starts it by.
@@ -1106,23 +1120,47 @@ impl crate::sight::Glass for MacGlass {
         let at = self.on_screen(list.x + 3.0 * self.scale, list.y + list.height / 2.0);
         self.at = Some(at);
         self.free(at)?;
-        let turn = self.turn;
-        let turns = std::cell::Cell::new(0);
+        // As far in one turn as the list is to go, by the furthest it ever went for its turn.
+        let want = distance.abs().min(list.height * 0.5);
+        let turn = self
+            .stride
+            .turn_for(want)
+            .unwrap_or(self.turn)
+            .clamp(30, 7200);
         let glass = std::cell::RefCell::new(&mut *self);
+        let last = std::cell::RefCell::new((Vec::<u64>::new(), 0i32));
         let (gone, turn) = crate::sight::turn_wheel(
             distance,
             turn,
             |turn| {
-                turns.set(turns.get() + 1);
+                last.borrow_mut().1 = turn;
                 glass.borrow().wheel(at, turn)
             },
-            || glass.borrow_mut().marks(),
+            || {
+                let mut glass = glass.borrow_mut();
+                let mut last = last.borrow_mut();
+                let mut now = glass.marks()?;
+                let turned = std::mem::take(&mut last.1);
+                if turned != 0 && !last.0.is_empty() {
+                    // The list glides, and may be pictured alike twice before it is there:
+                    // where it went less far than it can, it is looked at once more.
+                    let short = |now: &[u64], glass: &Self| {
+                        crate::sight::moved_by(&last.0, now)
+                            .is_none_or(|by| glass.stride.falls_short(turned, by))
+                    };
+                    if short(&now, &glass) {
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                        now = glass.marks()?;
+                    }
+                    if let Some(by) = crate::sight::moved_by(&last.0, &now) {
+                        glass.stride.went(turned, by);
+                    }
+                }
+                last.0.clone_from(&now);
+                Ok(now)
+            },
         )?;
-        self.turn = next_turn(
-            turn,
-            gone.abs() / f64::from(turns.get().max(1)),
-            distance.abs().min(list.height * 0.5),
-        );
+        self.turn = turn;
         Ok(gone != 0.0)
     }
 
@@ -1244,11 +1282,17 @@ mod glass_tests {
     }
 
     #[test]
-    fn one_turn_of_the_wheel_comes_to_move_the_list_as_far_as_wanted() {
-        assert_eq!(next_turn(360, 180.0, 540.0), 1080);
-        assert_eq!(next_turn(1080, 540.0, 540.0), 1080);
-        assert_eq!(next_turn(1080, 900.0, 540.0), 648);
-        assert_eq!(next_turn(360, 0.0, 540.0), 360);
-        assert_eq!(next_turn(360, 10.0, 540.0), 1080);
+    fn a_turn_is_worked_out_from_the_furthest_the_list_went() {
+        let mut stride = Stride::default();
+        assert_eq!(stride.turn_for(620.0), None);
+        stride.went(360, 180.0);
+        assert_eq!(stride.turn_for(620.0), Some(1240));
+        // Pictured on its way, or stopped at its end: no reason to turn further next time.
+        assert!(stride.falls_short(1240, 300.0));
+        assert!(stride.falls_short(-1240, 0.0));
+        stride.went(1240, 300.0);
+        stride.went(-1240, 0.0);
+        assert_eq!(stride.turn_for(620.0), Some(1240));
+        assert!(!stride.falls_short(-1240, -620.0));
     }
 }

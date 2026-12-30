@@ -28,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::BSTR;
 
 mod plain;
-pub use plain::Plain;
+pub use crate::plain::Plain;
 
 /// What LINE's main window is called by the program itself.
 const MAIN_WINDOW: &str = "AllInOneWindow";

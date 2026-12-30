@@ -30,9 +30,9 @@ pub struct Settings {
     pub source: String,
     /// With `--source picture`: a chat whose background is not of one colour is given this
     /// one of LINE's colours through LINE itself (the screens of the app on an Android
-    /// device, its window on Windows), then read.
+    /// device, its window on a computer), then read.
     pub plain_background: Option<crate::android_plain::Colour>,
-    /// Tell what kind of chat it is (LINE for Windows, `--source tree`).
+    /// Tell what kind of chat it is (LINE on this computer, `--source tree`).
     pub kind: bool,
     /// Leave the chat out if it is an official account (implies `kind`).
     pub no_official: bool,
@@ -188,8 +188,8 @@ fn read(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) -> Re
     if !by_sight {
         anyhow::bail!(
             "`--plain-background` gives a chat a colour when `--source picture` finds its \
-             background not to be of one colour (on an Android device, or in LINE for \
-             Windows). To give the open chat a colour before reading it another way, run \
+             background not to be of one colour (on an Android device, or in LINE's \
+             window on this computer). To give the open chat a colour before reading it another way, run \
              `aletsch background`"
         );
     }
@@ -233,7 +233,9 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     let kept = if by_sight { kept_pictures()? } else { None };
     // LINE's own window on this computer, read from pictures of it: the kind of the chat is
     // still told by the tabs over the list of chats.
-    let window = by_sight && kept.is_none() && cli.android.is_none()
+    let window = by_sight
+        && kept.is_none()
+        && cli.android.is_none()
         && cfg!(any(windows, target_os = "macos"));
     let kind = if asks_kind(cli, window) {
         kind_of_open_chat(cli, by_sight && !window)?

@@ -3023,6 +3023,9 @@ const LIST: &str = "chathistory_message_list";
 /// How long a screen that keeps moving is waited for. The effects LINE plays over a chat
 /// last a few seconds; a picture that never stops moving is taken as it is after this.
 const STILL_WITHIN: Duration = Duration::from_secs(9);
+/// How long it is waited for once the last look was waited for in vain: what still moves
+/// then is no effect that passes but something in the chat that goes on moving.
+const RESTLESS_WITHIN: Duration = Duration::from_millis(2500);
 /// How far under the top of the list the day may float that LINE shows while the list moves
 /// and a while after, in the units bubbles are measured in.
 const FLOATS: f64 = 76.0;
@@ -3290,6 +3293,9 @@ pub struct Sight<G: Glass> {
     /// that has just moved may still have stood there: what begins under it is left for
     /// the next look.
     early: bool,
+    /// Whether the last look was taken while something still moved: see
+    /// [`RESTLESS_WITHIN`].
+    restless: bool,
     /// How far the list went in all since the chat was begun, as far as the pictures told:
     /// a row of the picture less this is a place in the chat.
     travel: f64,
@@ -3364,6 +3370,7 @@ impl<G: Glass> Sight<G> {
             wallpaper: None,
             list_rows: None,
             early: false,
+            restless: false,
             travel: 0.0,
             asked: None,
             wholes: Vec::new(),
@@ -3414,18 +3421,25 @@ impl<G: Glass> Sight<G> {
         self.early = false;
         let mut before = self.phone.picture()?;
         let mut taken = 1;
-        while began.elapsed() < STILL_WITHIN {
+        let within = if self.restless {
+            RESTLESS_WITHIN
+        } else {
+            STILL_WITHIN
+        };
+        self.restless = true;
+        while began.elapsed() < within {
             std::thread::sleep(Duration::from_millis(80));
             let now = self.phone.picture()?;
             taken += 1;
             if let Some(all) = self.same_list(&now, &before) {
                 self.early = !all;
+                self.restless = false;
                 break;
             }
             before = now;
         }
         if std::env::var_os("ALETSCH_TRACE").is_some() {
-            if began.elapsed() >= STILL_WITHIN {
+            if self.restless {
                 eprintln!("sight: the screen kept moving");
             }
             eprintln!(
@@ -4930,7 +4944,11 @@ impl<G: Glass> Screen for Sight<G> {
         }
         // How far the list went since the look before, told by the pictures themselves.
         let now = marks(&picture, &layout, wallpaper.is_some());
-        self.moved = moved_near(&self.marks, &now, self.asked.take());
+        let asked = self.asked.take();
+        // A few rows alike at the edges of two looks far apart can say that the list went
+        // the other way than it was turned: it never does, so nothing is told then.
+        self.moved = moved_near(&self.marks, &now, asked)
+            .filter(|moved| !the_other_way(*moved, asked));
         if std::env::var_os("ALETSCH_TRACE").is_some() {
             eprintln!("sight: the list went {:?}", self.moved);
         }
@@ -5242,6 +5260,11 @@ pub fn marks(picture: &Picture, layout: &Layout, pictured: bool) -> Vec<u64> {
 /// look like (the room inside a bubble) say nothing.
 pub fn moved_by(before: &[u64], now: &[u64]) -> Option<f64> {
     moved_near(before, now, None)
+}
+
+/// Whether a list is told to have gone well the other way than it was asked to go.
+fn the_other_way(moved: f64, asked: Option<f64>) -> bool {
+    asked.is_some_and(|asked| moved * asked < 0.0 && moved.abs() > 100.0)
 }
 
 /// How far the rows went down the screen from a look taken some time before to this one,
