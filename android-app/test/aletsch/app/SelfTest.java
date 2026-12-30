@@ -215,6 +215,38 @@ public final class SelfTest {
         check("a message first seen as a strip", items.size() + " " + (items.isEmpty() ? "" : items.get(0).text) + " gaps " + strip.loose, "1 long gaps 0");
     }
 
+    private static Strip.Seen said(String words, int minute, double top, double height) {
+        Strip.Seen row = new Strip.Seen();
+        row.item = Item.message(Item.NAMED, "Bob", words, LocalTime.of(9, minute));
+        row.text = row.item.key();
+        row.top = top;
+        row.height = height;
+        return row;
+    }
+
+    /** The card of a link comes under an older message and pushes all below it down, which no scrolling tells. */
+    private static void card() {
+        Strip strip = new Strip();
+        strip.add(new ArrayList<Strip.Seen>(Arrays.asList(part(false, "one", LocalTime.of(9, 5), 271, 61),
+                said("two", 6, 350, 377), said("three", 7, 745, 274))), 0.0);
+        strip.sure = true;
+        List<Strip.Seen> now = new ArrayList<Strip.Seen>(Arrays.asList(said("with a card", 3, 280, 1200), said("one", 5, 1498, 318), part(true, "two", null, 1834, 235)));
+        now.get(2).text = "part of two";
+        check("pushed down by a card", String.valueOf(strip.add(now, 1090.0)), "1484.0");
+        check("nothing twice", texts(strip), "[Bob:with a card@09:03, Bob:one@09:05, Bob:two@09:06, Bob:three@09:07]");
+        check("and nothing told", strip.gaps + strip.loose + strip.crowded, 0);
+        // Only marks that read alike say it: not believed.
+        strip = new Strip();
+        strip.add(new ArrayList<Strip.Seen>(Arrays.asList(said("[照片]", 5, 300, 319), said("two", 6, 640, 377))), 0.0);
+        strip.sure = true;
+        check("one mark is no proof", String.valueOf(strip.joins(new ArrayList<Strip.Seen>(Arrays.asList(said("a", 3, 280, 1400), said("[照片]", 5, 1700, 319))), 900.0)), "null");
+        // Its lower end was seen, and now its upper end stands below where that would be.
+        strip = new Strip();
+        strip.add(new ArrayList<Strip.Seen>(Arrays.asList(part(false, "long", LocalTime.of(9, 5), 271, 198), said("two", 6, 487, 269))), 0.0);
+        strip.sure = true;
+        check("an end that cannot be there", String.valueOf(strip.joins(new ArrayList<Strip.Seen>(Arrays.asList(said("older", 3, 280, 1500), part(true, "long", null, 1830, 239))), 1152.0)), "null");
+    }
+
     /** A run that breaks on the way leaves what it read, says so, and was handing it on before. */
     private static void cutOff() throws Exception {
         FakeChat whole = new FakeChat(7, 200, true, false);
@@ -682,6 +714,7 @@ public final class SelfTest {
         strips();
         sliver();
         cutOff();
+        card();
         keptLooks();
         lines();
         phone();

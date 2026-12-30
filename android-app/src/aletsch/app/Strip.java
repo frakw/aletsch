@@ -293,6 +293,86 @@ final class Strip {
         return ways.isEmpty() || !sure ? null : ways.get(0);
     }
 
+    /**
+     * How far the list went where rows were pushed down besides: LINE lays out an older message
+     * and puts something under it a moment later (the card of a link, some 430 to 560 points
+     * high), and every row below goes down by that, which Android does not tell as scrolling.
+     * Asked only where no row went as far as the device told. A message counts that stands once
+     * in both looks, with the same words and time, as a whole or its lower end; one is enough if
+     * it is text, two must agree if they are notices or marks such as [照片], for those read alike.
+     */
+    private Double pushed(List<Seen> now, double expected) {
+        if (!sure || expected <= 0.0) {
+            return null;
+        }
+        List<double[]> ways = new ArrayList<double[]>();
+        for (Seen old : last) {
+            String words = words(old);
+            if (words == null || count(last, words) != 1 || count(now, words) != 1) {
+                continue;
+            }
+            for (Seen fresh : now) {
+                Double way = words.equals(words(fresh)) ? way(old, fresh) : null;
+                if (way != null && way > expected + SAME_PLACE) {
+                    ways.add(new double[] {way, words.startsWith("[") || old.item != null && old.item.kind == Item.NOTICE ? 1 : 2});
+                }
+            }
+        }
+        for (double[] way : ways) {
+            double say = 0;
+            for (double[] other : ways) {
+                say += Math.abs(way[0] - other[0]) < SAME_PLACE ? other[1] : 0;
+            }
+            if (say >= 2) {
+                return way[0];
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether a row that stands once in both looks cannot be where the told distance puts it,
+     * and nothing says where it is: its lower end was seen, and now its upper end below that.
+     */
+    private boolean disagrees(List<Seen> now, double expected) {
+        for (Seen old : last) {
+            String words = words(old);
+            if (words == null || count(last, words) != 1 || count(now, words) != 1) {
+                continue;
+            }
+            for (Seen fresh : now) {
+                if (!words.equals(words(fresh))) {
+                    continue;
+                }
+                Double way = way(old, fresh);
+                if (way != null && way > expected + 200.0) {
+                    return true;
+                }
+                if (!old.whole() && !old.upper && !fresh.whole() && fresh.upper
+                        && old.top + old.height + expected < fresh.top) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** What a message says, whole or in part; null for anything else. */
+    private static String words(Seen row) {
+        if (row.whole()) {
+            return row.item.kind == Item.MESSAGE || row.item.kind == Item.NOTICE ? row.item.text : null;
+        }
+        return row.piece.said != null ? row.piece.said : row.piece.text;
+    }
+
+    private static int count(List<Seen> rows, String words) {
+        int count = 0;
+        for (Seen row : rows) {
+            count += words.equals(words(row)) ? 1 : 0;
+        }
+        return count;
+    }
+
     /** How far a row of the last look went, if this may be the same one; null if it is not. */
     private static Double way(Seen old, Seen fresh) {
         if (old.whole() && fresh.whole()) {
@@ -586,12 +666,19 @@ final class Strip {
         if (moved == null) {
             moved = agreed(now, expected);
         }
+        if (moved == null) {
+            moved = pushed(now, expected);
+        }
         if (moved != null) {
             return moved;
         }
         // In the middle of a message higher than the list no row is in view as a whole, and
         // nothing can be found again: the list then went as far as the finger did. And where
-        // the device itself tells how far the list went, its word holds.
+        // the device itself tells how far the list went, its word holds, unless a row says that
+        // it cannot be: then it is better to go back a little and look again.
+        if (sure && expected > 0.0 && disagrees(now, expected)) {
+            return null;
+        }
         return sure || !anyWhole(now) || !anyWhole(last) ? Double.valueOf(expected) : null;
     }
 
@@ -607,6 +694,9 @@ final class Strip {
         boolean unlike = begun && found == null;
         if (unlike) {
             found = agreed(now, expected);
+        }
+        if (found == null && begun) {
+            found = pushed(now, expected);
         }
         Double moved = joins(now, expected);
         if (unlike && moved != null) {
