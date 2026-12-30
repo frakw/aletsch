@@ -853,15 +853,24 @@ impl Strip {
             .or_else(|| ways.first().copied().filter(|_| self.sure))
     }
 
-    /// What the two looks have in common that stands once in each, by its words.
+    /// What the two looks have in common that stands once in each: by its words, or a row as a
+    /// whole by its words with sender and time.
     fn known_again<'s>(&'s self, now: &'s [Seen]) -> impl Iterator<Item = (&'s Seen, &'s Seen)> {
         let once = |rows: &[Seen], words: &str| {
             rows.iter().filter(|row| row.words() == Some(words)).count() == 1
         };
         self.last.iter().filter_map(move |old| {
             let words = old.words()?;
-            let new = now.iter().find(|new| new.words() == Some(words))?;
-            (once(&self.last, words) && once(now, words)).then_some((old, new))
+            if once(&self.last, words) && once(now, words) {
+                let new = now.iter().find(|new| new.words() == Some(words))?;
+                return Some((old, new));
+            }
+            let alike = |rows: &'s [Seen]| {
+                let mut found = rows.iter().filter(|row| row.whole() && row.text == old.text);
+                found.next().filter(|_| found.next().is_none())
+            };
+            alike(&self.last).filter(|_| old.whole())?;
+            Some((old, alike(now)?))
         })
     }
 
@@ -870,9 +879,10 @@ impl Strip {
     /// 560 points high on a phone), and every row below goes down by that, which Android does
     /// not tell as scrolling. Asked only where no row went as far as the device told. One
     /// message that stands once in both looks is enough if it is text; two must agree if they
-    /// are notices or marks such as `[照片]`, for those read alike.
+    /// are notices or marks such as `[照片]`, for those read alike. (The reader may have gone
+    /// back since, so the told way can be of either sign.)
     fn pushed(&self, now: &[Seen], expected: f64) -> Option<f64> {
-        if self.read || !self.sure || expected <= 0.0 {
+        if self.read || !self.sure {
             return None;
         }
         let ways: Vec<(f64, usize)> = self
@@ -898,7 +908,7 @@ impl Strip {
     /// and nothing says where it is: or its lower end was seen, and now its upper end below.
     /// Or whether one that ought to be well in view by that distance is nowhere to be seen.
     fn disagrees(&self, now: &[Seen], expected: f64) -> bool {
-        if self.read || !self.sure || expected <= 0.0 {
+        if self.read || !self.sure {
             return false;
         }
         let gone = now.first().zip(now.last()).is_some_and(|(first, last)| {
@@ -937,7 +947,14 @@ impl Strip {
                 .zip(only(now, mark))
                 .is_some_and(|(old, new)| new > old + expected + SHIFT)
         });
-        gone || below || self.photo_gone(now, expected) || self
+        // Where the lower end of a message stood no other row can begin.
+        let inside = self.last.iter().any(|old| {
+            let room = old.top + expected + SHIFT..old.top + old.height + expected - SHIFT;
+            let begins = |new: &Seen| !matches!(new.entry, Entry::Piece { upper: false, .. });
+            matches!(old.entry, Entry::Piece { upper: false, .. })
+                && now.iter().any(|new| begins(new) && room.contains(&new.top))
+        });
+        gone || below || inside || self.photo_gone(now, expected) || self
             .known_again(now)
             .any(|(old, new)| {
                 way(old, new).is_some_and(|way| way > expected + SHIFT)
@@ -1140,7 +1157,8 @@ impl Strip {
                 self.stretch = self.stretches;
                 self.apart.push(self.stretch);
                 let span = now.last().map_or(0.0, |r| r.top + r.height) - now[0].top;
-                self.offset = if expected >= 0.0 && !self.newest {
+                // (Where the device tells how far, a way back only looks for the last look again.)
+                self.offset = if (expected >= 0.0 || self.sure) && !self.newest {
                     let first = self.rows.iter().map(|r| r.at).fold(f64::INFINITY, f64::min);
                     first - span - 10_000.0 - now[0].top
                 } else {
@@ -3721,6 +3739,45 @@ mod tests {
         };
         assert_eq!(strip.joins(&now("乙"), 1028.0), None);
         assert_eq!(strip.joins(&now("甲"), 1028.0), Some(1028.0));
+        // No row begins where the lower end of a long message ought to be.
+        let strip = begun(vec![
+            part(false, 271.0, 940.0, Sender::Unnamed, None, "long", Some(31)),
+            row(1229.0, 554.0, "after it", 31),
+        ]);
+        let now = |top: f64| {
+            vec![
+                row(480.0, top - 498.0, "before", 30),
+                part(true, top, 2069.0 - top, Sender::Unnamed, Some("another"), "another", None),
+            ]
+        };
+        assert_eq!(strip.joins(&now(1636.0), 1022.0), None);
+        assert_eq!(strip.joins(&now(1311.0), 1022.0), Some(1022.0));
+    }
+
+    /// After a look was refused the reader goes back, and what was pushed stays pushed: photos
+    /// of different minutes tell by how much.
+    #[test]
+    fn a_push_is_followed_when_the_reader_went_back() {
+        let row = |top: f64, height: f64, minute| {
+            message(top, height, Sender::Unnamed, "[照片]", minute)
+        };
+        let mut strip = Strip::default();
+        strip.add(
+            vec![
+                row(427.0, 380.0, 3),
+                row(825.0, 380.0, 7),
+                row(1223.0, 380.0, 8),
+                row(1621.0, 319.0, 17),
+            ],
+            0.0,
+        );
+        strip.sure = true;
+        let now = vec![
+            row(567.0, 380.0, 3),
+            row(965.0, 380.0, 7),
+            row(1363.0, 380.0, 8),
+        ];
+        assert_eq!(strip.joins(&now, -369.0), Some(140.0));
     }
 
     /// Two photos not loaded yet, each at the lower edge of its look, are not the same one:

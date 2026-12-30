@@ -304,22 +304,18 @@ final class Strip {
      * Asked only where no row went as far as the device told. A message counts that stands once
      * in both looks, with the same words and time, as a whole or its lower end; one is enough if
      * it is text, two must agree if they are notices or marks such as [照片], for those read alike.
+     * (The reader may have gone back since, so the told way can be of either sign.)
      */
     private Double pushed(List<Seen> now, double expected) {
-        if (!sure || expected <= 0.0) {
+        if (!sure) {
             return null;
         }
         List<double[]> ways = new ArrayList<double[]>();
         for (Seen old : last) {
-            String words = words(old);
-            if (words == null || count(last, words) != 1 || count(now, words) != 1) {
-                continue;
-            }
-            for (Seen fresh : now) {
-                Double way = words.equals(words(fresh)) ? way(old, fresh) : null;
-                if (way != null && way > expected + SAME_PLACE) {
-                    ways.add(new double[] {way, words.startsWith("[") || old.item != null && old.item.kind == Item.NOTICE ? 1 : 2});
-                }
+            Seen fresh = again(old, now);
+            Double way = fresh == null ? null : way(old, fresh);
+            if (way != null && way > expected + SAME_PLACE) {
+                ways.add(new double[] {way, words(old).startsWith("[") || old.item != null && old.item.kind == Item.NOTICE ? 1 : 2});
             }
         }
         for (double[] way : ways) {
@@ -361,6 +357,15 @@ final class Strip {
         if (photoGone(now, expected)) {
             return true;
         }
+        // Where the lower end of a message stood no other row can begin.
+        for (Seen old : last) {
+            for (Seen fresh : now) {
+                if (!old.whole() && !old.upper && (fresh.whole() || fresh.upper)
+                        && fresh.top > old.top + expected + 200.0 && fresh.top < old.top + old.height + expected - 200.0) {
+                    return true;
+                }
+            }
+        }
         // Photos read alike, but not one that is the only one of its minute in both looks. Those
         // sent in one minute may be mistaken for each other: so it is looked at once more, and
         // nothing is moved by it.
@@ -372,22 +377,17 @@ final class Strip {
             }
         }
         for (Seen old : last) {
-            String words = words(old);
-            if (words == null || count(last, words) != 1 || count(now, words) != 1) {
+            Seen fresh = again(old, now);
+            if (fresh == null) {
                 continue;
             }
-            for (Seen fresh : now) {
-                if (!words.equals(words(fresh))) {
-                    continue;
-                }
-                Double way = way(old, fresh);
-                if (way != null && way > expected + 200.0) {
-                    return true;
-                }
-                if (!old.whole() && !old.upper && !fresh.whole() && fresh.upper
-                        && old.top + old.height + expected < fresh.top) {
-                    return true;
-                }
+            Double way = way(old, fresh);
+            if (way != null && way > expected + 200.0) {
+                return true;
+            }
+            if (!old.whole() && !old.upper && !fresh.whole() && fresh.upper
+                    && old.top + old.height + expected < fresh.top) {
+                return true;
             }
         }
         return false;
@@ -449,6 +449,39 @@ final class Strip {
         Seen found = null;
         for (Seen row : rows) {
             if (mark.equals(timed(row))) {
+                if (found != null) {
+                    return null;
+                }
+                found = row;
+            }
+        }
+        return found;
+    }
+
+    /**
+     * The row of this look that `old` of the last one is, if it stands once in each: by its
+     * words, or as a whole by its words with sender and time. Null if that cannot be told.
+     */
+    private Seen again(Seen old, List<Seen> now) {
+        String words = words(old);
+        if (words == null) {
+            return null;
+        }
+        if (count(last, words) == 1 && count(now, words) == 1) {
+            for (Seen fresh : now) {
+                if (words.equals(words(fresh))) {
+                    return fresh;
+                }
+            }
+        }
+        return old.whole() && alone(last, old.text) != null ? alone(now, old.text) : null;
+    }
+
+    /** The one whole row that reads like this; null if there is none or another besides. */
+    private static Seen alone(List<Seen> rows, String text) {
+        Seen found = null;
+        for (Seen row : rows) {
+            if (row.whole() && row.text.equals(text)) {
                 if (found != null) {
                     return null;
                 }
@@ -799,7 +832,7 @@ final class Strip {
         // nothing can be found again: the list then went as far as the finger did. And where
         // the device itself tells how far the list went, its word holds, unless a row says that
         // it cannot be: then it is better to go back a little and look again.
-        if (sure && expected > 0.0 && disagrees(now, expected)) {
+        if (sure && disagrees(now, expected)) {
             return null;
         }
         return sure || !anyWhole(now) || !anyWhole(last) ? Double.valueOf(expected) : null;
@@ -855,7 +888,8 @@ final class Strip {
             }
             Seen end = now.get(now.size() - 1);
             double span = end.top + end.height - now.get(0).top;
-            if (expected >= 0.0) {
+            // (Where the device tells how far, a way back only looks for the last look again.)
+            if (expected >= 0.0 || sure) {
                 double first = Double.POSITIVE_INFINITY;
                 for (Placed row : rows) {
                     first = Math.min(first, row.at);

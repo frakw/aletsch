@@ -274,6 +274,22 @@ public final class SelfTest {
         photo.piece.sender = Item.NAMED;
         photo.piece.name = "somebody else";
         check("a text where a photo ought to be", String.valueOf(strip.joins(new ArrayList<Strip.Seen>(Arrays.asList(said("long", 54, 271, 1071), said("[照片]", 55, 1360, 319), said("words", 55, 1697, 144), photo)), 1028.0)), "null");
+        // No row begins where the lower end of a long message ought to be.
+        strip = new Strip();
+        Strip.Seen low1 = part(false, null, null, 271, 940);
+        low1.piece.time = LocalTime.of(9, 31);
+        strip.add(new ArrayList<Strip.Seen>(Arrays.asList(low1, said("after it", 31, 1229, 554))), 0.0);
+        strip.sure = true;
+        check("a row where another one is", String.valueOf(strip.joins(new ArrayList<Strip.Seen>(Arrays.asList(said("before", 30, 480, 1138), said("another", 30, 1636, 433))), 1022.0)), "null");
+        check("a row where it may be", String.valueOf(strip.joins(new ArrayList<Strip.Seen>(Arrays.asList(said("before", 30, 480, 800), said("another", 30, 1300, 769))), 1022.0)), "1022.0");
+        // After a look was refused the reader goes back, and what was pushed stays pushed.
+        strip = new Strip();
+        strip.add(new ArrayList<Strip.Seen>(Arrays.asList(said("[照片]", 3, 427, 380), said("[照片]", 7, 825, 380), said("[照片]", 8, 1223, 380), said("[照片]", 17, 1621, 319))), 0.0);
+        strip.sure = true;
+        check("pushed and gone back", String.valueOf(strip.joins(new ArrayList<Strip.Seen>(Arrays.asList(said("[照片]", 3, 567, 380), said("[照片]", 7, 965, 380), said("[照片]", 8, 1363, 380))), -369.0)), "140.0");
+        // And what joins nothing even so is older than all that is known, not newer.
+        strip.add(new ArrayList<Strip.Seen>(Arrays.asList(said("elsewhere", 1, 300, 400), said("too", 2, 900, 800))), -369.0);
+        check("a gap on the way back", texts(strip).get(0) + strip.gaps, "Bob:elsewhere@09:011");
         // Two photos not loaded yet, each at the lower edge of its look, move nothing that is placed.
         strip = new Strip();
         strip.add(new ArrayList<Strip.Seen>(Arrays.asList(said("four", 53, 400, 354), said("[照片]", 53, 772, 269), said("[照片]", 54, 1059, 120), said("newest", 55, 1200, 88))), 0.0);
