@@ -298,7 +298,15 @@ final class Reader {
         // A message of which only a part could be read is a gap too, and is told as one.
         transcript.gaps += strip.loose;
         if (trace != null) {
-            trace.append("parts not kept: ").append(strip.loose).append('\n');
+            trace.append("parts not kept: ").append(strip.loose).append(", with so many newer:");
+            for (int place : strip.loosePlaces) {
+                int newer = 0;
+                for (Item item : items.subList(place, items.size())) {
+                    newer += item.kind == Item.DATE || item.kind == Item.DAY_WITHOUT_YEAR ? 0 : 1;
+                }
+                trace.append(' ').append(newer);
+            }
+            trace.append('\n');
         }
         // A chat begins with the divider of its first day. Where it was read to its beginning
         // and messages stand over the first divider that was seen, they have no day and cannot

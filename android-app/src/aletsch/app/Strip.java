@@ -145,6 +145,8 @@ final class Strip {
      * no whole row explains: something may be missing there. Known after `oldestFirst`.
      */
     int loose;
+    /** Where those are, each by how many entries stand before it. */
+    final List<Integer> loosePlaces = new ArrayList<Integer>();
     /** Whether the look to come shows just what the last one did: then the list did not move. */
     boolean rests;
 
@@ -682,11 +684,11 @@ final class Strip {
         List<Integer> pieced = new ArrayList<Integer>();
         List<Placed> places = new ArrayList<Placed>();
         Piece upper = null;
-        loose = 0;
+        loosePlaces.clear();
         for (Placed placed : rows) {
             Seen row = placed.row;
             if (row.piece == null) {
-                loose += upper != null ? 1 : 0;
+                apart(upper != null, entries);
                 upper = null;
                 entries.add(row.item);
                 places.add(placed);
@@ -704,7 +706,7 @@ final class Strip {
                 continue;
             }
             if (row.upper) {
-                loose += upper != null ? 1 : 0;
+                apart(upper != null, entries);
                 upper = row.piece;
                 continue;
             }
@@ -714,12 +716,12 @@ final class Strip {
             Piece above = upper;
             upper = null;
             if (above != null && above.said != null && piece.said != null && !above.said.equals(piece.said)) {
-                loose += 1;
+                apart(true, entries);
                 above = null;
             }
             // Without its time a message cannot be kept; the lower part has it.
             if (piece.time == null) {
-                loose += 1;
+                apart(true, entries);
                 continue;
             }
             Item message;
@@ -733,11 +735,12 @@ final class Strip {
             entries.add(message);
             places.add(placed);
         }
-        loose += upper != null ? 1 : 0;
+        apart(upper != null, entries);
         // A part put a little off its place may be of a row that was seen whole as well: that
         // message is there already, right next to it. It has to be that very message: people
         // say the same thing twice, and photos all read alike.
         List<Item> kept = new ArrayList<Item>();
+        List<Integer> twiceAt = new ArrayList<Integer>();
         for (int at = 0; at < entries.size(); at++) {
             boolean twice = false;
             if (pieced.contains(at)) {
@@ -752,10 +755,27 @@ final class Strip {
                     }
                 }
             }
-            if (!twice) {
+            if (twice) {
+                twiceAt.add(at);
+            } else {
                 kept.add(entries.get(at));
             }
         }
+        loose = loosePlaces.size();
+        for (int i = 0; i < loose; i++) {
+            int place = loosePlaces.get(i);
+            int gone = 0;
+            for (int at : twiceAt) {
+                gone += at < place ? 1 : 0;
+            }
+            loosePlaces.set(i, place - gone);
+        }
         return kept;
+    }
+
+    private void apart(boolean is, List<Item> before) {
+        if (is) {
+            loosePlaces.add(before.size());
+        }
     }
 }
