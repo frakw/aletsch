@@ -3591,7 +3591,9 @@ impl<G: Glass> Sight<G> {
                 // How far the lines of the chat are apart is known once it was measured.
                 let small =
                     self.pitch.is_some() && blocks::small_writing(picture, field, part.fill, step);
-                // An edge the list cuts, or something over the list, is not the bubble's.
+                // An edge the list cuts is not the bubble's, and neither is one that something
+                // over the list cuts (the newest message shown over the bottom, a notice
+                // over the top): so the upper or the lower edge alone tells nothing.
                 let sides = match bubble {
                     Some(bubble) if whole(&part.frame) => blocks::drawn_to_the_edge(
                         picture,
@@ -3602,7 +3604,7 @@ impl<G: Glass> Sight<G> {
                     ),
                     _ => [false; 3],
                 };
-                let edge = sides[0] || (sides[1] && part.text_from == part.frame.y0) || sides[2];
+                let edge = sides[0] || (sides[1] && sides[2] && part.text_from == part.frame.y0);
                 if small || edge {
                     if std::env::var_os("ALETSCH_TRACE").is_some() {
                         eprintln!(
