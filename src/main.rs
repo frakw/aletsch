@@ -152,11 +152,11 @@ enum Command {
         #[arg(default_value = "auto")]
         colour: String,
     },
-    /// Experimental. Count the chats of LINE for Windows by
+    /// Experimental. Count the chats of LINE on this computer by
     /// kind (friends, groups, communities, official
     /// accounts), as the tabs over LINE's chat list sort them, and tell the kind of the
     /// open chat
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     Kinds {
         /// Also list the titles of the chats of each kind
         #[arg(long)]
@@ -619,7 +619,7 @@ fn collect(
 }
 
 /// See [`Command::Background`]: without a device, the chat LINE shows on this computer.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn background_on_desk(_cli: &Cli, _colour: aletsch::android_plain::Colour) -> Result<()> {
     anyhow::bail!(
         "`aletsch background` sets the background of the chat LINE shows on an Android \
@@ -627,13 +627,27 @@ fn background_on_desk(_cli: &Cli, _colour: aletsch::android_plain::Colour) -> Re
     )
 }
 
-/// See [`Command::Background`]: without a device, the chat LINE for Windows shows.
-#[cfg(windows)]
+/// See [`Command::Background`]: without a device, the chat LINE shows on this computer. On a
+/// Mac there is one way, by what LINE's windows tell of themselves.
+#[cfg(any(windows, target_os = "macos"))]
 fn background_on_desk(cli: &Cli, colour: aletsch::android_plain::Colour) -> Result<()> {
-    use anyhow::Context;
     let swatch = aletsch::plain::Swatch::try_from(colour)?;
     let hex = |[r, g, b]: [u8; 3]| format!("#{r:02x}{g:02x}{b:02x}");
+    #[cfg(target_os = "macos")]
+    let mut line = aletsch::macos::MacLine::connect()?;
+    #[cfg(target_os = "macos")]
+    let (set, how) = {
+        let _ = cli;
+        (
+            line.plain_by_tree(swatch)?,
+            "by what LINE's windows tell of themselves",
+        )
+    };
+    #[cfg(windows)]
+    use anyhow::Context;
+    #[cfg(windows)]
     let mut line = aletsch::windows::WinLine::connect()?;
+    #[cfg(windows)]
     let (set, how) = match cli.source.trim() {
         "picture" => {
             let mut reader = aletsch::job::reader_of_pictures(&cli.ocr, &cli.languages)?.context(
@@ -676,11 +690,14 @@ fn background_on_desk(cli: &Cli, colour: aletsch::android_plain::Colour) -> Resu
 }
 
 /// See [`Command::Kinds`].
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn kinds(titles: bool) -> Result<()> {
     use aletsch::line::Window;
     use aletsch::ui::Screen;
+    #[cfg(windows)]
     let mut line = aletsch::windows::WinLine::connect()?;
+    #[cfg(target_os = "macos")]
+    let mut line = aletsch::macos::MacLine::connect()?;
     let root = line.read()?;
     let open = Window::of(&root).title;
     drop(root);
@@ -743,7 +760,7 @@ fn main() {
             ref kind,
             today,
         }) => look(&cli, picture, others, kind, today),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         Some(Command::Kinds { titles }) => kinds(titles),
         #[cfg(windows)]
         Some(Command::Collect {

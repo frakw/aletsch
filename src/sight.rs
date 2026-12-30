@@ -3177,6 +3177,12 @@ pub trait Glass {
 
     fn reading_chat(&mut self, _title: &str) {}
 
+    /// Whether a list that stands still does so because it is at its end: see
+    /// [`Screen::in_place`].
+    fn in_place(&mut self) -> bool {
+        true
+    }
+
     /// Give the chat a background of one colour, where that was asked for and can be done:
     /// called when the background is found not to be of one colour. Whether it was done;
     /// the chat is judged again then. An error where it was asked for and failed.
@@ -4812,6 +4818,10 @@ impl<G: Glass> Sight<G> {
 }
 
 impl<G: Glass> Screen for Sight<G> {
+    fn in_place(&mut self) -> bool {
+        self.phone.in_place()
+    }
+
     fn begin(&mut self) -> Result<()> {
         self.phone.begin()
     }

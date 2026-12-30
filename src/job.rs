@@ -233,7 +233,8 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     let kept = if by_sight { kept_pictures()? } else { None };
     // LINE's own window on this computer, read from pictures of it: the kind of the chat is
     // still told by the tabs over the list of chats.
-    let window = by_sight && kept.is_none() && cli.android.is_none() && cfg!(windows);
+    let window = by_sight && kept.is_none() && cli.android.is_none()
+        && cfg!(any(windows, target_os = "macos"));
     let kind = if asks_kind(cli, window) {
         kind_of_open_chat(cli, by_sight && !window)?
     } else {
@@ -417,17 +418,20 @@ fn asks_kind(cli: &Settings, window_by_sight: bool) -> bool {
 
 /// What kind of chat LINE's window shows, as LINE itself sorts its chats.
 fn kind_of_open_chat(cli: &Settings, by_sight: bool) -> Result<Option<crate::plain::ChatKind>> {
-    let how = "What kind a chat is (--chat-kind, --no-official) is told by what LINE for Windows \
-               tells of its window";
+    let how = "What kind a chat is (--chat-kind, --no-official) is told by what LINE's window \
+               on a computer tells of itself";
     if cli.android.is_some() {
         anyhow::bail!("{how}: not on an Android device");
     }
     if by_sight {
         anyhow::bail!("{how}: not from pictures of an Android device or kept in files");
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
+        #[cfg(windows)]
         let kind = crate::windows::WinLine::connect()?.kind_of_open_chat()?;
+        #[cfg(target_os = "macos")]
+        let kind = crate::macos::MacLine::connect()?.kind_of_open_chat()?;
         if kind.is_none() && cli.no_official {
             anyhow::bail!(
                 "What kind this chat is could not be told (no tab over the chat list shows \
@@ -443,7 +447,7 @@ fn kind_of_open_chat(cli: &Settings, by_sight: bool) -> Result<Option<crate::pla
         }
         Ok(kind)
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         anyhow::bail!("{how}: not on this system")
     }
@@ -466,15 +470,10 @@ fn desktop_by_sight(
     }
     #[cfg(target_os = "macos")]
     {
-        if plain.is_some() {
-            anyhow::bail!(
-                "`--plain-background` gives a chat of LINE for Windows a colour; on a Mac, \
-                 set the chat's background to a colour in LINE yourself"
-            );
-        }
+        let plain = plain.map(crate::plain::Swatch::try_from).transpose()?;
         Ok((
             Box::new(crate::sight::Sight::new(
-                crate::macos::MacGlass::connect()?,
+                crate::macos::MacGlass::connect()?.making_plain(plain),
                 recognizer,
             )),
             "line-mac",

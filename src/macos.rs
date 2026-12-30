@@ -9,6 +9,8 @@ use anyhow::{Context, Result, bail};
 use std::ffi::{CString, c_char, c_void};
 use std::process::Command;
 
+mod plain;
+
 type CfRef = *const c_void;
 const UTF8: u32 = 0x0800_0100;
 const AX_VALUE_POINT: u32 = 1;
@@ -217,6 +219,48 @@ pub struct MacLine {
     /// For each list, by where its left edge is: whether its rows are found by asking the
     /// list itself at points (else by asking the app).
     ways: Vec<(f64, bool)>,
+    /// How far the wheel is turned for each unit the list is to go: see [`Reach`].
+    reach: Reach,
+}
+
+/// How far LINE's list goes for a turn of the wheel is LINE's matter (LINE 26 goes half as
+/// far as it is told): learned from what the list did.
+#[derive(Debug, Clone, Copy)]
+struct Reach {
+    factor: f64,
+    /// How far the list was last asked to go.
+    asked: f64,
+}
+
+impl Default for Reach {
+    fn default() -> Self {
+        Self {
+            factor: 1.0,
+            asked: 0.0,
+        }
+    }
+}
+
+impl Reach {
+    /// What to turn the wheel by for the list to go this far.
+    fn turn(&mut self, distance: f64) -> f64 {
+        self.asked = distance;
+        distance * self.factor
+    }
+
+    /// The list went this far for the last turn. Where it stood, or hardly went (it came to
+    /// its end), or went further than it was asked to, that tells little or nothing: it is
+    /// never turned less than was asked for, nor more than three times as much.
+    fn went(&mut self, moved: f64) {
+        let asked = std::mem::take(&mut self.asked);
+        if asked.abs() < 50.0 || moved * asked <= 0.0 {
+            return;
+        }
+        let share = moved / asked;
+        if share >= 0.3 {
+            self.factor = (self.factor / share).clamp(1.0, 3.0);
+        }
+    }
 }
 
 fn set_flag(element: CfRef, name: &str, on: bool) -> bool {
@@ -307,6 +351,7 @@ impl MacLine {
             lists: Vec::new(),
             was_in_front: None,
             ways: Vec::new(),
+            reach: Reach::default(),
         })
     }
 
@@ -540,6 +585,7 @@ impl Screen for MacLine {
         let Some(window) = window_number(self.pid) else {
             return Ok(false);
         };
+        let pixels = self.reach.turn(pixels);
         let middle = Pair {
             a: list.x + list.width / 2.0,
             b: list.y + list.height / 2.0,
@@ -633,6 +679,12 @@ impl Screen for MacLine {
         unsafe { AXUIElementPerformAction(window.0, raise.0) };
         std::thread::sleep(std::time::Duration::from_millis(700));
         Ok(())
+    }
+
+    fn went(&mut self, moved: Option<f64>) {
+        if let Some(moved) = moved {
+            self.reach.went(moved);
+        }
     }
 
     fn in_place(&mut self) -> bool {
@@ -834,8 +886,16 @@ pub struct MacGlass {
     /// The turn of the wheel, in 120ths of [`MacGlass::NOTCH`], after which two looks still
     /// share rows.
     turn: i32,
+    /// The place of the screen the wheel was last turned over.
+    at: Option<Pair>,
     /// The app that was in front before LINE was brought forward, to put it back.
     was_in_front: Option<String>,
+    /// The colour a chat is given whose background is not of one colour, if that was asked
+    /// for.
+    plain: Option<crate::plain::Swatch>,
+    /// How often in a row a list that stood still did not follow the wheel the other way
+    /// either.
+    deaf: usize,
 }
 
 impl MacGlass {
@@ -862,8 +922,18 @@ impl MacGlass {
             scale: 1.0,
             desk: None,
             turn: 360,
+            at: None,
             was_in_front: None,
+            plain: None,
+            deaf: 0,
         })
+    }
+
+    /// Give a chat whose background is not of one colour this one of LINE's colours, through
+    /// LINE's own window, before it is read.
+    pub fn making_plain(mut self, swatch: Option<crate::plain::Swatch>) -> Self {
+        self.plain = swatch;
+        self
     }
 
     /// What each row of the list shows, once the list stands still.
@@ -882,6 +952,26 @@ impl MacGlass {
             before = Some(now);
         }
         Ok(before.unwrap_or_default())
+    }
+
+    fn to_front(&self) {
+        let _ = Command::new("/usr/bin/open").args(["-a", "LINE"]).status();
+        std::thread::sleep(std::time::Duration::from_millis(700));
+    }
+
+    /// See to it that LINE is what lies at a place of the screen: the wheel turns whatever
+    /// is there, and nothing but LINE is ever to be turned.
+    fn free(&self, at: Pair) -> Result<()> {
+        for _ in 0..3 {
+            if plain::owner_at(at) == Some(self.pid) {
+                return Ok(());
+            }
+            self.to_front();
+        }
+        bail!(
+            "something else lies over LINE's window: leave the window free while its chat is \
+             read"
+        )
     }
 
     fn on_screen(&self, x: f64, y: f64) -> Pair {
@@ -911,6 +1001,16 @@ impl MacGlass {
     }
 }
 
+/// The next turn of the wheel, where one moved the list `by` on the average and it is to go
+/// `want`: about as far in one turn, but never more than three times what was tried.
+fn next_turn(turn: i32, by: f64, want: f64) -> i32 {
+    if by < 1.0 {
+        return turn;
+    }
+    let share = (want / by).clamp(0.5, 3.0);
+    ((f64::from(turn) * share).round() as i32).clamp(60, 7200)
+}
+
 /// The app in front, by the name macOS starts it by.
 fn bundle_in_front() -> Option<String> {
     let front = Command::new("/usr/bin/lsappinfo")
@@ -937,8 +1037,7 @@ impl crate::sight::Glass for MacGlass {
         if self.was_in_front.is_none() {
             self.was_in_front = bundle_in_front().filter(|id| !id.contains("naver.line"));
         }
-        let _ = Command::new("/usr/bin/open").args(["-a", "LINE"]).status();
-        std::thread::sleep(std::time::Duration::from_millis(700));
+        self.to_front();
         let (window, place) = window_on_screen(self.pid)
             .context("LINE has no window on the screen. Open LINE's main window")?;
         self.window = window;
@@ -1001,17 +1100,80 @@ impl crate::sight::Glass for MacGlass {
     /// turned a little at a time and each turn measured on pictures, so that the list goes
     /// about as far as asked and two looks always share rows.
     fn scroll(&mut self, list: Frame, distance: f64) -> Result<bool> {
-        let at = self.on_screen(list.x + list.width / 2.0, list.y + list.height / 2.0);
+        // At the left edge of the list, where nothing of a message is drawn: LINE takes the
+        // place the wheel is turned over for where the pointer is, and a bubble there shows
+        // a button to answer with a sticker where its time stands.
+        let at = self.on_screen(list.x + 3.0 * self.scale, list.y + list.height / 2.0);
+        self.at = Some(at);
+        self.free(at)?;
         let turn = self.turn;
+        let turns = std::cell::Cell::new(0);
         let glass = std::cell::RefCell::new(&mut *self);
         let (gone, turn) = crate::sight::turn_wheel(
             distance,
             turn,
-            |turn| glass.borrow().wheel(at, turn),
+            |turn| {
+                turns.set(turns.get() + 1);
+                glass.borrow().wheel(at, turn)
+            },
             || glass.borrow_mut().marks(),
         )?;
-        self.turn = turn;
+        self.turn = next_turn(
+            turn,
+            gone.abs() / f64::from(turns.get().max(1)),
+            distance.abs().min(list.height * 0.5),
+        );
         Ok(gone != 0.0)
+    }
+
+    /// A list that stands still is at its beginning only if it does follow the wheel: it is
+    /// turned a little the other way and back. Where it goes neither way (something took
+    /// the wheel, or the whole chat is in view), LINE is brought to the front and the list
+    /// tried again, twice.
+    fn in_place(&mut self) -> bool {
+        let Some(at) = self.at else { return true };
+        let covered = plain::owner_at(at) != Some(self.pid);
+        let follows = !covered && {
+            let try_it = |glass: &mut Self| -> Result<bool> {
+                let before = glass.marks()?;
+                glass.wheel(at, -240)?;
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                let moved = glass.marks()? != before;
+                glass.wheel(at, 240)?;
+                glass.marks()?;
+                Ok(moved)
+            };
+            try_it(self).unwrap_or(false)
+        };
+        if follows || self.deaf >= 2 {
+            self.deaf = 0;
+            return true;
+        }
+        self.deaf += 1;
+        if std::env::var_os("ALETSCH_TRACE").is_some() {
+            eprintln!("sight: the list does not follow the wheel (covered: {covered})");
+        }
+        self.to_front();
+        false
+    }
+
+    /// Through what LINE's windows tell of themselves: the permission to control the
+    /// computer, which turning the wheel needs, is the one to read other apps' windows too.
+    fn make_plain(&mut self, _reader: &mut dyn crate::ocr::Recognizer) -> Result<bool> {
+        let Some(swatch) = self.plain else {
+            return Ok(false);
+        };
+        let set = MacLine::connect()?
+            .plain_by_tree(swatch)
+            .context("the background of this chat could not be set to one colour")?;
+        let [r, g, b] = set.colour;
+        eprintln!(
+            "aletsch: the background of this chat was set to colour {} of the eight LINE \
+             offers (#{r:02x}{g:02x}{b:02x}): it is kept by LINE for this chat, on this \
+             computer",
+            set.nth
+        );
+        Ok(true)
     }
 
     fn describe(&self) -> String {
@@ -1059,5 +1221,34 @@ mod glass_tests {
             picture.width, picture.height
         );
         assert!(scale >= 1.0 && (f64::from(picture.height) / place.height - scale).abs() < 0.05);
+    }
+
+    #[test]
+    fn the_wheel_is_turned_further_where_the_list_goes_half_as_far() {
+        let mut reach = Reach::default();
+        assert_eq!(reach.turn(300.0), 300.0);
+        reach.went(150.0);
+        assert_eq!(reach.turn(300.0), 600.0);
+        // Then it goes as far as asked; at its end it goes a little or not at all.
+        reach.went(300.0);
+        assert_eq!(reach.turn(300.0), 600.0);
+        reach.went(20.0);
+        assert_eq!(reach.turn(300.0), 600.0);
+        reach.went(0.0);
+        assert_eq!(reach.turn(-300.0), -600.0);
+        // Older versions go as far as they are told.
+        let mut reach = Reach::default();
+        reach.turn(300.0);
+        reach.went(300.0);
+        assert_eq!(reach.turn(300.0), 300.0);
+    }
+
+    #[test]
+    fn one_turn_of_the_wheel_comes_to_move_the_list_as_far_as_wanted() {
+        assert_eq!(next_turn(360, 180.0, 540.0), 1080);
+        assert_eq!(next_turn(1080, 540.0, 540.0), 1080);
+        assert_eq!(next_turn(1080, 900.0, 540.0), 648);
+        assert_eq!(next_turn(360, 0.0, 540.0), 360);
+        assert_eq!(next_turn(360, 10.0, 540.0), 1080);
     }
 }
