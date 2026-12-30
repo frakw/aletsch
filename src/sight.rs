@@ -4882,8 +4882,19 @@ pub fn moved_by(before: &[u64], now: &[u64]) -> Option<f64> {
 /// in a row: what stands in a chat twice (a sticker sent again, cards of one kind) makes
 /// rows of two looks far apart show the same, so most of what the two show where they lie
 /// over each other must be the same, not only enough rows.
+///
+/// And nothing may say another distance half as often: where the same thing stands many
+/// times one after another (photos not yet fetched), every look lies over every other in
+/// several ways, and two looks in a row are told apart by how far the finger went, which
+/// is not known of two looks far apart.
 pub fn stands_at(before: &[u64], now: &[u64]) -> Option<f64> {
-    let moved = moved_by(before, now)?;
+    let moved = match said(before, now)? {
+        Said::Stands => 0.0,
+        Said::Went(_, best, most, next) if most >= 24 && next * 2 < most => {
+            best as f64 - now.len() as f64
+        }
+        Said::Went(..) => return None,
+    };
     let marked = |marks: &[u64]| {
         let first = marks.iter().position(|mark| *mark != 0)?;
         Some((first, marks.iter().rposition(|mark| *mark != 0)?))
@@ -4907,63 +4918,19 @@ pub fn stands_at(before: &[u64], now: &[u64]) -> Option<f64> {
 /// distances or more, about as often each: the one of them the finger went holds, if only
 /// one is near that and the others are far from it.
 pub fn moved_near(before: &[u64], now: &[u64], asked: Option<f64>) -> Option<f64> {
-    if before.len() != now.len() || before.is_empty() {
-        return None;
-    }
-    const ALIKE: usize = 6;
-    // A list that stands shows the same in every row. Where only some rows show the same
-    // in the same place, those are what does not move with the list (the day floating
-    // under its top, a button, a wallpaper too faint to be told): they say nothing.
-    let marked = now.iter().filter(|mark| **mark != 0).count();
-    let fixed = |y: usize| before[y] != 0 && before[y] == now[y];
-    let in_place = (0..now.len()).filter(|y| fixed(*y)).count();
-    if marked >= 24 && in_place * 10 >= marked * 9 {
-        return Some(0.0);
-    }
-    let mut places: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
-    for (y, mark) in before
-        .iter()
-        .enumerate()
-        .filter(|(y, mark)| **mark != 0 && !fixed(*y))
-    {
-        places.entry(*mark).or_default().push(y);
-    }
-    let mut often: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
-    for mark in now.iter().filter(|mark| **mark != 0) {
-        *often.entry(*mark).or_default() += 1;
-    }
+    let (votes, best, most, next) = match said(before, now)? {
+        Said::Stands => return Some(0.0),
+        Said::Went(votes, best, most, next) => (votes, best, most, next),
+    };
     let height = now.len();
-    let mut votes = vec![0u32; 2 * height + 1];
-    for (y, mark) in now
-        .iter()
-        .enumerate()
-        .filter(|(y, mark)| **mark != 0 && !fixed(*y))
-    {
-        let Some(were) = places.get(mark) else {
-            continue;
-        };
-        if were.len() > ALIKE || often[mark] > ALIKE {
-            continue;
-        }
-        for was in were {
-            votes[y + height - was] += 1;
-        }
-    }
-    let (best, most) = votes.iter().enumerate().max_by_key(|(_, count)| **count)?;
-    let next = votes
-        .iter()
-        .enumerate()
-        .filter(|(at, _)| at.abs_diff(best) > 2)
-        .map(|(_, count)| *count)
-        .max()
-        .unwrap_or(0);
-    if *most < 24 {
+    if most < 24 {
         return None;
     }
-    if *most * 2 >= next * 3 {
+    if most * 2 >= next * 3 {
         return Some(best as f64 - height as f64);
     }
     let asked = asked?;
+    let most = &most;
     // Every distance said about as often as the one most say, each once.
     let mut said: Vec<(usize, u32)> = Vec::new();
     for (at, count) in votes.iter().enumerate() {
@@ -4998,6 +4965,71 @@ pub fn moved_near(before: &[u64], now: &[u64], asked: Option<f64>) -> Option<f64
             .get(1)
             .is_none_or(|other| off(other.0) >= off(nearest.0) + further))
     .then_some(nearest.0 as f64 - height as f64)
+}
+
+/// What the rows of two looks say of how far the list went between them.
+enum Said {
+    /// The list stands: the same in every row.
+    Stands,
+    /// How many rows say each distance (the height of the picture is added to it), the
+    /// distance most of them say, how many those are, and how many say the distance that
+    /// comes next.
+    Went(Vec<u32>, usize, u32, u32),
+}
+
+fn said(before: &[u64], now: &[u64]) -> Option<Said> {
+    if before.len() != now.len() || before.is_empty() {
+        return None;
+    }
+    const ALIKE: usize = 6;
+    // A list that stands shows the same in every row. Where only some rows show the same
+    // in the same place, those are what does not move with the list (the day floating
+    // under its top, a button, a wallpaper too faint to be told): they say nothing.
+    let marked = now.iter().filter(|mark| **mark != 0).count();
+    let fixed = |y: usize| before[y] != 0 && before[y] == now[y];
+    let in_place = (0..now.len()).filter(|y| fixed(*y)).count();
+    if marked >= 24 && in_place * 10 >= marked * 9 {
+        return Some(Said::Stands);
+    }
+    let mut places: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
+    for (y, mark) in before
+        .iter()
+        .enumerate()
+        .filter(|(y, mark)| **mark != 0 && !fixed(*y))
+    {
+        places.entry(*mark).or_default().push(y);
+    }
+    let mut often: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
+    for mark in now.iter().filter(|mark| **mark != 0) {
+        *often.entry(*mark).or_default() += 1;
+    }
+    let height = now.len();
+    let mut votes = vec![0u32; 2 * height + 1];
+    for (y, mark) in now
+        .iter()
+        .enumerate()
+        .filter(|(y, mark)| **mark != 0 && !fixed(*y))
+    {
+        let Some(were) = places.get(mark) else {
+            continue;
+        };
+        if were.len() > ALIKE || often[mark] > ALIKE {
+            continue;
+        }
+        for was in were {
+            votes[y + height - was] += 1;
+        }
+    }
+    let (best, most) = votes.iter().enumerate().max_by_key(|(_, count)| **count)?;
+    let (best, most) = (best, *most);
+    let next = votes
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| at.abs_diff(best) > 2)
+        .map(|(_, count)| *count)
+        .max()
+        .unwrap_or(0);
+    Some(Said::Went(votes, best, most, next))
 }
 
 /// Whether words are a time of day as LINE writes it beside a message: hours and minutes.
@@ -5807,6 +5839,26 @@ mod tests {
         assert_eq!(stands_at(&on, &before), Some(-380.0));
         // More than a screen on: nothing of it was seen.
         assert_eq!(stands_at(&before, &stretch_of_chat(4_400, &[])), None);
+    }
+
+    #[test]
+    fn photos_one_after_another_do_not_say_where_a_look_stands() {
+        // The same photo every 140 rows, as far as both looks reach: one lies over the
+        // other 60 on, 200 on, 80 back, and nothing says which.
+        let photos = |top: i64| -> Vec<u64> {
+            let mut all = vec![0u64; 700];
+            for (y, mark) in all.iter_mut().enumerate().take(600).skip(100) {
+                let at = (top + y as i64).rem_euclid(140);
+                if at < 120 {
+                    *mark = (at as u64 + 7).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+                }
+            }
+            all
+        };
+        let (before, on) = (photos(5_000), photos(4_940));
+        assert_eq!(stands_at(&before, &on), None);
+        // Two looks in a row are told apart by how far the finger went.
+        assert_eq!(moved_near(&before, &on, Some(220.0)), Some(200.0));
     }
 
     #[test]
