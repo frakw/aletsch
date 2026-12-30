@@ -38,6 +38,9 @@ pub enum Sender {
     /// Somebody else, whose name this row does not show: the other person of a chat between
     /// two, or the sender of the message before in a group.
     Unnamed,
+    /// Whose it is the row does not tell at all: it is said to be unknown, never taken for
+    /// the user's own.
+    Unknown,
 }
 
 impl Sender {
@@ -281,6 +284,14 @@ pub fn parse_row(value: &str, known_senders: &[String]) -> Item {
             time,
         };
     }
+    // The record of a call has no name in front, whoever made it.
+    if tells_a_call(body) {
+        return Item::Message {
+            sender: Sender::Unknown,
+            text: body.to_string(),
+            time,
+        };
+    }
     // The longest known name that starts the row wins.
     let known = known_senders
         .iter()
@@ -306,6 +317,18 @@ pub fn parse_row(value: &str, known_senders: &[String]) -> Item {
         text: media_label(&text).unwrap_or(text),
         time,
     }
+}
+
+/// Whether a row without a name is, or may be, the record of a call: LINE tells how it went or
+/// how long it was, and not who made it.
+fn tells_a_call(body: &str) -> bool {
+    static RE_CALL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^(?:☎ ?)?(?:(?:(?:語音|視訊)?通話(?:時間)?|通話時間|call time|(?:voice |video )?call)[ ,:：]*)?(?:(?:\d{1,2}:)?\d{1,2}:\d{2}|(?:已)?取消(?:通話)?|未接來電|無應答|無人接聽|忙線中?|不在着信|キャンセル|応答なし|cancel(?:l?ed)?(?: call)?|missed(?: (?:voice |video )?call)?|no answer|busy)$",
+        )
+        .unwrap()
+    });
+    RE_CALL.is_match(body)
 }
 
 /// A photo, a video or a sticker as LINE for Windows tells it: the word for it, alone or
@@ -356,6 +379,31 @@ mod tests {
             text: text.to_string(),
             time: time(h, m),
         }
+    }
+
+    #[test]
+    fn whose_a_call_was_is_not_made_up() {
+        let unknown = |text: &str| Item::Message {
+            sender: Sender::Unknown,
+            text: text.to_string(),
+            time: time(20, 50),
+        };
+        for call in ["取消", "未接來電", "無應答", "10:05", "1:02:03", "通話時間 0:12", "Missed call"] {
+            assert_eq!(parse_row(&format!("{call}, 下午 8:50"), &[]), unknown(call));
+        }
+        // With a name, or with the mark that it was read, it is told.
+        assert_eq!(
+            parse_row("Alice, 取消, 下午 8:50", &[]),
+            message("Alice", "取消", 20, 50)
+        );
+        assert_eq!(
+            parse_row("取消, 下午 8:50, 已讀", &[]),
+            message("", "取消", 20, 50)
+        );
+        assert_eq!(
+            parse_row("取消那個, 下午 8:50", &[]),
+            message("", "取消那個", 20, 50)
+        );
     }
 
     #[test]

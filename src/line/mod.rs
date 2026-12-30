@@ -1180,28 +1180,65 @@ impl Strip {
 
 /// One line of a chat.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(into = "Written")]
 pub struct Line {
     pub date: NaiveDate,
     /// `HH:MM`, as LINE shows it. Absent for a line LINE shows no time with: a notice.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub time: Option<String>,
-    /// Absent for a notice, empty for a message of the signed-in user.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Empty for a message of the signed-in user, absent for a notice. Of a message (which
+    /// has a time) that LINE does not tell the sender of it is `None` too, written `null`.
     pub sender: Option<String>,
     pub text: String,
     /// Of a hundred characters the app told of this message, how many the picture of the
     /// screen showed too, in the same order. Absent where the picture was not looked at, or
     /// the row never was in view as a whole.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub seen: Option<u8>,
     /// The kept pictures the message is seen in, where the screens were kept
     /// (`--keep-screens`): files in the folder [`Transcript::screens`] names.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub screens: Vec<String>,
     /// Whether LINE showed only the beginning of the text, and said so (read from pictures
     /// alone: what the app tells is always the whole text). Left out where it did not.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub cut: bool,
+}
+
+impl Line {
+    /// Whether this is a message LINE does not tell the sender of.
+    pub fn of_nobody_known(&self) -> bool {
+        self.sender.is_none() && self.time.is_some()
+    }
+}
+
+/// A line as it is written in the JSON.
+#[derive(Serialize)]
+struct Written {
+    date: NaiveDate,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    time: Option<String>,
+    /// Left out of a notice; `null` where the sender of a message is not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sender: Option<Option<String>>,
+    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seen: Option<u8>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    screens: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    cut: bool,
+}
+
+impl From<Line> for Written {
+    fn from(line: Line) -> Self {
+        let sender = (line.sender.is_some() || line.time.is_some()).then_some(line.sender);
+        Self {
+            date: line.date,
+            time: line.time,
+            sender,
+            text: line.text,
+            seen: line.seen,
+            screens: line.screens,
+            cut: line.cut,
+        }
+    }
 }
 
 /// One chat, read.
@@ -1363,6 +1400,17 @@ fn to_lines_from(
     let mut waiting: Vec<usize> = Vec::new();
     // Who wrote the message before, if it was not the user.
     let mut before: Option<String> = None;
+    // A chat is named after the other person only where there is one other person: where
+    // somebody of another name wrote, it says nothing of who sent a message.
+    let several = senders.iter().any(|name| name != title);
+    let who = |sender: Sender, before: Option<&String>| match sender {
+        Sender::Me => Some(String::new()),
+        Sender::Named(name) => Some(name),
+        Sender::Unnamed => before
+            .cloned()
+            .or_else(|| (!several).then(|| title.to_string())),
+        Sender::Unknown => None,
+    };
     // Which entry each line is: an item makes one line or none.
     let mut from: Vec<usize> = Vec::new();
     for (item, origin) in items.into_iter().zip(origins) {
@@ -1387,12 +1435,8 @@ fn to_lines_from(
             }
             Item::DayWithoutYear { .. } => {}
             Item::Message { sender, text, time } => {
-                let sender = match sender {
-                    Sender::Me => String::new(),
-                    Sender::Named(name) => name,
-                    Sender::Unnamed => before.clone().unwrap_or_else(|| title.to_string()),
-                };
-                before = (!sender.is_empty()).then(|| sender.clone());
+                let sender = who(sender, before.as_ref());
+                before = sender.clone().filter(|name| !name.is_empty());
                 let Some(date) = day else { continue };
                 last_time = time.format("%H:%M").to_string();
                 timed = true;
@@ -1404,7 +1448,7 @@ fn to_lines_from(
                 lines.push(Line {
                     date,
                     time: Some(last_time.clone()),
-                    sender: Some(sender),
+                    sender,
                     text,
                     seen: None,
                     screens: Vec::new(),
@@ -1412,18 +1456,14 @@ fn to_lines_from(
                 });
             }
             Item::Untimed { sender, text } => {
-                let sender = match sender {
-                    Sender::Me => String::new(),
-                    Sender::Named(name) => name,
-                    Sender::Unnamed => before.clone().unwrap_or_else(|| title.to_string()),
-                };
-                before = (!sender.is_empty()).then(|| sender.clone());
+                let sender = who(sender, before.as_ref());
+                before = sender.clone().filter(|name| !name.is_empty());
                 let Some(date) = day else { continue };
                 waiting.push(lines.len());
                 lines.push(Line {
                     date,
                     time: Some(last_time.clone()),
-                    sender: Some(sender),
+                    sender,
                     text,
                     seen: None,
                     screens: Vec::new(),
@@ -1709,7 +1749,7 @@ impl<'a> Reader<'a> {
             check.mark(&mut transcript.lines);
         }
         for line in &mut transcript.lines {
-            line.cut = line.sender.is_some() && self.screen.cut_short(&line.text);
+            line.cut = line.time.is_some() && self.screen.cut_short(&line.text);
         }
         for (line, mark) in transcript.lines.iter_mut().zip(marks) {
             if line.seen.is_none() {
@@ -2151,6 +2191,9 @@ impl<'a> Reader<'a> {
 /// What is written under a text LINE showed only the beginning of.
 pub const CUT: &str = "[LINE 只顯示了開頭，後面還有]";
 
+/// Stands for the sender of a message LINE does not tell the sender of.
+pub const NOBODY_KNOWN: &str = "[LINE 沒有說是誰]";
+
 /// The chat as LINE's phone apps write one out as text: a format other programs read.
 pub fn as_export(transcript: &Transcript, own_name: &str) -> String {
     let mut out = format!("[LINE] {}的聊天記錄\n", transcript.title);
@@ -2176,6 +2219,9 @@ pub fn as_export(transcript: &Transcript, own_name: &str) -> String {
             text.push_str(&format!("\n\t\t{CUT}"));
         }
         match line.sender.as_deref() {
+            None if line.of_nobody_known() => {
+                out.push_str(&format!("{time}\t{NOBODY_KNOWN}\t{text}\n"));
+            }
             None => out.push_str(&format!("{time}\t{text}\n")),
             Some("") => out.push_str(&format!("{time}\t{own_name}\t{text}\n")),
             Some(sender) => out.push_str(&format!("{time}\t{sender}\t{text}\n")),
@@ -2194,6 +2240,40 @@ fn says_own_unsent(notice: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sender_line_does_not_tell_is_said_to_be_unknown() {
+        let today = NaiveDate::from_ymd_opt(2026, 1, 3).unwrap();
+        let rows = |all: &[&str]| all.iter().map(|r| Entry::Sentence(r.to_string())).collect();
+        let lines = to_lines(
+            rows(&[
+                "2026.01.02 星期五",
+                "Alice, hi, 下午 8:49",
+                "取消, 下午 8:50",
+                "Alice joined the chat.",
+            ]),
+            None,
+            today,
+            "Alice",
+        );
+        assert_eq!(lines[1].sender, None);
+        let written = serde_json::to_string(&lines[1]).unwrap();
+        assert!(written.contains(r#""sender":null"#), "{written}");
+        let notice = serde_json::to_string(&lines[2]).unwrap();
+        assert!(!notice.contains("sender"), "{notice}");
+        // In a chat of several the chat's name is not the name of a sender.
+        let unnamed = |title: &str| {
+            let mut all: Vec<Entry> = rows(&["2026.01.02 星期五", "Alice, hi, 下午 8:49", "ok, 下午 8:50, 已讀"]);
+            all.push(Entry::Item(Item::Message {
+                sender: Sender::Unnamed,
+                text: "yes".into(),
+                time: chrono::NaiveTime::from_hms_opt(20, 51, 0).unwrap(),
+            }));
+            to_lines(all, None, today, title)[2].sender.clone()
+        };
+        assert_eq!(unnamed("Alice").as_deref(), Some("Alice"));
+        assert_eq!(unnamed("Book club"), None);
+    }
 
     #[test]
     fn times_that_run_back_for_good_tell_of_a_day_that_was_missed() {
@@ -3251,7 +3331,7 @@ mod tests {
         let lines = to_lines(entries, None, today, "Carol");
         let got: Vec<(String, &str)> = lines
             .iter()
-            .map(|l| (l.date.to_string(), l.sender.as_deref().unwrap()))
+            .map(|l| (l.date.to_string(), l.sender.as_deref().unwrap_or("?")))
             .collect();
         assert_eq!(
             got,
@@ -3259,7 +3339,8 @@ mod tests {
                 ("2025-12-30".to_string(), "Bob"),
                 ("2025-12-30".to_string(), "Bob"),
                 ("2026-01-02".to_string(), ""),
-                ("2026-01-02".to_string(), "Carol"),
+                // Bob wrote here too: the chat is not named after the one other person.
+                ("2026-01-02".to_string(), "?"),
             ]
         );
     }

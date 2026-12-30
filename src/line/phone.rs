@@ -89,6 +89,9 @@ fn kind_of(all: &[&Node]) -> Option<&'static str> {
 /// of one's own begins as far to the left as one of somebody else.
 pub const OWN: &str = "own_message";
 
+/// The same for a message of somebody else.
+pub const THEIRS: &str = "their_message";
+
 /// Ids whose text is about the message, not part of it.
 fn about_the_message(id: &str) -> bool {
     matches!(
@@ -109,17 +112,39 @@ fn sender_of(all: &[&Node], screen_width: f64) -> Sender {
     match value_of(all, "chat_ui_row_sender") {
         _ if all.iter().any(|n| n.id() == OWN) => Sender::Me,
         Some(name) => Sender::Named(name.to_string()),
-        None => {
-            // The user's own messages stand on the right, without a picture.
-            let bubble = all.iter().find(|n| n.id() == "chat_ui_row_message_layout");
-            let from_left = all.iter().any(|n| n.id() == "chat_ui_row_thumbnail")
-                || bubble.is_some_and(|b| b.frame.x < screen_width * 0.2);
-            if from_left {
-                Sender::Unnamed
-            } else {
-                Sender::Me
-            }
+        None => side_of(all, screen_width),
+    }
+}
+
+/// Whose a message without a name is, by which side it is on. Where nothing tells the side it
+/// is nobody's: a wrong name that nobody notices is worse than none.
+fn side_of(all: &[&Node], screen_width: f64) -> Sender {
+    let has = |id: &str| all.iter().find(|n| n.id() == id);
+    if has(THEIRS).is_some() || has("chat_ui_row_thumbnail").is_some() {
+        return Sender::Unnamed;
+    }
+    // Only the user's own messages say who has read them.
+    if has("chat_ui_row_read_count").is_some() {
+        return Sender::Me;
+    }
+    let Some(bubble) = has("chat_ui_row_message_layout").map(|n| n.frame) else {
+        return Sender::Unknown;
+    };
+    // The time stands towards the middle of the screen: before a message of the user's own,
+    // after one of somebody else. A wide message begins at the left whoever wrote it.
+    if let Some(time) = has("chat_ui_row_timestamp").map(|n| n.frame) {
+        if time.width > 0.0 && time.x + time.width <= bubble.x {
+            return Sender::Me;
         }
+        if time.width > 0.0 && bubble.x + bubble.width <= time.x {
+            return Sender::Unnamed;
+        }
+    }
+    // The user's own messages stand on the right, without a picture.
+    if bubble.x < screen_width * 0.2 {
+        Sender::Unnamed
+    } else {
+        Sender::Me
     }
 }
 
@@ -439,6 +464,13 @@ mod tests {
         ];
         let sender = |inside: &[Node]| sender_of(&inside.iter().collect::<Vec<_>>(), 1328.0);
         assert_eq!(sender(&inside), Sender::Unnamed);
+        // The time before it says so too, and nothing at all is not taken for one's own.
+        inside[2].frame.x = 60.0;
+        inside[2].frame.width = 100.0;
+        assert_eq!(sender(&inside), Sender::Me);
+        inside[2].frame.x = 1310.0;
+        assert_eq!(sender(&inside), Sender::Unnamed);
+        assert_eq!(sender(&inside[1..]), Sender::Unknown);
         inside.push(at(OWN, ""));
         assert_eq!(sender(&inside), Sender::Me);
         assert_eq!(text_of(&inside.iter().collect::<Vec<_>>()), "a long one");

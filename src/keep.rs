@@ -604,6 +604,9 @@ pub fn as_page(transcript: &Transcript, own_name: &str, chinese: bool) -> String
             out.push_str(&format!("<h2>{}</h2>\n", line.date.format("%Y/%m/%d")));
         }
         let sender = match line.sender.as_deref() {
+            None if line.of_nobody_known() => {
+                Some(say(crate::line::NOBODY_KNOWN, "[LINE does not say who]"))
+            }
             None => None,
             Some("") => Some(own_name),
             Some(sender) => Some(sender),
