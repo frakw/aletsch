@@ -2642,9 +2642,14 @@ impl Layout {
 
 /// Whether a field ends in the foot of a card, under a thin line from edge to edge.
 fn ends_as_a_card(picture: &Picture, frame: Rect, fill: Colour, u: f64) -> bool {
+    line_over_a_foot(picture, frame, fill, u).is_some()
+}
+
+/// Where the thin line stands that a field has over its foot, if it ends in one.
+fn line_over_a_foot(picture: &Picture, frame: Rect, fill: Colour, u: f64) -> Option<usize> {
     let px = |units: f64| (units * u).round() as usize;
     if frame.height() < px(200.0) {
-        return false;
+        return None;
     }
     let across = |y: usize| {
         (frame.x0 + px(8.0)..frame.x1.saturating_sub(px(8.0)))
@@ -2652,11 +2657,50 @@ fn ends_as_a_card(picture: &Picture, frame: Rect, fill: Colour, u: f64) -> bool 
             .all(|x| !near(pixel(picture, x, y), fill, 4))
     };
     let (from, to) = (frame.y1 - px(116.0), frame.y1 - px(50.0));
-    let Some(line) = (from..to).find(|y| across(*y)) else {
-        return false;
-    };
+    let line = (from..to).find(|y| across(*y))?;
     let foot = (line..to).find(|y| !across(*y)).unwrap_or(to);
-    foot - line <= px(6.0).max(2) && foot_of_a_card(picture, Rect { y0: foot, ..frame }, fill, u)
+    (foot - line <= px(6.0).max(2) && foot_of_a_card(picture, Rect { y0: foot, ..frame }, fill, u))
+        .then_some(line)
+}
+
+/// Whether the foot of a field under `line` begins with the small coloured sign of a kind of
+/// card (a note, a poll, a call). The foot LINE puts under a text it shows only the
+/// beginning of has none: there the words "show all" stand where the text begins.
+fn foot_has_a_sign(picture: &Picture, frame: Rect, line: usize, fill: Colour, u: f64) -> bool {
+    let px = |units: f64| (units * u).round() as usize;
+    let spread = |c: Colour| c.iter().max().unwrap_or(&0) - c.iter().min().unwrap_or(&0);
+    let grey = spread(fill) <= 12;
+    let (x1, y1) = (
+        (frame.x0 + px(80.0)).min(frame.x1),
+        frame.y1.saturating_sub(px(12.0)),
+    );
+    (line + px(12.0)..y1)
+        .flat_map(|y| (frame.x0 + px(20.0)..x1).map(move |x| (x, y)))
+        .map(|(x, y)| pixel(picture, x, y))
+        .filter(|c| {
+            if grey {
+                spread(*c) > 50
+            } else {
+                // On a coloured bubble words are darker than it; the sign is partly white.
+                c.iter().all(|part| *part > 225) && !near(*c, fill, 24)
+            }
+        })
+        .count()
+        >= px(4.0).max(3)
+}
+
+/// Whether the last line of what a card says ends in the dots LINE puts where it shows no more
+/// of it: one sign of three dots, at the edge or, where the next line began a new paragraph,
+/// after its last word or alone. A reader of lines may take it for two or three full stops;
+/// more of them are somebody's own.
+fn ends_in_dots(words: &str) -> bool {
+    let words = words.trim_end();
+    let said = words.trim_end_matches(['…', '⋯', '‥', '.']);
+    let dots: usize = words[said.len()..]
+        .chars()
+        .map(|c| if c == '.' { 1 } else { 3 })
+        .sum();
+    (2..=3).contains(&dots)
 }
 
 /// Whether the lower part of a bubble with a line across it is the foot of a card: one line
@@ -2962,6 +3006,10 @@ struct Partial {
     /// The stretches in which a look could read every line, and the lines read.
     read: Vec<(f64, f64)>,
     lines: Vec<(Rect, String)>,
+    /// Where the text ends of which LINE shows only the beginning: over its foot.
+    cut_at: Option<f64>,
+    /// Whether LINE shows only the beginning of what it says.
+    cut: bool,
     /// What it is written with, once that is settled.
     words: Option<Words>,
 }
@@ -2995,6 +3043,10 @@ impl Partial {
         let mut kept: Vec<(Rect, String)> = Vec::new();
         for (line, text) in lines {
             let middle = (line.y0 + line.y1) as f64 / 2.0;
+            // The words of the foot, from a look that did not show it was one.
+            if self.cut_at.is_some_and(|at| middle > at + DEEP) {
+                continue;
+            }
             if kept
                 .last()
                 .is_none_or(|(last, _)| middle - (last.y0 + last.y1) as f64 / 2.0 > step * 0.5)
@@ -3174,6 +3226,8 @@ pub struct Sight<G: Glass> {
     /// How many messages were not seen whole and could not be put together either: each
     /// is written without its words or may be missing.
     lost: usize,
+    /// The texts LINE showed only the beginning of: see [`line_over_a_foot`].
+    cut: std::collections::HashSet<String>,
     /// What the latest look was taken apart into.
     seen: Option<Layout>,
     /// The picture of that look, for whoever keeps the screens.
@@ -3239,6 +3293,7 @@ impl<G: Glass> Sight<G> {
             drifting: None,
             partials: Vec::new(),
             lost: 0,
+            cut: std::collections::HashSet::new(),
             seen: None,
             shown: None,
             made_plain: false,
@@ -3943,6 +3998,9 @@ impl<G: Glass> Sight<G> {
             Time(usize),
             Sender(usize),
         }
+        // The texts of this look that end in a foot: from which row, and
+        // whether it is the foot of a text shown only in part (not that of a card).
+        let mut feet: Vec<Option<(usize, bool)>> = vec![None; layout.found.len()];
         let mut exact: Vec<(What, Rect)> = Vec::new();
         let mut roomy: Vec<(What, Rect)> = Vec::new();
         for (at, one) in layout.found.iter().enumerate() {
@@ -4010,6 +4068,18 @@ impl<G: Glass> Sight<G> {
                             blocks::bar_of_a_card(picture, field, part.fill, &bubble, metrics.unit)
                         }) {
                             field.y1 = bar.max(field.y0);
+                        }
+                        if bottom
+                            && !part.file
+                            && let Some(line) = line_over_a_foot(picture, part.frame, part.fill, u)
+                            && line > field.y0
+                        {
+                            let all = !foot_has_a_sign(picture, part.frame, line, part.fill, u);
+                            feet[at] = Some((line, all));
+                            // The words of that foot are LINE's, not the writer's.
+                            if all {
+                                field.y1 = field.y1.min(line);
+                            }
                         }
                         let lines = lines_of(picture, field, part.fill, step);
                         if self.pitch.is_none() && !part.file && !parted {
@@ -4087,6 +4157,20 @@ impl<G: Glass> Sight<G> {
             }
         }
 
+        // Which of them LINE shows only the beginning of.
+        let cut: Vec<bool> = feet
+            .iter()
+            .zip(&texts)
+            .map(|(foot, lines)| {
+                foot.is_some_and(|(line, all)| {
+                    all || lines
+                        .iter()
+                        .rfind(|(at, _)| at.y1 <= line)
+                        .is_some_and(|(_, words)| ends_in_dots(words))
+                })
+            })
+            .collect();
+
         // A reader of lines may take the colon of a time for another sign.
         for time in &mut times {
             *time = time.replace(['：', '.', ';'], ":");
@@ -4157,6 +4241,8 @@ impl<G: Glass> Sight<G> {
                             text_to: None,
                             read: Vec::new(),
                             lines: Vec::new(),
+                            cut_at: None,
+                            cut: false,
                             words: None,
                         });
                         self.partials.len() - 1
@@ -4238,6 +4324,10 @@ impl<G: Glass> Sight<G> {
                     }
                     if bottom {
                         part.bottom = Some(seen.1);
+                        part.cut |= cut[at];
+                        if let Some((line, true)) = feet[at] {
+                            part.cut_at = Some(line as f64 - travel);
+                        }
                         if message.time.is_some() && (message.time_sure || is_time(&told)) {
                             part.time = Some(told);
                         }
@@ -4399,6 +4489,9 @@ impl<G: Glass> Sight<G> {
                             bubble.push(self.node(Role::Text, id, words, message.frame, vec![]));
                         }
                     } else if spoken && !text.is_empty() {
+                        if cut[at] {
+                            self.cut.insert(text.clone());
+                        }
                         bubble.push(self.node(
                             Role::Text,
                             "chat_ui_message_text",
@@ -4513,6 +4606,11 @@ impl<G: Glass> Sight<G> {
                             ""
                         }
                     );
+                }
+                if let (true, Words::Said(said)) = (part.cut, &words)
+                    && said != UNREAD
+                {
+                    self.cut.insert(said.clone());
                 }
                 self.partials[known].words = Some(words);
                 true
@@ -4858,6 +4956,10 @@ impl<G: Glass> Screen for Sight<G> {
             .is_some_and(|layout| layout.to_newest.is_some())
     }
 
+    fn cut_short(&self, text: &str) -> bool {
+        self.cut.contains(text)
+    }
+
     fn waits_for_rest(&self) -> bool {
         // Every look waits until two pictures in a row are the same.
         true
@@ -4904,6 +5006,7 @@ impl<G: Glass> Screen for Sight<G> {
         self.drifting = None;
         self.partials.clear();
         self.lost = 0;
+        self.cut.clear();
         self.stood.clear();
         self.stretch = 0;
         self.stretches = 0;
@@ -5378,6 +5481,8 @@ mod tests {
                 line(1076, "two"),
                 line(1133, "three"),
             ],
+            cut_at: None,
+            cut: false,
             words: None,
         };
         assert!(part.complete());
@@ -5385,6 +5490,14 @@ mod tests {
             part.pieced(56.0, 700).as_deref(),
             Some("one\ntwo\nthree\nfour\nfive")
         );
+        // The words of the foot of a text shown only in part are LINE's, also where a look
+        // read them without seeing that they stand in one.
+        part.cut_at = Some(1240.0 - DEEP);
+        assert_eq!(
+            part.pieced(56.0, 700).as_deref(),
+            Some("one\ntwo\nthree\nfour")
+        );
+        part.cut_at = None;
         // Where the looks share less than a line, a line may have been cut in both.
         part.read = vec![(1160.0, 1300.0), (1000.0, 1190.0)];
         assert_eq!(part.pieced(56.0, 700), None);
@@ -6118,6 +6231,62 @@ mod tests {
         // Without the line, or without the sign that it opens, it is none.
         assert!(!ends_as_a_card(&card(WHITE, BLACK).0, field, WHITE, 1.0));
         assert!(!ends_as_a_card(&card(faint, WHITE).0, field, WHITE, 1.0));
+    }
+
+    #[test]
+    fn a_text_shown_only_in_part_is_told_from_a_card() {
+        let grey = [42, 42, 42];
+        // A long text, a thin line from edge to edge, and under it words where the text
+        // begins and an arrow at the right.
+        let shown = |line: Colour, arrow: Colour| {
+            let mut canvas = Canvas::new();
+            canvas.bubble(114, 700, 837, 10, grey);
+            canvas.fill(114, 1297, 837, 1384, grey);
+            canvas.fill(114, 1298, 837, 1299, line);
+            canvas.fill(146, 1330, 270, 1362, [140, 140, 140]);
+            canvas.fill(784, 1332, 796, 1354, arrow);
+            canvas
+        };
+        let field = Rect {
+            x0: 114,
+            y0: 700,
+            x1: 837,
+            y1: 1384,
+        };
+        let (faint, arrow) = ([56, 56, 56], [140, 140, 140]);
+        let part = shown(faint, arrow);
+        assert_eq!(line_over_a_foot(&part.0, field, grey, 1.0), Some(1298));
+        assert!(!foot_has_a_sign(&part.0, field, 1298, grey, 1.0));
+        // Without the line or the arrow the text is all there.
+        assert_eq!(
+            line_over_a_foot(&shown(grey, arrow).0, field, grey, 1.0),
+            None
+        );
+        assert_eq!(
+            line_over_a_foot(&shown(faint, grey).0, field, grey, 1.0),
+            None
+        );
+        // The foot of a card begins with its coloured sign, on a grey ground and on green.
+        let mut card = shown(faint, arrow);
+        card.fill(140, 1324, 177, 1361, [76, 196, 100]);
+        assert!(foot_has_a_sign(&card.0, field, 1298, grey, 1.0));
+        let mut own = Canvas::new();
+        own.fill(114, 700, 837, 1384, GREEN);
+        own.fill(146, 1330, 270, 1362, BLACK);
+        assert!(!foot_has_a_sign(&own.0, field, 1298, GREEN, 1.0));
+        own.fill(150, 1336, 166, 1350, WHITE);
+        assert!(foot_has_a_sign(&own.0, field, 1298, GREEN, 1.0));
+    }
+
+    #[test]
+    fn a_card_shows_only_a_part_where_its_words_end_in_one_sign_of_dots() {
+        for cut in ["and so on…", "and so on ... ", "well..", "…"] {
+            assert!(ends_in_dots(cut), "{cut}");
+        }
+        // Without them, and with more than one such sign, it is what somebody wrote.
+        for whole in ["and so on", "and so on.", "well……", "well......", ""] {
+            assert!(!ends_in_dots(whole), "{whole}");
+        }
     }
 
     #[test]

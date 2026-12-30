@@ -148,6 +148,12 @@ Two files named after the chat:
   **If `gaps` is not 0 or `reached_start` is `false`, do not take the file as a complete
   record.** Both are in the JSON and in the report at the end of a run; the TXT does not
   show them.
+* **`cut`**: where pictures alone are read and LINE itself showed only the beginning of a
+  message (on a phone, a very long text with "show all" under it, or a note card ending in
+  "…"), the message has `"cut": true` in the JSON, a line `[LINE 只顯示了開頭，後面還有]`
+  ("LINE showed only the beginning, there is more") under it in the text file, and the report
+  at the end counts such messages; the page of `--keep-screens` says it too. The UI tree holds
+  the whole text, so it never has this mark.
 * **`[未能讀出的內容]`** ("content that could not be read"): reading pictures alone, a
   message that was seen but could not be read is written as this line, with its sender and
   time, rather than left out silently.

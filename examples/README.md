@@ -34,6 +34,7 @@ TXT 裡**看不出**這份紀錄完不完整，那要看 JSON。
 | `lines[].text` | 文字。寫的永遠是畫面樹的字（只看截圖的讀法則是辨識出來的字） |
 | `lines[].seen` | 0 到 100：畫面樹說的這則訊息的字，有百分之幾在截圖裡也照順序看到了 |
 | `screens`、`lines[].screens` | 加了 `--keep-screens` 才有（範例裡沒有）：存畫面的資料夾名稱，以及看得到這則訊息的圖片檔名 |
+| `lines[].cut` | 只有 `true` 或沒有這一欄。`true`：LINE 在畫面上只顯示了這則訊息的開頭，`text` 也只到那裡（只看截圖的讀法才會有；範例裡沒有） |
 
 ### `seen` 怎麼看
 
@@ -68,6 +69,7 @@ TXT 裡**看不出**這份紀錄完不完整，那要看 JSON。
 | `lines[].text` | the text: always what the app told of its screen (with `--source picture`, what was recognised) |
 | `lines[].seen` | 0 to 100: of the characters the app told for this message, how many the picture showed too, in the same order |
 | `screens`, `lines[].screens` | only with `--keep-screens` (absent here): the folder of the kept screens, and the pictures this message is seen in |
+| `lines[].cut` | `true` or absent. `true`: LINE showed only the beginning of this message on the screen, and `text` ends there too (only with `--source picture`; none in the example) |
 
 **Reading `seen`.** `100`: every character was also seen in the picture. `70` (the message with the address): three in ten were not seen in the picture, which mostly means the recognition read it badly (addresses, emoji, very short messages). Nothing is missing from the file: the text written is still all of what the app told. The number says where to look. No `seen` (the sticker, the photo, the notice): that message was not checked, because it is not text, never stood whole in a picture, `--ocr off` was given, or the run read pictures alone.
 

@@ -909,6 +909,10 @@ pub struct Line {
     /// (`--keep-screens`): files in the folder [`Transcript::screens`] names.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub screens: Vec<String>,
+    /// Whether LINE showed only the beginning of the text, and said so (read from pictures
+    /// alone: what the app tells is always the whole text). Left out where it did not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 /// One chat, read.
@@ -1078,6 +1082,7 @@ fn to_lines_from(
                     text,
                     seen: None,
                     screens: Vec::new(),
+                    cut: false,
                 });
             }
             Item::Untimed { sender, text } => {
@@ -1096,6 +1101,7 @@ fn to_lines_from(
                     text,
                     seen: None,
                     screens: Vec::new(),
+                    cut: false,
                 });
             }
             Item::Notice(text) => {
@@ -1110,6 +1116,7 @@ fn to_lines_from(
                     text,
                     seen: None,
                     screens: Vec::new(),
+                    cut: false,
                 });
             }
         }
@@ -1373,6 +1380,9 @@ impl<'a> Reader<'a> {
         let mut transcript = outcome?;
         if let Some(check) = &self.check {
             check.mark(&mut transcript.lines);
+        }
+        for line in &mut transcript.lines {
+            line.cut = line.sender.is_some() && self.screen.cut_short(&line.text);
         }
         for (line, mark) in transcript.lines.iter_mut().zip(marks) {
             if line.seen.is_none() {
@@ -1781,6 +1791,9 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// What is written under a text LINE showed only the beginning of.
+pub const CUT: &str = "[LINE 只顯示了開頭，後面還有]";
+
 /// The chat as LINE's phone apps write one out as text: a format other programs read.
 pub fn as_export(transcript: &Transcript, own_name: &str) -> String {
     let mut out = format!("[LINE] {}的聊天記錄\n", transcript.title);
@@ -1790,7 +1803,10 @@ pub fn as_export(transcript: &Transcript, own_name: &str) -> String {
             day = Some(line.date);
             out.push_str(&format!("\n{}\n", line.date.format("%Y/%m/%d")));
         }
-        let text = line.text.replace('\n', "\n\t\t");
+        let mut text = line.text.replace('\n', "\n\t\t");
+        if line.cut {
+            text.push_str(&format!("\n\t\t{CUT}"));
+        }
         match line.sender.as_deref() {
             None => out.push_str(&format!("{}\t\t{text}\n", line.time)),
             Some("") => out.push_str(&format!("{}\t{own_name}\t{text}\n", line.time)),
@@ -1803,6 +1819,38 @@ pub fn as_export(transcript: &Transcript, own_name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_shown_only_in_part_is_said_to_be_that_in_both_files() {
+        let line = |text: &str, cut| Line {
+            date: NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(),
+            time: "08:01".to_string(),
+            sender: Some("Alice".to_string()),
+            text: text.to_string(),
+            seen: None,
+            cut,
+            screens: Vec::new(),
+        };
+        let transcript = Transcript {
+            format: FORMAT,
+            source: "line-android".to_string(),
+            title: "Alice".to_string(),
+            reached_start: true,
+            gaps: 0,
+            kind: None,
+            screens: None,
+            lines: vec![line("one\ntwo", true), line("three", false)],
+        };
+        assert_eq!(
+            as_export(&transcript, "me"),
+            format!(
+                "[LINE] Alice的聊天記錄\n\n2026/01/02\n08:01\tAlice\tone\n\t\ttwo\n\t\t{CUT}\n08:01\tAlice\tthree\n"
+            )
+        );
+        let json = serde_json::to_value(&transcript).unwrap();
+        assert_eq!(json["lines"][0]["cut"], true);
+        assert!(json["lines"][1].get("cut").is_none());
+    }
 
     /// A look at rows of 50 units each, the first at `top`.
     fn look(top: f64, texts: &[&str]) -> Vec<Seen> {

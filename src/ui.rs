@@ -194,6 +194,12 @@ pub trait Screen {
         false
     }
 
+    /// Whether the screen showed only the beginning of the message with this text, and said
+    /// so. What an app tells of a message is always the whole of it.
+    fn cut_short(&self, _text: &str) -> bool {
+        false
+    }
+
     /// How many messages such a screen knows it did not see whole in any look, so that they
     /// are written without their words or missing.
     fn lost(&self) -> usize {

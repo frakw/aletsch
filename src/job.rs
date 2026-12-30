@@ -560,6 +560,7 @@ pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
             .count()
     };
     let (checked, doubtful) = (seen(101), seen(80));
+    let cut = transcript.lines.iter().filter(|line| line.cut).count();
     let mut lines = Vec::new();
     if chinese {
         lines.push(format!("讀取方式：{}", outcome.reader));
@@ -582,6 +583,11 @@ pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
             lines.push(format!(
                 "接不上的地方：{} 處，那裡可能少了訊息",
                 transcript.gaps
+            ));
+        }
+        if cut > 0 {
+            lines.push(format!(
+                "只有開頭的訊息：{cut} 則，LINE 在畫面上沒有顯示全文（JSON 內 cut 欄位）"
             ));
         }
         if let Some((found, all)) = outcome.agreed {
@@ -629,6 +635,11 @@ pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
             lines.push(format!(
                 "Places that could not be joined: {}; messages may be missing there",
                 transcript.gaps
+            ));
+        }
+        if cut > 0 {
+            lines.push(format!(
+                "Messages with only their beginning: {cut}; LINE did not show the rest (`cut` in the JSON)"
             ));
         }
         if let Some((found, all)) = outcome.agreed {

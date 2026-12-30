@@ -8,7 +8,7 @@
 //! pictures that show nothing the others do not show are taken out, and the rest are numbered
 //! from the oldest on.
 
-use crate::line::Transcript;
+use crate::line::{CUT, Transcript};
 use crate::ui::Frame;
 use crate::vlm::Picture;
 use anyhow::{Context, Result};
@@ -617,6 +617,12 @@ pub fn as_page(transcript: &Transcript, own_name: &str, chinese: bool) -> String
             out.push_str(&format!("<span class=\"s\">{}</span>", escaped(sender)));
         }
         out.push_str(&escaped(&line.text));
+        if line.cut {
+            out.push_str(&format!(
+                "\n<span class=\"n\">{}</span>",
+                say(CUT, "[LINE showed only the beginning, there is more]")
+            ));
+        }
         out.push_str("</span><span class=\"p\">");
         for name in &line.screens {
             out.push_str(&format!(
@@ -659,6 +665,18 @@ mod tests {
         // In the middle of a message higher than the list no row is whole.
         assert!(kept.wants(20.0, 70.0, &[]));
         assert!(!kept.wants(48.0, 98.0, &[]));
+    }
+
+    #[test]
+    fn a_text_shown_only_in_part_is_said_to_be_that_on_the_page() {
+        let mut part = line("the beginning");
+        part.cut = true;
+        let kept = transcript(vec![part, line("a whole one")]);
+        let zh = as_page(&kept, "Me", true);
+        assert_eq!(zh.matches(CUT).count(), 1);
+        assert!(zh.contains(&format!("the beginning\n<span class=\"n\">{CUT}</span>")));
+        let en = as_page(&kept, "Me", false);
+        assert_eq!(en.matches("LINE showed only the beginning").count(), 1);
     }
 
     #[test]
@@ -714,6 +732,7 @@ mod tests {
             text: text.to_string(),
             seen: None,
             screens: Vec::new(),
+            cut: false,
         }
     }
 
