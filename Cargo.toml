@@ -1,6 +1,6 @@
 [package]
 name = "aletsch"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 description = "Backs up the text of the one chat LINE is showing, by reading LINE's screen the way a screen reader does and checking it against a picture of the screen"
