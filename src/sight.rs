@@ -2786,6 +2786,15 @@ fn wide(ch: char) -> bool {
 /// Whether a line says a time of day and nothing else.
 fn only_a_clock(line: &str) -> bool {
     let line = line.trim().replace(['：', '.', ';'], ":");
+    // A clock of twelve hours says which half of the day, before or after.
+    let lower = line.to_lowercase();
+    let mut line = lower.as_str();
+    for half in ["am", "pm", "a:m:", "p:m:", "上午", "下午", "午前", "午後"] {
+        if let Some(rest) = line.strip_suffix(half).or_else(|| line.strip_prefix(half)) {
+            line = rest.trim();
+            break;
+        }
+    }
     match line.split_once(':') {
         Some((hours, minutes)) => {
             (1..=2).contains(&hours.len())
@@ -4854,6 +4863,8 @@ mod tests {
         assert_eq!(layout.found.len(), 3, "{:#?}", layout.found);
         assert!(matches!(layout.found[0], Found::Label { .. }));
         assert!(only_a_clock(" 23:02") && only_a_clock("7：18") && !only_a_clock("23:02 left"));
+        assert!(only_a_clock("9:53 PM") && only_a_clock("下午 3:07") && only_a_clock("10:05 am"));
+        assert!(!only_a_clock("PM") && !only_a_clock("9:53 PM left"));
         let Found::Message(other) = &layout.found[1] else {
             panic!("a message")
         };
