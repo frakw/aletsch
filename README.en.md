@@ -290,7 +290,7 @@ pictures alone (`--source picture`) always needs such a service.
 What follows is how `--source picture` works on each of the three platforms, what is known
 not to work, and how each number was measured. Skip it if the default way is all you use.
 
-### Android: from pictures alone (`--source picture`)
+### Android: from pictures alone (`--source picture`, experimental)
 
 On Android there is a second way to read: nothing is asked of the app about its screen, only
 pictures of it are taken. aletsch takes a picture apart by what a chat looks like (a message
@@ -306,8 +306,10 @@ aletsch --android --source picture --ocr http://host:port
 The service has to read a small picture as one line: with
 [PPOCRv6_Line](https://github.com/frakw/PPOCRv6_Line), start it with `PPOCR_LINE=400`.
 
-This way of reading is young, and its text comes from recognition alone, with no second
-source to check it against (no `seen` in the JSON). What it cannot do yet:
+**This way of reading is experimental; the main one is the UI tree (the default).** Its text
+comes from recognition alone, with no second source to check it against (no `seen` in the
+JSON). From here on only faults that pass without a word are mended; the others are the known
+limits below:
 
 * **Only chats on a background of one colour are read.** Where the background of a chat
   has a pattern, a photo or a gradient (an OpenChat shows the cover its admin chose by default), aletsch
@@ -351,7 +353,7 @@ source to check it against (no `seen` in the JSON). What it cannot do yet:
   and time for all but one. The chat with 91.1 % lost messages where the distance the list
   had moved was misread, on a background with a faint texture; that, and a file card read
   as text in two of the short chats, were mended afterwards: the same kept screens read
-  again give 97.6 % (2 of 168 missed) and all of the two short chats. It was not run live
+  again give 98.2 % (1 of 168 missed) and all of the two short chats. It was not run live
   again. Two more chats measured live the same day with an earlier version gave 99.0 and
   98.5 %. Fifteen other chats, more than half of the 28 looked at, were refused within
   seconds for a pictured background. What still goes wrong: photos of text come out as
@@ -389,6 +391,12 @@ source to check it against (no `seen` in the JSON). What it cannot do yet:
   now read, with the right words, time and sender; in ten chats read again no count of
   messages fell. Not verified: a plain text much higher than the list, pieced line by line
   (no kept look has one; there is a unit test only).
+* Where the divider of a day is not made out, the messages of that day are written under the
+  day before. Where the times of a day run back and do not come back within the next three
+  messages, a line `[未能讀出的內容]` is written there and the place is counted in `gaps`.
+  **That does not find every case**: a missing divider after which the times happen to go on
+  upwards is not seen, and a message that arrived late is now and then taken for one. The
+  check has a unit test only.
 * A message with no time beside it (LINE shows the time of several messages sent within a
   minute beside the last of them only) takes the time of the message after it; no time is
   made up.
@@ -768,8 +776,13 @@ reads the one chat that is open in LINE into a text file by itself.
 
 **How far it was really run.** Against a real LINE on an emulator (Android 14): of the 676
 lines it read of one chat, 671 are the same, line for line, as what the way through `adb`
-read; about 332 lines a minute. **It was not run on a real phone; no run reached the very
-beginning of a chat (stopping there was only checked in the rehearsal); the Stop button and
+read; about 332 lines a minute. Another chat of about 2460 lines was read whole, to its very
+beginning, in about 4 minutes; read five times in a row it did not crash, and used at most
+33 MB of memory, with no growth from one time to the next. **But the five readings gave
+different numbers of lines (2452 to 2468), four of them with `gaps` at 0**: of two that were
+compared, about a dozen lines stand in only one, so `gaps` at 0 does not promise that no line
+is missing. That was the version of the morning of 2026-12-30; what was mended since has not
+been run again this way. **The Stop button and
 saving a copy were not pressed in a real run (ending by leaving the chat was, and it
 saves).** Take it as an experiment.
 
