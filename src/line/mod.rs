@@ -467,7 +467,7 @@ fn part_of(whole: &Entry, part: &Entry) -> bool {
     };
     piece.said.as_ref().is_none_or(|said| said == text)
         && if *upper {
-            piece.sender == *sender
+            piece.sender == *sender || piece.sender == Sender::Unknown
         } else {
             piece.time.is_none_or(|shown| shown == *time)
         }
@@ -1271,8 +1271,14 @@ impl Strip {
                     let end = row.at + 2.0 * SAME_PLACE;
                     let begins = above.as_ref().map_or(end - row.height, |(_, at)| *at);
                     let (sender, text) = match above {
+                        // A name stands at the upper end; the side is told by the time, which
+                        // stands at the lower one.
                         Some((above, _)) => (
-                            above.sender,
+                            match (above.sender, piece.sender) {
+                                (named @ Sender::Named(_), _) => named,
+                                (side, Sender::Unknown) => side,
+                                (_, side) => side,
+                            },
                             above.said.or(piece.said).unwrap_or(above.text),
                         ),
                         None => (piece.sender, piece.said.unwrap_or(piece.text)),
@@ -1308,7 +1314,8 @@ impl Strip {
             text == part_text
                 && (read
                     || time == part_time
-                        && (*part_sender == Sender::Unnamed || part_sender == sender)
+                        && (matches!(part_sender, Sender::Unnamed | Sender::Unknown)
+                            || part_sender == sender)
                         && near(rooms[part].1, bottom, bottom - top))
         };
         let twice: Vec<usize> = pieced
@@ -3570,6 +3577,22 @@ mod tests {
             strip.oldest_first(),
             [said("a", "ok", 1), said("b", "ok", 1), said("a", "ok", 2)]
         );
+        // Where the upper end tells no side, the lower one, by which the time stands, does.
+        let mut strip = Strip::default();
+        strip.add(
+            vec![
+                part(true, Sender::Unknown, None, 200.0),
+                part(false, Sender::Me, Some(1), 350.0),
+            ],
+            0.0,
+        );
+        assert!(matches!(
+            strip.oldest_first()[..],
+            [Entry::Item(Item::Message { sender: Sender::Me, .. })]
+        ));
+        // A part that tells no side may be of anybody's message.
+        let end = part(true, Sender::Unknown, None, 200.0).entry;
+        assert!(part_of(&said("a", "ok", 1), &end));
     }
 
     #[test]

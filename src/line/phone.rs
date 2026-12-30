@@ -143,7 +143,13 @@ fn side_of(all: &[&Node], row: Frame) -> Sender {
     // The time is under the message or out of view: then by the side of the row it stands
     // nearer to. On a tablet the chat takes only a part of the screen, beside the list of
     // chats, so where a bubble is on the screen says nothing.
-    if bubble.x - row.x < row.x + row.width - (bubble.x + bubble.width) {
+    // Exactly in the middle it is nobody's.
+    let left = bubble.x - row.x;
+    let right = row.x + row.width - (bubble.x + bubble.width);
+    if (left - right).abs() < row.width * 0.01 {
+        return Sender::Unknown;
+    }
+    if left < right {
         Sender::Unnamed
     } else {
         Sender::Me
@@ -599,6 +605,8 @@ mod tests {
             Sender::Unnamed
         );
         assert_eq!(row("[886,100][1422,200]", None), Sender::Unnamed);
+        // As far from one side as from the other: nothing tells whose it is.
+        assert_eq!(row("[880,100][1520,200]", None), Sender::Unknown);
         // A card as wide as the chat, its time under it.
         assert_eq!(
             row("[886,100][1500,180]", Some("[1420,182][1500,200]")),
