@@ -5039,11 +5039,35 @@ pub fn marks(picture: &Picture, layout: &Layout, pictured: bool) -> Vec<u64> {
                 (mark ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
             })
     };
+    /// How far into what is drawn on the wallpaper the two are mixed.
+    const MIXED: usize = 2;
     let until = width.saturating_sub(layout.strip);
     for (y, mark) in all.iter_mut().enumerate().take(to).skip(from) {
         if !pictured {
-            if (0..until).any(|x| !near(pixel(picture, x, y), layout.wall, 12)) {
-                *mark = hashed(0xcbf2_9ce4_8422_2325, 0, until, y) | 1;
+            // The wallpaper, and what is drawn right at its edge and mixed with it, is left
+            // out: a wallpaper of nearly one colour (a faint texture) stays where it is while
+            // the list moves, and the same words would never show the same row twice.
+            let mut seen = 0xcbf2_9ce4_8422_2325u64;
+            let mut any = false;
+            let mut begun: Option<usize> = None;
+            for x in 0..=until {
+                let wall = x == until || near(pixel(picture, x, y), layout.wall, 12);
+                match begun {
+                    None if !wall => begun = Some(x),
+                    Some(x0) if wall => {
+                        let edge = |at: usize| if at == 0 || at == until { 0 } else { MIXED };
+                        let (x0, x1) = (x0 + edge(x0), x.saturating_sub(edge(x)));
+                        if x0 < x1 {
+                            seen = hashed(seen ^ x0 as u64, x0, x1, y);
+                            any = true;
+                        }
+                        begun = None;
+                    }
+                    _ => {}
+                }
+            }
+            if any {
+                *mark = seen | 1;
             }
             continue;
         }
@@ -6206,6 +6230,33 @@ mod tests {
         assert!(!foot_of_a_card(&canvas.0, foot, grey, 1.0));
         canvas.fill(140, 790, 672, 820, WHITE);
         assert!(!foot_of_a_card(&canvas.0, foot, grey, 1.0));
+    }
+
+    #[test]
+    fn a_faint_texture_under_the_chat_does_not_hide_how_far_it_went() {
+        // The same bubbles, 307 further down, on a wallpaper that is a little lighter or
+        // darker from place to place and stays where it is.
+        let look = |down: usize| {
+            let mut canvas = Canvas::new();
+            for y in 270..2203 {
+                for x in 0..1080 {
+                    let faint = ((x / 7 + y / 5) % 6) as u8;
+                    let wall = [WALL[0] - faint, WALL[1] + faint, WALL[2] - faint];
+                    canvas.fill(x, y, x + 1, y + 1, wall);
+                }
+            }
+            for (at, lines) in [(500, 1), (720, 3), (1100, 2)] {
+                canvas.bubble(114, at + down, 700 + at / 10, lines, WHITE);
+            }
+            // Words differ from row to row, as bars of one colour do not.
+            for y in 0..120 {
+                let x = 160 + (y * 37) % 400;
+                canvas.fill(x, 1130 + y + down, x + 30, 1131 + y + down, GREEN);
+            }
+            let layout = Layout::of(&canvas.0, METRICS, None);
+            marks(&canvas.0, &layout, false)
+        };
+        assert_eq!(moved_by(&look(0), &look(307)), Some(307.0));
     }
 
     #[test]
