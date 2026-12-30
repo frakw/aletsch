@@ -53,6 +53,8 @@ final class Reader {
     int steppedBack;
     /** One line a look, numbers only, for whoever looks for a fault; null: not kept. */
     StringBuilder trace;
+    /** Every look as it was read, words and all, where asked for: to join them again without the phone. */
+    StringBuilder kept;
     int looksWithNothingNew;
     int looksGuessed;
     int looksTold;
@@ -226,6 +228,12 @@ final class Reader {
             boolean against = trace != null && strip.begun && strip.sure && strip.contradicted(now, expected);
             String byRow = against ? strip.offsets(now, expected) : "";
             int clashesBefore = strip.clashes;
+            if (kept != null) {
+                kept.append("look\t").append(expected).append('\t').append(strip.sure).append('\t').append(strip.rests).append('\n');
+                for (Strip.Seen row : now) {
+                    kept.append(row.line()).append('\n');
+                }
+            }
             Double moved = strip.add(now, expected);
             nanosJoining += System.nanoTime() - joining;
             if (strip.gained == 0) {

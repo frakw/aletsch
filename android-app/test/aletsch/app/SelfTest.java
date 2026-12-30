@@ -190,6 +190,21 @@ public final class SelfTest {
         check("jump kept", texts(strip), "[a, b, x, y]");
     }
 
+    private static void keptLooks() {
+        Strip.Seen row = new Strip.Seen();
+        row.item = Item.message(Item.NAMED, "Bob\tB", "one\ntwo \\n three", LocalTime.of(9, 5));
+        row.text = row.item.key();
+        row.top = 271.0;
+        row.height = 133.0;
+        check("a kept look", Looks.row(row.line()).line() + Looks.row(row.line()).all(), row.line() + row.all());
+        Strip.Seen part = new Strip.Seen();
+        part.piece = new Piece();
+        part.piece.said = "\\0";
+        part.upper = true;
+        part.text = "part of \\0";
+        check("a kept part", Looks.row(part.line()).line() + Looks.row(part.line()).all(), part.line() + part.all());
+    }
+
     private static void lines() {
         // A phone leaves out years and names.
         List<Item> items = new ArrayList<Item>(Arrays.asList(
@@ -565,6 +580,7 @@ public final class SelfTest {
 
     public static void main(String[] arguments) throws Exception {
         strips();
+        keptLooks();
         lines();
         phone();
         chats();

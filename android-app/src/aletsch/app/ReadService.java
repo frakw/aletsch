@@ -53,6 +53,8 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
     private boolean together = true;
     /** Whether `looks.txt` is written: one line a look, numbers only (`trace=1`). */
     private boolean traced;
+    /** Whether `rows.txt` is written: every look with its rows, words and all (`trace=2`). */
+    private boolean kept;
     /** FLAG_PREFETCH_DESCENDANTS_DEPTH_FIRST | FLAG_PREFETCH_UNINTERRUPTIBLE. */
     private static final int WITH_ALL_UNDER_IT = 0x8 | 0x20;
     /** The title of the chat, asked for once in a run. */
@@ -178,6 +180,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         Reader reader = new Reader(this, LocalDate.now(), minutes * 60000L);
         reader.stepPart = step;
         reader.trace = traced ? new StringBuilder() : null;
+        reader.kept = kept ? new StringBuilder() : null;
         Transcript transcript;
         try {
             transcript = reader.read();
@@ -195,6 +198,9 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         savedJson = json;
         if (reader.trace != null) {
             write(new File(folder, "looks.txt"), reader.trace.toString());
+        }
+        if (reader.kept != null) {
+            write(new File(folder, "rows.txt"), reader.kept.toString());
         }
         // Numbers only: how long the run took and where the time went.
         write(new File(folder, "timing.txt"), "lines=" + transcript.lines.size()
@@ -243,6 +249,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         narrow = true;
         together = true;
         traced = false;
+        kept = false;
         try {
             for (String line : new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).split("\n")) {
                 String[] pair = line.trim().split("=");
@@ -256,7 +263,8 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
                 } else if (pair[0].equals("hold")) {
                     hold = Long.parseLong(pair[1]);
                 } else if (pair[0].equals("trace")) {
-                    traced = pair[1].equals("1");
+                    traced = !pair[1].equals("0");
+                    kept = pair[1].equals("2");
                 } else if (pair[0].equals("single")) {
                     together = !pair[1].equals("1");
                 } else if (pair[0].equals("whole")) {

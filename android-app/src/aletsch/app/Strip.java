@@ -53,6 +53,21 @@ final class Strip {
             return null;
         }
 
+        /** The row as one line of text, and back: for looks kept to be joined again. */
+        String line() {
+            int sender = item != null ? item.sender : piece.sender;
+            LocalDate date = item != null ? item.date : null;
+            Object[] all = {item == null ? "part" : "item", top, height, upper, item == null ? 0 : item.kind, date,
+                    item == null ? 0 : item.month, item == null ? 0 : item.day, sender, item != null ? item.name : piece.name,
+                    item != null ? item.text : piece.text, piece == null ? null : piece.said, item != null ? item.time : piece.time};
+            StringBuilder out = new StringBuilder();
+            for (Object one : all) {
+                String word = one == null ? "\\0" : one.toString().replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
+                out.append(out.length() == 0 ? "" : "\t").append(word);
+            }
+            return out.toString();
+        }
+
         /** Everything the row holds, for telling whether two are the same thing. */
         String all() {
             return piece == null ? "item " + item.key() : "piece " + upper + " " + piece.key();
