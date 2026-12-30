@@ -235,6 +235,15 @@ public final class SelfTest {
         check("pushed down by a card", String.valueOf(strip.add(now, 1090.0)), "1484.0");
         check("nothing twice", texts(strip), "[Bob:with a card@09:03, Bob:one@09:05, Bob:two@09:06, Bob:three@09:07]");
         check("and nothing told", strip.gaps + strip.loose + strip.crowded, 0);
+        // A picture that came moves short rows by more than their height besides.
+        strip = new Strip();
+        strip.add(new ArrayList<Strip.Seen>(Arrays.asList(said("one", 5, 300, 60), said("picture", 6, 360, 200), said("two", 7, 560, 60),
+                said("three", 8, 620, 60), said("two", 9, 680, 60))), 0.0);
+        strip.sure = true;
+        strip.add(new ArrayList<Strip.Seen>(Arrays.asList(said("with a card", 3, 280, 1184), said("one", 5, 1464, 60), said("picture", 6, 1524, 268),
+                said("two", 7, 1792, 60), said("three", 8, 1852, 60), said("two", 9, 1912, 60))), 700.0);
+        check("a card and a picture at once", texts(strip), "[Bob:with a card@09:03, Bob:one@09:05, Bob:picture@09:06, Bob:two@09:07, Bob:three@09:08, Bob:two@09:09]");
+        check("nothing told of it", strip.gaps + strip.loose + strip.crowded, 0);
         // Only marks that read alike say it: not believed.
         strip = new Strip();
         strip.add(new ArrayList<Strip.Seen>(Arrays.asList(said("[照片]", 5, 300, 319), said("two", 6, 640, 377))), 0.0);

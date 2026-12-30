@@ -3369,6 +3369,48 @@ mod tests {
         }
     }
 
+    /// A card pushes everything down, and in the same look a picture that came moves short
+    /// rows by more than their height besides: neither rule alone puts all of them right.
+    #[test]
+    fn a_card_and_a_picture_that_come_at_once_double_nothing() {
+        let row = |top: f64, height: f64, words: &str, minute| {
+            message(top, height, Sender::Named("甲".to_string()), words, minute)
+        };
+        let mut strip = Strip::default();
+        strip.add(
+            vec![
+                row(300.0, 60.0, "one", 5),
+                row(360.0, 200.0, "a picture's words", 6),
+                row(560.0, 60.0, "two", 7),
+                row(620.0, 60.0, "three", 8),
+                row(680.0, 60.0, "two", 9),
+            ],
+            0.0,
+        );
+        strip.sure = true;
+        // The list went 700; the card pushed by 464, the picture grew by 68.
+        let now = vec![
+            row(280.0, 1184.0, "with a card", 3),
+            row(1464.0, 60.0, "one", 5),
+            row(1524.0, 268.0, "a picture's words", 6),
+            row(1792.0, 60.0, "two", 7),
+            row(1852.0, 60.0, "three", 8),
+            row(1912.0, 60.0, "two", 9),
+        ];
+        let (_, gained) = strip.add(now, 700.0);
+        assert_eq!((gained, strip.gaps), (1, 0));
+        let (entries, _, loose) = strip.oldest_first_placed();
+        let minutes: Vec<String> = entries
+            .iter()
+            .map(|entry| match entry {
+                Entry::Item(Item::Message { time, .. }) => time.format("%M").to_string(),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(minutes, ["03", "05", "06", "07", "08", "09"]);
+        assert!(loose.is_empty());
+    }
+
     /// The card of a link comes under an older message and pushes all below it down, which no
     /// scrolling tells.
     #[test]
