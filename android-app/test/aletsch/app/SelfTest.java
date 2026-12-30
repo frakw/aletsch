@@ -256,6 +256,29 @@ public final class SelfTest {
         check("a row that is not there", String.valueOf(strip.joins(new ArrayList<Strip.Seen>(Arrays.asList(said("a", 3, 280, 1700))), 900.0)), "null");
         check("it may be the end at the edge", String.valueOf(strip.joins(new ArrayList<Strip.Seen>(Arrays.asList(said("a", 3, 280, 900), part(true, null, null, 1204, 300))), 900.0)), "900.0");
         check("beyond the edge says nothing", String.valueOf(strip.joins(new ArrayList<Strip.Seen>(Arrays.asList(said("a", 3, 280, 900))), 900.0)), "900.0");
+        // The end of a video at the edge is not that text.
+        Strip.Seen video = part(true, null, null, 1204, 300);
+        video.piece.text = "[影片]";
+        check("a video is not that row", String.valueOf(strip.joins(new ArrayList<Strip.Seen>(Arrays.asList(said("a", 3, 280, 900), video)), 900.0)), "null");
+        // A photo is told from others by its minute: this one stands far lower than the list went.
+        strip = new Strip();
+        strip.add(new ArrayList<Strip.Seen>(Arrays.asList(said("[照片]", 5, 300, 319), said("[照片]", 7, 640, 377))), 0.0);
+        strip.sure = true;
+        check("a photo known by its minute", String.valueOf(strip.joins(new ArrayList<Strip.Seen>(Arrays.asList(said("long", 5, 280, 1100), said("[照片]", 5, 1700, 319))), 900.0)), "null");
+        // The upper end of a video and the lower end of a text are no message; whose the text is nobody knows.
+        strip = new Strip();
+        strip.add(new ArrayList<Strip.Seen>(Arrays.asList(said("one", 1, 300, 60), said("two", 2, 400, 60), video)), 0.0);
+        strip.rows.get(0).row.item.name = "Ann";
+        Strip.Seen low = part(false, "long", LocalTime.of(9, 3), 2000, 300);
+        low.piece.sender = Item.UNNAMED;
+        low.piece.name = "";
+        Strip.Placed placed = new Strip.Placed();
+        placed.at = 3000;
+        placed.height = low.height;
+        placed.row = low;
+        strip.rows.add(placed);
+        check("ends of two messages", texts(strip) + " " + strip.loose, "[Ann:one@09:01, Bob:two@09:02, :long@09:03] 1");
+        check("whose it is", strip.oldestFirst().get(2).sender, Item.UNKNOWN);
         // Its lower end was seen, and now its upper end stands below where that would be.
         strip = new Strip();
         strip.add(new ArrayList<Strip.Seen>(Arrays.asList(part(false, "long", LocalTime.of(9, 5), 271, 198), said("two", 6, 487, 269))), 0.0);

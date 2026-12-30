@@ -349,13 +349,23 @@ final class Strip {
                 double at = old.anchor() + expected;
                 // (A mark such as [照片] may become another one when the picture comes.)
                 // An upper end at the edge that does not show its words yet may be the row.
-                if (end.piece != null && end.upper && end.piece.said == null && Math.abs(end.top - at) < 200.0) {
+                if (end.piece != null && end.upper && end.piece.said == null && !media(end.piece.text) && Math.abs(end.top - at) < 200.0) {
                     continue;
                 }
                 if (words != null && !words.startsWith("[") && !(old.piece != null && old.piece.said == null) && !old.upper
                         && at > from && at < to && count(now, words) == 0) {
                     return true;
                 }
+            }
+        }
+        // Photos read alike, but not one that is the only one of its minute in both looks. Those
+        // sent in one minute may be mistaken for each other: so it is looked at once more, and
+        // nothing is moved by it.
+        for (Seen old : last) {
+            String mark = timed(old);
+            Seen again = mark == null || only(last, mark) == null ? null : only(now, mark);
+            if (again != null && again.top + again.height > old.top + old.height + expected + 200.0) {
+                return true;
             }
         }
         for (Seen old : last) {
@@ -386,6 +396,34 @@ final class Strip {
             return row.item.kind == Item.MESSAGE || row.item.kind == Item.NOTICE ? row.item.text : null;
         }
         return row.piece.said != null ? row.piece.said : row.piece.text;
+    }
+
+    /** Whether this is the mark of something known to be no text. */
+    private static boolean media(String text) {
+        return text.startsWith("[") && !text.equals(Parse.MEDIA_PLACEHOLDER);
+    }
+
+    /** The mark of a photo, a video or a sticker with its time, the lower end of its row being in view; else null. */
+    private static String timed(Seen row) {
+        if (row.whole()) {
+            return row.item.kind == Item.MESSAGE && row.item.text.startsWith("[") ? row.item.text + row.item.time : null;
+        }
+        return !row.upper && row.piece.said == null && row.piece.time != null && row.piece.text.startsWith("[")
+                ? row.piece.text + row.piece.time : null;
+    }
+
+    /** The one row of this mark and time; null if there is none or another besides. */
+    private static Seen only(List<Seen> rows, String mark) {
+        Seen found = null;
+        for (Seen row : rows) {
+            if (mark.equals(timed(row))) {
+                if (found != null) {
+                    return null;
+                }
+                found = row;
+            }
+        }
+        return found;
     }
 
     private static int count(List<Seen> rows, String words) {
@@ -888,6 +926,14 @@ final class Strip {
         Placed above = null;
         crowded = 0;
         loosePlaces.clear();
+        java.util.Set<String> names = new java.util.HashSet<String>();
+        for (Placed placed : rows) {
+            Seen row = placed.row;
+            if (row.whole() ? row.item.kind == Item.MESSAGE && row.item.sender == Item.NAMED : row.piece.sender == Item.NAMED) {
+                names.add(row.whole() ? row.item.name : row.piece.name);
+            }
+        }
+        boolean several = names.size() > 1;
         for (Placed placed : rows) {
             Seen row = placed.row;
             if (row.piece == null) {
@@ -929,7 +975,8 @@ final class Strip {
             // different words: then they are parts of two messages.
             Piece head = upper;
             upper = null;
-            if (head != null && head.said != null && piece.said != null && !head.said.equals(piece.said)) {
+            if (head != null && (head.said != null && piece.said != null ? !head.said.equals(piece.said)
+                    : head.said != null && media(piece.text) || piece.said != null && media(head.text))) {
                 apart(true, entries);
                 head = null;
             }
@@ -946,7 +993,8 @@ final class Strip {
                 boolean byTheLower = head.sender != Item.NAMED && piece.sender != Item.UNKNOWN;
                 message = Item.message(byTheLower ? piece.sender : head.sender, byTheLower ? piece.name : head.name, text, piece.time);
             } else {
-                message = Item.message(piece.sender, piece.name, piece.said != null ? piece.said : piece.text, piece.time);
+                // Whose name stood at the end that was not seen is not known where several write.
+                message = Item.message(several && piece.sender == Item.UNNAMED ? Item.UNKNOWN : piece.sender, piece.name, piece.said != null ? piece.said : piece.text, piece.time);
             }
             pieced.add(entries.size());
             entries.add(message);

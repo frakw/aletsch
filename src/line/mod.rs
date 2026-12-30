@@ -7,7 +7,7 @@ use crate::control::Control;
 use crate::keep::{Keeper, Shots};
 use crate::ui::{Frame, Node, Role, Screen};
 use anyhow::{Context, Result};
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveTime};
 use parse::{Item, Sender};
 use regex::Regex;
 use serde::Serialize;
@@ -124,6 +124,20 @@ impl Seen {
             Entry::Piece { piece, .. } => Some(piece.said.as_ref().unwrap_or(&piece.text)),
             _ => None,
         }
+    }
+
+    /// The mark of a photo, a video or a sticker and its time, the lower end of its row being
+    /// in view.
+    fn timed_mark(&self) -> Option<(&str, NaiveTime)> {
+        match &self.entry {
+            Entry::Item(Item::Message { text, time, .. }) => Some((text.as_str(), *time)),
+            Entry::Piece {
+                upper: false,
+                piece,
+            } if piece.said.is_none() => piece.time.map(|time| (piece.text.as_str(), time)),
+            _ => None,
+        }
+        .filter(|(text, _)| text.starts_with('['))
     }
 
     /// The end of the row that is where it seems to be.
@@ -523,6 +537,11 @@ fn same_room(a: (f64, f64), b: (f64, f64)) -> bool {
     shared * 2.0 > (a.1 - a.0).min(b.1 - b.0)
 }
 
+/// Whether this is the mark of something known to be no text.
+fn media(text: &str) -> bool {
+    text.starts_with('[') && text != parse::MEDIA_PLACEHOLDER
+}
+
 impl Strip {
     /// How far the rows moved down the screen between the last look and this one.
     ///
@@ -880,7 +899,8 @@ impl Strip {
                 let at = old.anchor() + expected;
                 let hidden = matches!(
                     &last.entry,
-                    Entry::Piece { upper: true, piece } if piece.said.is_none()
+                    Entry::Piece { upper: true, piece }
+                        if piece.said.is_none() && !media(&piece.text)
                 ) && (last.top - at).abs() < SHIFT;
                 words.filter(|_| !hidden).is_some_and(|words| {
                     view.contains(&at)
@@ -888,7 +908,20 @@ impl Strip {
                 })
             })
         });
-        gone || self
+        // Photos read alike, but not one that is the only one of its minute in both looks. Those
+        // sent in one minute may be mistaken for each other: so it is looked at once more, and
+        // nothing is moved by it.
+        let only = |rows: &[Seen], mark: (&str, NaiveTime)| {
+            let mut found = rows.iter().filter(|row| row.timed_mark() == Some(mark));
+            let end = found.next().map(|row| row.top + row.height);
+            end.filter(|_| found.next().is_none())
+        };
+        let below = self.last.iter().filter_map(Seen::timed_mark).any(|mark| {
+            only(&self.last, mark)
+                .zip(only(now, mark))
+                .is_some_and(|(old, new)| new > old + expected + SHIFT)
+        });
+        gone || below || self
             .known_again(now)
             .any(|(old, new)| {
                 way(old, new).is_some_and(|way| way > expected + SHIFT)
@@ -1240,6 +1273,20 @@ impl Strip {
         let mut upper: Option<(phone::Piece, f64)> = None;
         // Which of the entries were put together from parts.
         let mut pieced: Vec<usize> = Vec::new();
+        let names: std::collections::HashSet<String> = self
+            .rows
+            .iter()
+            .filter_map(|row| match &row.entry {
+                Entry::Item(Item::Message { sender, .. }) => Some(sender),
+                Entry::Piece { piece, .. } => Some(&piece.sender),
+                _ => None,
+            })
+            .filter_map(|sender| match sender {
+                Sender::Named(name) => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        let several = names.len() > 1;
         for row in self.rows {
             match row.entry {
                 Entry::Piece { .. } if inside(&row) => {}
@@ -1259,7 +1306,10 @@ impl Strip {
                             .take()
                             .filter(|(above, _)| match (&above.said, &piece.said) {
                                 (Some(above), Some(below)) => above == below,
-                                _ => true,
+                                // A text and a photo are no two ends of one message.
+                                (Some(_), None) => !media(&piece.text),
+                                (None, Some(_)) => !media(&above.text),
+                                (None, None) => true,
                             });
                     loose.extend((had && above.is_none()).then_some(entries.len()));
                     // Without its time a message cannot be kept; the lower part has it.
@@ -1281,7 +1331,15 @@ impl Strip {
                             },
                             above.said.or(piece.said).unwrap_or(above.text),
                         ),
-                        None => (piece.sender, piece.said.unwrap_or(piece.text)),
+                        // Whose name stood at the end that was not seen is not known where
+                        // several write.
+                        None => (
+                            match piece.sender {
+                                Sender::Unnamed if several => Sender::Unknown,
+                                sender => sender,
+                            },
+                            piece.said.unwrap_or(piece.text),
+                        ),
                     };
                     pieced.push(entries.len());
                     rooms.push((begins, end));
@@ -3535,6 +3593,99 @@ mod tests {
         let strip = begun(vec![row(300.0, 319.0, "one", 5)]);
         assert_eq!(strip.joins(&now("other"), 900.0), None);
         assert_eq!(strip.joins(&now("other"), 1900.0), Some(1900.0));
+    }
+
+    /// Two looks that share nothing but videos, which all read alike, and a card between them.
+    #[test]
+    fn a_push_is_noticed_where_only_photos_and_videos_are_in_common() {
+        let bob = || Sender::Named("乙".to_string());
+        let part = |upper, top: f64, height: f64, sender, said: Option<&str>, text: &str, minute: Option<u32>| Seen {
+            top,
+            height,
+            text: format!("part of {text}"),
+            entry: Entry::Piece {
+                upper,
+                piece: phone::Piece {
+                    sender,
+                    said: said.map(str::to_string),
+                    text: text.into(),
+                    time: minute.map(|m| chrono::NaiveTime::from_hms_opt(4, m, 0).unwrap()),
+                },
+            },
+        };
+        let row = |top: f64, height: f64, words: &str, minute| message(top, height, bob(), words, minute);
+        let begun = |rows: Vec<Seen>| {
+            let mut strip = Strip::default();
+            strip.add(rows, 0.0);
+            strip.sure = true;
+            strip
+        };
+        // The text under the video ought to be in view, and only a video's upper end is there.
+        let strip = begun(vec![
+            part(false, 271.0, 273.0, Sender::Unnamed, None, "[影片]", Some(4)),
+            row(562.0, 255.0, "short", 5),
+            row(1328.0, 380.0, "[影片]", 44),
+        ]);
+        let now = |words: &str| {
+            vec![
+                part(false, 271.0, 1523.0, Sender::Unnamed, Some("long"), "long", Some(3)),
+                part(true, 1812.0, 257.0, bob(), None, words, None),
+            ]
+        };
+        assert_eq!(strip.joins(&now("[影片]"), 1090.0), None);
+        // An end that shows nothing of what it is may be that text.
+        assert_eq!(strip.joins(&now(parse::MEDIA_PLACEHOLDER), 1090.0), Some(1090.0));
+        // The photo of 9:50 is 558 lower than the list went, among others that read alike.
+        let strip = begun(vec![
+            part(false, 271.0, 118.0, Sender::Unnamed, None, "[照片]", Some(50)),
+            row(407.0, 379.0, "[照片]", 57),
+        ]);
+        let now = vec![
+            part(false, 271.0, 1471.0, Sender::Unnamed, Some("long"), "long", Some(50)),
+            row(1760.0, 269.0, "[照片]", 50),
+        ];
+        assert_eq!(strip.joins(&now, 1082.0), None);
+    }
+
+    /// The upper end of a video and the lower end of a text are no message, and whose text it
+    /// is nobody knows where several write.
+    #[test]
+    fn ends_of_a_text_and_of_a_photo_are_not_put_together() {
+        let piece = |sender, said: Option<&str>, text: &str, minute: Option<u32>| phone::Piece {
+            sender,
+            said: said.map(str::to_string),
+            text: text.into(),
+            time: minute.map(|m| chrono::NaiveTime::from_hms_opt(9, m, 0).unwrap()),
+        };
+        let mut strip = Strip::default();
+        for (at, height, entry) in [
+            (0.0, 60.0, said("甲", "one", 1)),
+            (100.0, 60.0, said("乙", "two", 2)),
+            (
+                200.0,
+                300.0,
+                Entry::Piece {
+                    upper: true,
+                    piece: piece(Sender::Named("乙".into()), None, "[影片]", None),
+                },
+            ),
+            (
+                900.0,
+                300.0,
+                Entry::Piece {
+                    upper: false,
+                    piece: piece(Sender::Unnamed, Some("long"), "long", Some(3)),
+                },
+            ),
+        ] {
+            strip.rows.push(Placed { at, height, entry, stretch: 0, id: 0 });
+        }
+        let (entries, _, loose) = strip.oldest_first_placed();
+        assert_eq!(loose, [2]);
+        assert!(matches!(
+            &entries[2],
+            Entry::Item(Item::Message { sender: Sender::Unknown, text, .. }) if text == "long"
+        ));
     }
 
     fn said(sender: &str, text: &str, minute: u32) -> Entry {
