@@ -190,6 +190,31 @@ public final class SelfTest {
         check("jump kept", texts(strip), "[a, b, x, y]");
     }
 
+    private static Strip.Seen part(boolean upper, String said, LocalTime time, double top, double height) {
+        Strip.Seen part = new Strip.Seen();
+        part.piece = new Piece();
+        part.piece.sender = Item.NAMED;
+        part.piece.name = "Bob";
+        part.piece.said = said;
+        part.piece.time = time;
+        part.upper = upper;
+        part.text = "part of " + (said != null ? said : "");
+        part.top = top;
+        part.height = height;
+        return part;
+    }
+
+    /** The lower end of a long message: a strip of it first, all of it next, its upper end last. */
+    private static void sliver() {
+        Strip strip = new Strip();
+        strip.add(new ArrayList<Strip.Seen>(Arrays.asList(part(false, null, null, 271, 65))), 0.0);
+        strip.sure = true;
+        strip.add(new ArrayList<Strip.Seen>(Arrays.asList(part(false, "long", LocalTime.of(15, 35), 271, 1152))), 1087.0);
+        strip.add(new ArrayList<Strip.Seen>(Arrays.asList(part(true, "long", null, 727, 1342))), 1087.0);
+        List<Item> items = strip.oldestFirst();
+        check("a message first seen as a strip", items.size() + " " + (items.isEmpty() ? "" : items.get(0).text) + " gaps " + strip.loose, "1 long gaps 0");
+    }
+
     private static void keptLooks() {
         Strip.Seen row = new Strip.Seen();
         row.item = Item.message(Item.NAMED, "Bob\tB", "one\ntwo \\n three", LocalTime.of(9, 5));
@@ -327,6 +352,12 @@ public final class SelfTest {
          * went, and people say the same thing twice within a minute.
          */
         final boolean lively;
+        /** How often in a hundred a look finds the rows over some place where they were before. */
+        int torn;
+        /** For how many looks more they stay there. */
+        private int tornFor;
+        private int tornFrom;
+        private double tornBy;
 
         FakeChat(long seed, int messages, boolean tells, boolean lively) {
             random = new Random(seed);
@@ -396,10 +427,12 @@ public final class SelfTest {
         @Override
         public Node look() {
             looks += 1;
+            boolean late = tornFor > 0;
+            tornFor -= late ? 1 : 0;
             StringBuilder list = new StringBuilder();
             double at = -position;
             for (int i = 0; i < rows.size(); i++) {
-                double top = TOP + at;
+                double top = TOP + at + (late && i < tornFrom ? tornBy : 0.0);
                 double bottom = top + heights.get(i);
                 at += heights.get(i);
                 if (bottom <= TOP || top >= TOP + HEIGHT) {
@@ -431,6 +464,15 @@ public final class SelfTest {
             double before = position;
             position = Math.max(0, Math.min(Math.max(0, total - HEIGHT), position - Math.round(asked)));
             went = before - position;
+            if (torn > 0 && random.nextInt(100) < torn && went != 0.0) {
+                tornFor = 1 + random.nextInt(3);
+                tornBy = random.nextBoolean() ? 31 : 35;
+                double under = 0;
+                double cut = position + random.nextInt((int) HEIGHT);
+                for (tornFrom = 0; tornFrom < rows.size() && under < cut; tornFrom++) {
+                    under += heights.get(tornFrom);
+                }
+            }
             if (!lively || went == 0.0) {
                 return;
             }
@@ -489,7 +531,7 @@ public final class SelfTest {
     }
 
     /** Lively chats: what is lost and what is written twice, over all of them. */
-    private static void lively() throws Exception {
+    private static void lively(int torn) throws Exception {
         int lines = 0;
         int lost = 0;
         int twice = 0;
@@ -499,6 +541,7 @@ public final class SelfTest {
         int chats = Integer.getInteger("lively", 150);
         for (int seed = 1; seed <= chats; seed++) {
             FakeChat chat = new FakeChat(1000 + seed, 250, true, true);
+            chat.torn = torn;
             Transcript read = new Reader(chat, LocalDate.of(2026, 12, 27), 0).read();
             List<String> wanted = new ArrayList<String>();
             for (Transcript.Line line : chat.truth) {
@@ -528,7 +571,7 @@ public final class SelfTest {
             gaps += read.gaps;
             begun += read.reachedStart ? 1 : 0;
         }
-        System.out.println("lively chats: " + chats + ", lines " + lines + ", lost " + lost + ", too many " + twice
+        System.out.println("lively chats, " + torn + " of 100 looks torn: " + chats + ", lines " + lines + ", lost " + lost + ", too many " + twice
                 + ", whole but out of order " + disordered + ", gaps " + gaps + ", read to the beginning " + begun);
         check("lively chats: nothing lost", lost, 0);
         // Short rows that make room for more than their own height can be written twice: a known
@@ -580,11 +623,13 @@ public final class SelfTest {
 
     public static void main(String[] arguments) throws Exception {
         strips();
+        sliver();
         keptLooks();
         lines();
         phone();
         chats();
-        lively();
+        lively(0);
+        lively(6);
         System.out.println("made-up chats not read line for line where the device does not tell: " + inexact);
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) {

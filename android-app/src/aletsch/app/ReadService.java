@@ -211,6 +211,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
                 + " guessed=" + reader.looksGuessed + " told=" + reader.looksTold
                 + " px_moved=" + Math.round(reader.pixelsMoved) + " px_asked=" + Math.round(reader.pixelsAsked)
                 + " list_height=" + Math.round(reader.listHeightSeen) + " drags=" + drags
+                + " looks_again=" + reader.looksAgain + " looks_torn=" + reader.looksTorn
                 + " ms_settling=" + millisSettling + " ms_tree=" + millisTree
                 + " ms_dragging=" + millisDragging + " nodes=" + nodes + " narrow=" + narrow + " together=" + together + " ms_parsing=" + reader.nanosParsing / 1000000
                 + " ms_joining=" + reader.nanosJoining / 1000000

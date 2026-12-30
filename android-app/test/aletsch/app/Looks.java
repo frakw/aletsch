@@ -98,6 +98,6 @@ final class Looks {
         transcript.lines.addAll(Transcript.toLines(strip.oldestFirst(), LocalDate.parse(arguments[1]), arguments[2]));
         transcript.gaps += strip.loose;
         Files.write(Paths.get(arguments[3]), transcript.json().getBytes(StandardCharsets.UTF_8));
-        System.out.println(lines.size() + " lines kept, " + transcript.lines.size() + " lines of the chat, gaps " + transcript.gaps);
+        System.out.println(lines.size() + " lines kept, " + transcript.lines.size() + " lines of the chat, gaps " + transcript.gaps + ", rows in the room of others " + strip.crowded);
     }
 }

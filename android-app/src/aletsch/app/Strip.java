@@ -143,6 +143,17 @@ final class Strip {
         return all;
     }
 
+    /** Whether rows lie over each other, which no screen shows: they were not read at one moment. */
+    static boolean overlap(List<Seen> rows) {
+        for (int at = 1; rows != null && at < rows.size(); at++) {
+            Seen above = rows.get(at - 1);
+            if (rows.get(at).top < above.top + above.height - 1.0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     final List<Placed> rows = new ArrayList<Placed>();
     /** Added to a row's place on screen to get its place in the chat. */
     double offset;
@@ -160,6 +171,8 @@ final class Strip {
      * no whole row explains: something may be missing there. Known after `oldestFirst`.
      */
     int loose;
+    /** Rows seen whole that took the room of another one. Known after `oldestFirst`. */
+    int crowded;
     /** Where those are, each by how many entries stand before it. */
     final List<Integer> loosePlaces = new ArrayList<Integer>();
     /** Whether the look to come shows just what the last one did: then the list did not move. */
@@ -177,9 +190,17 @@ final class Strip {
         return a.text.equals(b.text) && Math.abs(a.height - b.height) < 1.0;
     }
 
-    /** Whether two rows seen whole are certainly not the same one. */
+    /** Whether two rows are certainly not the same one: they are of another kind, or say something else. */
     private static boolean unlike(Seen a, Seen b) {
-        return a.whole() && b.whole() && !a.text.equals(b.text);
+        if (a.whole() && b.whole()) {
+            return !a.text.equals(b.text);
+        }
+        if (!a.whole() && !b.whole()) {
+            return a.upper != b.upper || a.piece.said != null && b.piece.said != null && !a.piece.said.equals(b.piece.said);
+        }
+        Seen whole = a.whole() ? a : b;
+        Piece part = a.whole() ? b.piece : a.piece;
+        return whole.item.kind != Item.MESSAGE || part.said != null && !part.said.equals(whole.item.text);
     }
 
     /**
@@ -641,9 +662,10 @@ final class Strip {
                 gained += 1;
             } else {
                 row.place = rows.get(known);
-                if (row.whole()) {
-                    // The whole row is worth more than a part of it seen before, and its height
-                    // now more than the one it had.
+                // The whole row is worth more than a part of it seen before, and its height now
+                // more than the one it had. And of two parts the one that shows more: of the
+                // lower end no more may have been in view than a strip without words and time.
+                if (row.whole() || !row.place.row.whole() && row.height > row.place.height) {
                     row.place.at = at;
                     row.place.height = row.height;
                     row.place.row = row;
@@ -699,12 +721,26 @@ final class Strip {
         List<Integer> pieced = new ArrayList<Integer>();
         List<Placed> places = new ArrayList<Placed>();
         Piece upper = null;
+        // The whole row before.
+        Placed above = null;
+        crowded = 0;
         loosePlaces.clear();
         for (Placed placed : rows) {
             Seen row = placed.row;
             if (row.piece == null) {
                 apart(upper != null, entries);
                 upper = null;
+                // Two rows that take the same room: seen from looks that were not laid quite
+                // right. The same thing twice is one row; of two others one is in a wrong
+                // place, and nothing says which: that is told.
+                if (above != null && above.at + above.height - placed.at > 0.5 * Math.min(above.height, placed.height)) {
+                    crowded += 1;
+                    if (above.row.text.equals(row.text)) {
+                        continue;
+                    }
+                    apart(true, entries);
+                }
+                above = placed;
                 entries.add(row.item);
                 places.add(placed);
                 continue;
@@ -728,11 +764,11 @@ final class Strip {
             Piece piece = row.piece;
             // The part right above is the other end of the same message, unless the two show
             // different words: then they are parts of two messages.
-            Piece above = upper;
+            Piece head = upper;
             upper = null;
-            if (above != null && above.said != null && piece.said != null && !above.said.equals(piece.said)) {
+            if (head != null && head.said != null && piece.said != null && !head.said.equals(piece.said)) {
                 apart(true, entries);
-                above = null;
+                head = null;
             }
             // Without its time a message cannot be kept; the lower part has it.
             if (piece.time == null) {
@@ -740,9 +776,9 @@ final class Strip {
                 continue;
             }
             Item message;
-            if (above != null) {
-                String text = above.said != null ? above.said : piece.said != null ? piece.said : above.text;
-                message = Item.message(above.sender, above.name, text, piece.time);
+            if (head != null) {
+                String text = head.said != null ? head.said : piece.said != null ? piece.said : head.text;
+                message = Item.message(head.sender, head.name, text, piece.time);
             } else {
                 message = Item.message(piece.sender, piece.name, piece.said != null ? piece.said : piece.text, piece.time);
             }

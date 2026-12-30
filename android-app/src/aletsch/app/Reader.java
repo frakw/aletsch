@@ -56,6 +56,9 @@ final class Reader {
     /** Every look as it was read, words and all, where asked for: to join them again without the phone. */
     StringBuilder kept;
     int looksWithNothingNew;
+    /** Looks taken again because their rows lay over each other, and those that stayed so. */
+    int looksAgain;
+    int looksTorn;
     int looksGuessed;
     int looksTold;
     double pixelsMoved;
@@ -76,6 +79,23 @@ final class Reader {
 
     /** The rows in view; null once the chat is no longer on screen. */
     private List<Strip.Seen> rows(boolean top, boolean bottom) throws InterruptedException {
+        List<Strip.Seen> now = rowsAtOnce(top, bottom);
+        // Every row is asked for on its own, and LINE may lay its list out anew in between:
+        // some rows are then told where they were before and some where they are now, and lie
+        // over each other. No screen shows that, so such a look is taken again.
+        for (int tries = 0; Strip.overlap(now); tries++) {
+            if (tries >= 12) {
+                looksTorn += 1;
+                break;
+            }
+            looksAgain += 1;
+            screen.pause(30 + 20 * tries);
+            now = rowsAtOnce(top, bottom);
+        }
+        return now;
+    }
+
+    private List<Strip.Seen> rowsAtOnce(boolean top, boolean bottom) throws InterruptedException {
         Node root = screen.look();
         long began = System.nanoTime();
         looks += 1;
@@ -301,7 +321,8 @@ final class Reader {
         millisReading = System.currentTimeMillis() - started;
         listHeightSeen = listHeight;
         long joining = System.nanoTime();
-        transcript.gaps += strip.gaps;
+        // Rows that would not come to rest may have been put wrong.
+        transcript.gaps += strip.gaps + looksTorn;
         List<Item> items = strip.oldestFirst();
         // A message of which only a part could be read is a gap too, and is told as one.
         transcript.gaps += strip.loose;
