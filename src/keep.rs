@@ -587,15 +587,8 @@ pub fn as_page(transcript: &Transcript, own_name: &str, chinese: bool) -> String
              both when you no longer want them."
         ),
     );
-    if !transcript.reached_start || transcript.gaps > 0 {
-        out.push_str(&format!(
-            "<p class=\"note\">{}</p>\n",
-            say(
-                "這份紀錄不一定完整：沒有讀到聊天開頭，或中間有接不上的地方。",
-                "This record may not be complete: the beginning of the chat was not reached, or \
-                 there are places that could not be joined."
-            )
-        ));
+    if let Some(note) = crate::line::note(transcript) {
+        out.push_str(&format!("<p class=\"note\">{}</p>\n", escaped(&note)));
     }
     let mut day = None;
     for line in &transcript.lines {
@@ -745,6 +738,8 @@ mod tests {
             source: "line-android".to_string(),
             title: "a/b <&>".to_string(),
             reached_start: true,
+            ended: crate::line::Ended::Beginning,
+            read_back_to: None,
             gaps: 0,
             kind: None,
             screens: None,

@@ -332,6 +332,10 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     if let Some(recognizer) = check {
         reader = reader.check_with(recognizer);
     }
+    if let Some(serial) = &cli.android {
+        let serial = (!serial.is_empty()).then(|| serial.clone());
+        reader = reader.beside(Box::new(crate::android::AndroidLine::connect(serial)?));
+    }
     if cli.keep_screens {
         reader = reader.keep_screens(crate::keep::Keeper::new(&cli.out));
     }
@@ -354,6 +358,9 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
         Err(error) => return Err(left(&mut keeper, error)),
     };
     transcript.kind = kind;
+    if let Some(trouble) = reader.trouble() {
+        eprintln!("aletsch: the reading broke off, and what was read until then is kept: {trouble:#}");
+    }
     // Pictures that showed nothing readable are no sign of an empty chat: a chat read from
     // them with nothing found was not understood, and is not written as if it were whole.
     if by_sight && transcript.lines.is_empty() {
@@ -574,10 +581,10 @@ pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
         ));
         lines.push(format!(
             "是否讀到聊天開頭：{}",
-            if transcript.reached_start {
-                "是"
-            } else {
-                "否（中途停止，或 LINE 沒有再給更早的訊息）"
+            match (transcript.ended.why(true), transcript.read_back_to) {
+                (None, _) => "是".to_string(),
+                (Some(why), Some(day)) => format!("否，不完整，只往回讀到 {day}（{why}）"),
+                (Some(why), None) => format!("否，不完整（{why}）"),
             }
         ));
         if transcript.gaps > 0 {
@@ -626,10 +633,10 @@ pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
         ));
         lines.push(format!(
             "Reached the beginning of the chat: {}",
-            if transcript.reached_start {
-                "yes"
-            } else {
-                "no (stopped, or LINE gave nothing older)"
+            match (transcript.ended.why(false), transcript.read_back_to) {
+                (None, _) => "yes".to_string(),
+                (Some(why), Some(day)) => format!("no, incomplete, read back to {day} ({why})"),
+                (Some(why), None) => format!("no, incomplete ({why})"),
             }
         ));
         if transcript.gaps > 0 {

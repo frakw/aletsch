@@ -146,8 +146,13 @@ Two files named after the chat:
   the later part of the chat.
 * **`gaps`**: how often two screens could not be joined; messages may be missing there.
   **If `gaps` is not 0 or `reached_start` is `false`, do not take the file as a complete
-  record.** Both are in the JSON and in the report at the end of a run; the TXT does not
-  show them.
+  record.** The TXT then
+  has a line under its title that says so (`不完整：… Incomplete: …`): back to which day it was
+  read and why it stopped. In the JSON these are `ended` and `read_back_to`.
+* **Very long chats**: LINE keeps in its own memory every message that was scrolled past, and
+  with too many it crashes (this happened on an Android phone, after some 7,000 lines). While
+  reading Android, LINE's memory is looked at now and then, and at seven tenths of its limit
+  reading stops and is saved. Going on from there later is not possible yet.
 * **`cut`**: where pictures alone are read and LINE itself showed only the beginning of a
   message (on a phone, a very long text with "show all" under it, or a note card ending in
   "…"), the message has `"cut": true` in the JSON, a line `[LINE 只顯示了開頭，後面還有]`

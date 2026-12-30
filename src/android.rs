@@ -143,6 +143,8 @@ pub struct AndroidLine {
     /// Whether the picture of the screen comes sooner as its bare dots than as a PNG, once
     /// both were tried on this device.
     bare: std::cell::Cell<Option<bool>>,
+    /// How much memory Android lets LINE use, in KB, once it was asked for.
+    heap_limit: Option<u64>,
 }
 
 impl AndroidLine {
@@ -162,6 +164,7 @@ impl AndroidLine {
             covers: Vec::new(),
             named: std::collections::HashSet::new(),
             bare: std::cell::Cell::new(None),
+            heap_limit: None,
             helper: std::cell::RefCell::new(None),
             scrolled: std::cell::Cell::new(None),
             dragged: std::cell::Cell::new(false),
@@ -526,6 +529,51 @@ fn bare_picture(raw: &[u8]) -> Option<crate::vlm::Picture> {
     })
 }
 
+/// How much LINE holds in the memory Android limits, in KB, from `dumpsys meminfo`: of the
+/// processes it names, the one that holds the most. The last three columns of the line are the
+/// size of that heap, what is in it, and what is free.
+fn heap_in_use(told: &str) -> Option<u64> {
+    told.lines()
+        .filter_map(|line| line.trim().strip_prefix("Dalvik Heap"))
+        .filter_map(|line| line.split_whitespace().rev().nth(1)?.parse().ok())
+        .max()
+}
+
+/// `512m`, as Android writes it, in KB.
+fn kilobytes(told: &str) -> Option<u64> {
+    let told = told.trim().to_ascii_lowercase();
+    let (number, unit) = told.split_at(told.len().checked_sub(1)?);
+    let number: u64 = number.parse().ok()?;
+    match unit {
+        "g" => Some(number * 1024 * 1024),
+        "m" => Some(number * 1024),
+        "k" => Some(number),
+        _ => None,
+    }
+}
+
+impl crate::line::Beside for AndroidLine {
+    fn memory(&mut self) -> Option<crate::line::Memory> {
+        if self.heap_limit.is_none() {
+            // An app that asked for a large heap may use all of `heapsize`, others less.
+            let large = self
+                .shell(&format!("dumpsys package {LINE_PACKAGE} | grep -m1 LARGE_HEAP"))
+                .is_ok_and(|told| told.contains("LARGE_HEAP"));
+            let name = if large { "heapsize" } else { "heapgrowthlimit" };
+            self.heap_limit = kilobytes(&self.shell(&format!("getprop dalvik.vm.{name}")).ok()?);
+        }
+        Some(crate::line::Memory {
+            used: heap_in_use(&self.shell(&format!("dumpsys meminfo {LINE_PACKAGE}")).ok()?)?,
+            limit: self.heap_limit?,
+        })
+    }
+
+    fn chat_in_front(&mut self) -> Option<bool> {
+        self.shell("true").ok()?;
+        Some(self.shows_chat())
+    }
+}
+
 impl Screen for AndroidLine {
     /// Wake the device and bring LINE to the front, as tapping its icon would.
     fn begin(&mut self) -> Result<()> {
@@ -695,6 +743,17 @@ impl Screen for AndroidLine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_heap_in_use_is_that_of_the_fullest_process() {
+        let told = "** MEMINFO in pid 10762 [x:web] **\n  Dalvik Heap     3000     2900      0       10     5000    12000     6500     5500\n\
+                    ** MEMINFO in pid 9751 [x] **\n  Native Heap    90000    89000      0       10   95000   130000   110000    20000\n\
+                    \x20 Dalvik Heap    49628    49000      4       10    71336   120000   101000    19000\n  Dalvik Other     9000     8000        0        0    12000\n";
+        assert_eq!(heap_in_use(told), Some(101000));
+        assert_eq!(heap_in_use("No process found for: x"), None);
+        assert_eq!(kilobytes("512m\n"), Some(524288));
+        assert_eq!(kilobytes(""), None);
+    }
 
     #[test]
     fn a_layout_dump_becomes_a_tree() {

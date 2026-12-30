@@ -17,7 +17,7 @@ LINE 自己「匯出聊天」的格式：第一行是標題，每一天前面有
 * 一則訊息有好幾行時，第二行起前面是兩個 Tab。
 * `[貼圖]`、`[照片]` 是 LINE 在那個位置寫的字；圖片本身不會存。
 
-TXT 裡**看不出**這份紀錄完不完整，那要看 JSON。
+紀錄不完整時，TXT 的標題下面會多一行 `不完整：…`（中英文各一句），寫明只往回讀到哪一天、為什麼停下、有幾處可能少了訊息。LINE 自己匯出的檔案在這個位置寫的是儲存日期。沒有這一行，就是讀到了開頭，而且沒有發現接不上的地方。
 
 ## JSON
 
@@ -27,6 +27,8 @@ TXT 裡**看不出**這份紀錄完不完整，那要看 JSON。
 | `source` | 從哪一種 LINE 讀的：`line-windows`、`line-mac`、`line-android`、`line-android-app` |
 | `title` | 聊天的名稱 |
 | `reached_start` | 有沒有讀到 LINE 給的最前面。範例裡是 `false`：這份只是聊天後面的一段 |
+| `ended` | 為什麼停下：`beginning`（讀到開頭）、`since`（只要求讀到那一天）、`time`（時間到）、`stopped`（使用者停止）、`memory`（LINE 的記憶體快用完）、`lines`（手機 App 一次能讀的行數）、`left`（聊天室離開畫面或 LINE 關閉）、`stuck`（捲不上去）、`failed`（中途出錯） |
+| `read_back_to` | 沒有讀到開頭時，讀到的最早一天；讀到開頭就沒有這一欄 |
 | `gaps` | 有幾處前後兩個畫面接不上，那裡可能少了訊息。範例裡是 `1` |
 | `kind` | 聊天的種類（`friend`、`group`、`community`、`official`）。只有在 Windows 上加了 `--chat-kind` 才有，所以範例裡沒有 |
 | `lines` | 訊息，由舊到新 |
@@ -54,7 +56,7 @@ TXT 裡**看不出**這份紀錄完不完整，那要看 JSON。
 
 ## In English
 
-**TXT** is the format LINE's own "export chat" writes: a title line, a line with the date before each day, and each message as time, tab, sender, tab, text. Your own messages stand under the name given with `--me` (default `我`). A line with no sender is a notice (somebody joined, left, unsent a message), written as LINE's export writes it: time, tab, text. **Its time is not LINE's:** LINE exports the notice's real time but does not show it on the screen, so here it stands at the time of the message before it on that day, or at `00:00` if there is none; the JSON tells the two apart, since a notice has no `time` there. A message you unsent yourself is left out, as in LINE's export; the JSON has it. Further lines of one message begin with two tabs. `[貼圖]` (sticker) and `[照片]` (photo) are the words LINE writes in that place; the pictures themselves are not saved. The TXT does not show whether the transcript is complete; the JSON does.
+**TXT** is the format LINE's own "export chat" writes: a title line, a line with the date before each day, and each message as time, tab, sender, tab, text. Your own messages stand under the name given with `--me` (default `我`). A line with no sender is a notice (somebody joined, left, unsent a message), written as LINE's export writes it: time, tab, text. **Its time is not LINE's:** LINE exports the notice's real time but does not show it on the screen, so here it stands at the time of the message before it on that day, or at `00:00` if there is none; the JSON tells the two apart, since a notice has no `time` there. A message you unsent yourself is left out, as in LINE's export; the JSON has it. Further lines of one message begin with two tabs. `[貼圖]` (sticker) and `[照片]` (photo) are the words LINE writes in that place; the pictures themselves are not saved. Where the transcript is not whole, a line under the title says so (`不完整：… Incomplete: …`): back to which day it was read, why it stopped, and in how many places messages may be missing. LINE's own export has the day it was saved there. Without that line the beginning was reached and no gap was found.
 
 **JSON**
 
@@ -64,6 +66,8 @@ TXT 裡**看不出**這份紀錄完不完整，那要看 JSON。
 | `source` | which LINE it was read from: `line-windows`, `line-mac`, `line-android`, `line-android-app` |
 | `title` | the chat's title |
 | `reached_start` | whether the beginning of what LINE holds was reached. `false` in the example: it is only the later part of the chat |
+| `ended` | why reading ended: `beginning`, `since` (the day asked for), `time`, `stopped` (by the user), `memory` (LINE's was nearly used up), `lines` (the Android app's limit), `left` (the chat left the screen, or LINE ended), `stuck` (the list went no further), `failed` (something broke) |
+| `read_back_to` | the oldest day read, where the beginning was not reached; absent otherwise |
 | `gaps` | how often two screens could not be joined; messages may be missing there. `1` in the example |
 | `kind` | `friend`, `group`, `community` or `official`; only with `--chat-kind` on Windows, so absent here |
 | `lines` | the messages, oldest first |

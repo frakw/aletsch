@@ -1279,6 +1279,12 @@ pub struct Transcript {
     pub title: String,
     /// False if reading stopped before the beginning of what the app holds.
     pub reached_start: bool,
+    /// What ended the reading.
+    pub ended: Ended,
+    /// The oldest day that was read, where the beginning was not reached. (Messages of a day
+    /// whose divider was not come to have no date and are left out.)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_back_to: Option<NaiveDate>,
     /// How often the list jumped while it was read, or two looks at the same stretch did
     /// not show the same rows, so that messages may be missing there.
     pub gaps: usize,
@@ -1293,6 +1299,88 @@ pub struct Transcript {
 }
 
 pub const FORMAT: &str = "aletsch-transcript/2";
+
+/// What ended a reading. Everything but the first leaves older messages unread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ended {
+    /// The beginning of what LINE holds.
+    Beginning,
+    /// The day that was asked for (`--since`).
+    Since,
+    /// The time allowed (`--minutes`).
+    Time,
+    /// The user.
+    Stopped,
+    /// LINE's own memory is nearly used up: going on would end LINE.
+    Memory,
+    /// So many messages were read as LINE is trusted to hold (the Android app's limit).
+    Lines,
+    /// The chat left the screen: something else came to the front, or LINE ended.
+    Left,
+    /// The list would not go further back.
+    Stuck,
+    /// Something broke; what was read until then is kept.
+    Failed,
+}
+
+impl Ended {
+    /// Why nothing older was read; nothing where there is nothing older.
+    pub fn why(self, chinese: bool) -> Option<&'static str> {
+        let (zh, en) = match self {
+            Ended::Beginning => return None,
+            Ended::Since => ("只要求讀到這一天", "that day was asked for"),
+            Ended::Time => ("設定的時間到了", "the time allowed was over"),
+            Ended::Stopped => ("使用者停止", "stopped by the user"),
+            Ended::Memory => (
+                "LINE 的記憶體快用完了，再讀下去 LINE 會當掉",
+                "LINE's memory was nearly used up and going on would have ended LINE",
+            ),
+            Ended::Lines => (
+                "已讀到一次能安全讀取的行數",
+                "as many lines were read as are safe at one time",
+            ),
+            Ended::Left => (
+                "聊天室離開了畫面，或 LINE 關閉了",
+                "the chat left the screen, or LINE ended",
+            ),
+            Ended::Stuck => (
+                "聊天室捲不上去了",
+                "the list would not go further back",
+            ),
+            Ended::Failed => ("中途出錯", "something went wrong on the way"),
+        };
+        Some(if chinese { zh } else { en })
+    }
+}
+
+/// How much of the memory LINE may use is used, in KB.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Memory {
+    pub used: u64,
+    pub limit: u64,
+}
+
+impl Memory {
+    /// LINE keeps what it has loaded, and at its limit it ends. The part it may fill.
+    const MOST: f64 = 0.7;
+
+    fn scarce(self) -> bool {
+        self.used as f64 > self.limit as f64 * Self::MOST
+    }
+}
+
+/// What a device tells of LINE beside its screen.
+pub trait Beside {
+    /// LINE's memory; `None` where that cannot be told.
+    fn memory(&mut self) -> Option<Memory>;
+    /// Whether a chat of LINE is in front; `None` where the device does not answer. Asked only
+    /// where a look does not fit the last one.
+    fn chat_in_front(&mut self) -> Option<bool>;
+}
+
+/// How often LINE's memory is asked for: it grows by some tens of MB a minute.
+const MEMORY_EVERY: Duration = Duration::from_secs(45);
 
 /// Whether reading goes on though the time allowed for it is over: where no day was seen
 /// yet, for as long again at most.
@@ -1570,6 +1658,10 @@ pub struct Reader<'a> {
     window: Box<dyn FnMut(Frame, Frame) + 'a>,
     /// Keeps the screens beside the transcript, where that is wanted.
     keeper: Option<Keeper>,
+    beside: Option<Box<dyn Beside>>,
+    memory_asked: Option<Instant>,
+    /// What broke a reading off that is kept all the same.
+    trouble: Option<anyhow::Error>,
     /// The kept screens and the places of the lines in the chat, once it is read.
     placed: Option<(Shots, Vec<(f64, f64)>)>,
 }
@@ -1593,8 +1685,57 @@ impl<'a> Reader<'a> {
             told: Progress::default(),
             window: Box::new(|_, _| {}),
             keeper: None,
+            beside: None,
+            memory_asked: None,
+            trouble: None,
             placed: None,
         }
+    }
+
+    /// Ask the device about LINE itself while reading, and end in time.
+    pub fn beside(mut self, beside: Box<dyn Beside>) -> Self {
+        self.beside = Some(beside);
+        self
+    }
+
+    /// What broke the reading off, where what was read is kept all the same.
+    pub fn trouble(&mut self) -> Option<anyhow::Error> {
+        self.trouble.take()
+    }
+
+    /// Whether LINE's memory is nearly used up, asked now and then. A figure over the mark is
+    /// asked for once more: it may hold what LINE is just about to let go.
+    fn memory_scarce(&mut self) -> bool {
+        let Some(beside) = &mut self.beside else {
+            return false;
+        };
+        if self
+            .memory_asked
+            .is_some_and(|asked| asked.elapsed() < MEMORY_EVERY)
+        {
+            return false;
+        }
+        let trace = std::env::var_os("ALETSCH_TRACE").is_some();
+        let mut scarce = || {
+            let memory = beside.memory();
+            if trace {
+                eprintln!("LINE's memory: {memory:?}");
+            }
+            memory.is_some_and(Memory::scarce)
+        };
+        let ended = scarce() && {
+            sleep(SETTLE * 4);
+            scarce()
+        };
+        self.memory_asked = Some(Instant::now());
+        ended
+    }
+
+    /// Whether the chat is certainly not on screen any more.
+    fn left(&mut self) -> bool {
+        self.beside
+            .as_mut()
+            .is_some_and(|beside| beside.chat_in_front() == Some(false))
     }
 
     /// Lay the picture of the screen against what the app tells of each row.
@@ -1852,7 +1993,7 @@ impl<'a> Reader<'a> {
             let mut gaps = 0;
             let mut still = 0;
             let mut away = 0;
-            let mut reached_start = false;
+            let ended;
             let mut shots = Shots::default();
             // Reading alone goes four screens at a time, over messages that never come into
             // view. To keep the screens, every one is gone to: in steps that are set by how
@@ -1862,7 +2003,16 @@ impl<'a> Reader<'a> {
             let mut step = list.height * if keeps { 0.4 } else { 4.0 };
             let mut last_top: Option<f64> = None;
             loop {
-                let now = seen(&self.rows(list)?, view, both);
+                let rows = match self.rows(list) {
+                    Ok(rows) => rows,
+                    Err(error) if !all.is_empty() => {
+                        self.trouble = Some(error);
+                        ended = Ended::Failed;
+                        break;
+                    }
+                    Err(error) => return Err(error),
+                };
+                let now = seen(&rows, view, both);
                 let on_screen: Vec<(f64, f64)> = if keeps {
                     now.iter()
                         .map(|row| (row.top, row.top + row.height))
@@ -1903,6 +2053,7 @@ impl<'a> Reader<'a> {
                 if let (Some(since), Some(day)) = (self.options.since, oldest_day)
                     && day < since
                 {
+                    ended = Ended::Since;
                     break;
                 }
                 if all.len() != before {
@@ -1921,15 +2072,29 @@ impl<'a> Reader<'a> {
                         still = 0;
                         continue;
                     }
-                    reached_start = true;
+                    ended = Ended::Beginning;
                     break;
                 }
                 // A list that will not go to its beginning: what is there is kept.
                 if away >= if keeps { 1200 } else { 60 } {
+                    ended = Ended::Stuck;
                     break;
                 }
-                if ending() || !self.screen.scroll(list, step)? {
+                if ending() {
+                    ended = self.asked_to_end();
                     break;
+                }
+                match self.screen.scroll(list, step) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        ended = Ended::Stuck;
+                        break;
+                    }
+                    Err(error) => {
+                        self.trouble = Some(error);
+                        ended = Ended::Failed;
+                        break;
+                    }
                 }
                 sleep(if still > 0 { SETTLE * 2 } else { SETTLE });
             }
@@ -1941,7 +2106,9 @@ impl<'a> Reader<'a> {
                 format: FORMAT,
                 source: self.source.clone(),
                 title,
-                reached_start,
+                reached_start: ended == Ended::Beginning,
+                ended,
+                read_back_to: back_to(ended, &lines),
                 gaps,
                 kind: None,
                 screens: None,
@@ -1956,13 +2123,15 @@ impl<'a> Reader<'a> {
         let mut asked = 0.0;
         // How far the device says the list has moved since the last look that was taken in.
         let mut told = Some(0.0);
-        let mut reached_start = false;
+        let ended;
         let mut still = 0;
         let mut still_since = Instant::now();
         // How often in a row a look could not be joined to the one before.
         let mut lost = 0;
         // How often in a row the list did not move when it was moved back after such a look.
         let mut stood = 0;
+        // How many looks in a row showed no row at all: something lies over the chat.
+        let mut blank = 0;
         // How many looks could not be joined since the last one that brought new rows.
         let mut astray = 0;
         // The list stands at its end now, so the row at its lower edge is whole.
@@ -1971,7 +2140,20 @@ impl<'a> Reader<'a> {
             bottom: true,
         };
         loop {
-            let now = seen(&self.rows(list)?, view, edges);
+            let rows = match self.rows(list) {
+                Ok(rows) => rows,
+                Err(error) if !strip.rows.is_empty() => {
+                    ended = if self.left() {
+                        Ended::Left
+                    } else {
+                        Ended::Failed
+                    };
+                    self.trouble = Some(error);
+                    break;
+                }
+                Err(error) => return Err(error),
+            };
+            let now = seen(&rows, view, edges);
             edges = inner;
             let went = self.screen.scrolled();
             told = told.zip(went).map(|(before, now)| before + now);
@@ -2004,14 +2186,26 @@ impl<'a> Reader<'a> {
             // The list went further than this look can be joined to the last one (LINE put
             // older messages in, or pictures took their room): go back towards the last look
             // until one joins, then on in smaller steps, rather than lose what lies between.
-            if strip.joins(&now, expected).is_none() && lost < 6 && !strip.newest {
+            let apart = strip.joins(&now, expected).is_none();
+            // Nothing in common with the last look at all: before anything on the screen is
+            // moved, it has to be the chat that is there.
+            blank = if now.is_empty() { blank + 1 } else { 0 };
+            if (apart || blank > 0) && !strip.rows.is_empty() && (blank >= 8 || self.left()) {
+                ended = Ended::Left;
+                break;
+            }
+            if apart && lost < 6 && !strip.newest {
                 lost += 1;
                 astray += 1;
                 step = (step / 2.0).round().max((list.height * 0.15).round());
                 if trace {
                     eprintln!("no row in common: back");
                 }
-                self.screen.scroll(list, -(list.height * 0.3).round())?;
+                if let Err(error) = self.screen.scroll(list, -(list.height * 0.3).round()) {
+                    self.trouble = Some(error);
+                    ended = Ended::Failed;
+                    break;
+                }
                 self.settle();
                 asked = 0.0;
                 continue;
@@ -2038,6 +2232,7 @@ impl<'a> Reader<'a> {
             if let (Some(since), Some(day)) = (self.options.since, oldest_day_in_view)
                 && day < since
             {
+                ended = Ended::Since;
                 break;
             }
             // At the beginning LINE may still be fetching older messages: give it a few tries.
@@ -2069,14 +2264,16 @@ impl<'a> Reader<'a> {
                         strip.rows.len()
                     );
                 }
-                reached_start = true;
+                ended = Ended::Beginning;
                 // The list stands at its beginning, so the row at its upper edge is whole.
                 let top = Edges {
                     top: true,
                     bottom: false,
                 };
-                strip.add(seen(&self.rows(list)?, view, top), 0.0);
-                self.keep_strip(list, &mut strip);
+                if let Ok(rows) = self.rows(list) {
+                    strip.add(seen(&rows, view, top), 0.0);
+                    self.keep_strip(list, &mut strip);
+                }
                 break;
             }
             if ending() {
@@ -2094,6 +2291,7 @@ impl<'a> Reader<'a> {
                     && self.screen.reads_pictures()
                     && reads_on(dated, started.elapsed(), limit);
                 if !longer {
+                    ended = self.asked_to_end();
                     break;
                 }
                 if trace && !went_on {
@@ -2101,11 +2299,19 @@ impl<'a> Reader<'a> {
                 }
                 went_on = true;
             }
+            if self.memory_scarce() {
+                ended = Ended::Memory;
+                break;
+            }
             if moved.is_some() {
                 step = (step * 1.5).round().min(full_step);
             }
             asked = step;
-            self.screen.scroll(list, step)?;
+            if let Err(error) = self.screen.scroll(list, step) {
+                self.trouble = Some(error);
+                ended = Ended::Failed;
+                break;
+            }
             if still > 0 {
                 // LINE may be fetching older messages: that takes its time on any screen.
                 sleep(SETTLE * 2);
@@ -2139,7 +2345,7 @@ impl<'a> Reader<'a> {
         // under an announcement pinned over the list, in pictures), they have no day and
         // cannot be written: that is a place where the chat is not whole.
         let undated = undated(&entries);
-        if reached_start && undated > 0 {
+        if ended == Ended::Beginning && undated > 0 {
             gaps += 1;
             if trace {
                 eprintln!("{undated} messages stand over the first day and are left out");
@@ -2176,12 +2382,23 @@ impl<'a> Reader<'a> {
             format: FORMAT,
             source: self.source.clone(),
             title,
-            reached_start,
+            reached_start: ended == Ended::Beginning,
+            ended,
+            read_back_to: back_to(ended, &lines),
             gaps,
             kind: None,
             screens: None,
             lines,
         })
+    }
+
+    /// Which of the two it was that asked for the end.
+    fn asked_to_end(&self) -> Ended {
+        if self.control.stopping() {
+            Ended::Stopped
+        } else {
+            Ended::Time
+        }
     }
 
     /// As [`Reader::keep_look`], of the look the strip took in last.
@@ -2223,9 +2440,45 @@ pub const CUT: &str = "[LINE 只顯示了開頭，後面還有]";
 /// Stands for the sender of a message LINE does not tell the sender of.
 pub const NOBODY_KNOWN: &str = "[LINE 沒有說是誰]";
 
+/// The day a reading came back to, where it did not come to the beginning.
+fn back_to(ended: Ended, lines: &[Line]) -> Option<NaiveDate> {
+    (ended != Ended::Beginning)
+        .then(|| lines.first().map(|line| line.date))
+        .flatten()
+}
+
+/// What the text file says under its title where the chat is not whole: one line, where LINE's
+/// own export says when it was written, and which programs that read this format pass over.
+pub fn note(transcript: &Transcript) -> Option<String> {
+    let mut zh = Vec::new();
+    let mut en = Vec::new();
+    if let (Some(why_zh), Some(why_en)) = (transcript.ended.why(true), transcript.ended.why(false)) {
+        let day = transcript.read_back_to.map(|day| day.format("%Y-%m-%d"));
+        match day {
+            Some(day) => {
+                zh.push(format!("只往回讀到 {day}，更早的訊息不在這裡（{why_zh}）"));
+                en.push(format!("read back to {day}, nothing older is here ({why_en})"));
+            }
+            None => {
+                zh.push(format!("沒有讀到訊息（{why_zh}）"));
+                en.push(format!("no message was read ({why_en})"));
+            }
+        }
+    }
+    if transcript.gaps > 0 {
+        zh.push(format!("有 {} 處可能少了訊息", transcript.gaps));
+        en.push(format!("messages may be missing in {} places", transcript.gaps));
+    }
+    (!zh.is_empty()).then(|| format!("不完整：{}。Incomplete: {}.", zh.join("；"), en.join("; ")))
+}
+
 /// The chat as LINE's phone apps write one out as text: a format other programs read.
 pub fn as_export(transcript: &Transcript, own_name: &str) -> String {
     let mut out = format!("[LINE] {}的聊天記錄\n", transcript.title);
+    if let Some(note) = note(transcript) {
+        out.push_str(&note);
+        out.push('\n');
+    }
     let mut day = None;
     let mut last = "00:00";
     for line in &transcript.lines {
@@ -2347,6 +2600,8 @@ mod tests {
             source: "line-android".to_string(),
             title: "Alice".to_string(),
             reached_start: true,
+            ended: Ended::Beginning,
+            read_back_to: None,
             gaps: 0,
             kind: None,
             screens: None,
@@ -2386,6 +2641,8 @@ mod tests {
             source: "line-mac".to_string(),
             title: "Alice".to_string(),
             reached_start: true,
+            ended: Ended::Beginning,
+            read_back_to: None,
             gaps: 0,
             kind: None,
             screens: None,
@@ -3532,5 +3789,200 @@ mod tests {
             Some(564.0)
         );
         assert!(window.title.is_some());
+    }
+
+    /// A made-up chat in a list of 600 points, forty messages of 60, which can end on the way.
+    struct Fake {
+        at: f64,
+        rows: Vec<String>,
+        looks: usize,
+        breaks_at: usize,
+        gone_at: usize,
+        scrolls_elsewhere: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    /// The same chat asked beside its screen: whether it is in front, and LINE's memory.
+    struct FakeBeside {
+        front: std::rc::Rc<std::cell::Cell<bool>>,
+        used: Vec<u64>,
+    }
+
+    impl Beside for FakeBeside {
+        fn memory(&mut self) -> Option<Memory> {
+            let used = if self.used.len() > 1 {
+                self.used.remove(0)
+            } else {
+                *self.used.first()?
+            };
+            Some(Memory { used, limit: 100 })
+        }
+        fn chat_in_front(&mut self) -> Option<bool> {
+            Some(self.front.get())
+        }
+    }
+
+    fn made(role: Role, id: &str, value: &str, frame: Frame, children: Vec<Node>) -> Node {
+        Node {
+            role,
+            native_role: format!("x#{id}"),
+            label: String::new(),
+            value: value.to_string(),
+            frame,
+            handle: 0,
+            children,
+        }
+    }
+
+    const LIST: Frame = Frame {
+        x: 0.0,
+        y: 100.0,
+        width: 400.0,
+        height: 600.0,
+    };
+
+    impl Screen for Fake {
+        fn read(&mut self) -> Result<Node> {
+            let title = made(Role::Text, "header_title", "Alice", LIST, vec![]);
+            let list = made(Role::List, "chathistory_message_list", "", LIST, vec![]);
+            Ok(made(Role::Window, "", "", LIST, vec![title, list]))
+        }
+        fn rows_in_view(&mut self, _list: Frame) -> Result<Vec<Node>> {
+            self.looks += 1;
+            if self.looks == self.breaks_at {
+                anyhow::bail!("the device is gone");
+            }
+            if self.gone_at > 0 && self.looks >= self.gone_at {
+                return Ok(Vec::new());
+            }
+            let end = LIST.bottom() + self.at;
+            let count = self.rows.len() as f64;
+            Ok(self
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(row, text)| {
+                    let frame = Frame {
+                        x: 0.0,
+                        y: end - (count - row as f64) * 60.0,
+                        width: 400.0,
+                        height: 60.0,
+                    };
+                    let words = made(Role::Text, "", text, frame, vec![]);
+                    made(Role::Row, "", "", frame, vec![words])
+                })
+                .filter(|row| row.frame.y >= LIST.y && row.frame.bottom() <= LIST.bottom())
+                .collect())
+        }
+        fn press(&mut self, _handle: usize) -> Result<()> {
+            Ok(())
+        }
+        fn scroll(&mut self, _list: Frame, distance: f64) -> Result<bool> {
+            if self.gone_at > 0 && self.looks >= self.gone_at {
+                self.scrolls_elsewhere.set(self.scrolls_elsewhere.get() + 1);
+            }
+            let most = self.rows.len() as f64 * 60.0 - LIST.height;
+            self.at = (self.at + distance).clamp(0.0, most);
+            Ok(true)
+        }
+        fn waits_for_rest(&self) -> bool {
+            true
+        }
+        fn today(&self) -> NaiveDate {
+            NaiveDate::from_ymd_opt(2026, 12, 31).unwrap()
+        }
+        fn describe(&self) -> String {
+            "made up".to_string()
+        }
+    }
+
+    /// Reads the made-up chat; `front` and `used` are what is told beside the screen.
+    fn read_fake(
+        breaks_at: usize,
+        gone_at: usize,
+        used: Vec<u64>,
+        options: Options,
+        stop: bool,
+    ) -> (Transcript, bool, usize) {
+        let mut rows = Vec::new();
+        for day in 27..31 {
+            rows.push(format!("2026年12月{day}日"));
+            rows.extend((0..10).map(|n| format!("Alice, {day} {n}, 上午 9:{n:02}")));
+        }
+        let elsewhere = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut screen = Fake {
+            at: 0.0,
+            rows,
+            looks: 0,
+            breaks_at,
+            gone_at,
+            scrolls_elsewhere: elsewhere.clone(),
+        };
+        let front = std::rc::Rc::new(std::cell::Cell::new(gone_at == 0));
+        let control = Arc::new(Control::default());
+        if stop {
+            control.want_stop();
+        }
+        let mut reader = Reader::new(&mut screen, "line-android", options, control)
+            .beside(Box::new(FakeBeside { front, used }));
+        let transcript = reader.read_open_chat().unwrap();
+        let trouble = reader.trouble().is_some();
+        drop(reader);
+        (transcript, trouble, elsewhere.get())
+    }
+
+    #[test]
+    fn a_reading_says_what_ended_it_in_both_files() {
+        let day = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+        let since = Options {
+            since: Some(day),
+            limit: None,
+        };
+        let none = Options::default;
+        let short = Options {
+            since: None,
+            limit: Some(Duration::ZERO),
+        };
+        for (ended, (transcript, trouble, elsewhere)) in [
+            (Ended::Beginning, read_fake(0, 0, vec![10], none(), false)),
+            (Ended::Since, read_fake(0, 0, vec![10], since, false)),
+            (Ended::Time, read_fake(0, 0, vec![10], short, false)),
+            (Ended::Stopped, read_fake(0, 0, vec![10], none(), true)),
+            (Ended::Memory, read_fake(0, 0, vec![71], none(), false)),
+            (Ended::Left, read_fake(0, 5, vec![10], none(), false)),
+            (Ended::Failed, read_fake(5, 0, vec![10], none(), false)),
+        ] {
+            assert_eq!(transcript.ended, ended);
+            let whole = ended == Ended::Beginning;
+            assert_eq!(transcript.reached_start, whole, "{ended:?}");
+            assert_eq!(trouble, ended == Ended::Failed, "{ended:?}");
+            assert_eq!(elsewhere, 0, "nothing else is moved: {ended:?}");
+            // What was read is there, up to the newest.
+            let last = transcript.lines.last().map(|line| line.text.as_str());
+            if !transcript.lines.is_empty() {
+                assert_eq!(last, Some("30 9"), "{ended:?}");
+            }
+            if matches!(ended, Ended::Left | Ended::Failed) {
+                assert!(!transcript.lines.is_empty(), "{ended:?}");
+            }
+            let text = as_export(&transcript, "me");
+            let second = text.lines().nth(1).unwrap_or_default();
+            assert_eq!(second.is_empty(), whole, "{ended:?}: {second}");
+            assert_eq!(second.starts_with("不完整"), !whole);
+            let first = transcript.lines.first().map(|line| line.date);
+            assert_eq!(transcript.read_back_to, first.filter(|_| !whole));
+            if let Some(day) = first.filter(|_| !whole) {
+                assert!(second.contains(&format!("只往回讀到 {day}")), "{second}");
+                assert!(second.contains(&format!("read back to {day}")), "{second}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_figure_over_the_mark_that_goes_down_again_ends_nothing() {
+        let (transcript, ..) = read_fake(0, 0, vec![90, 20], Options::default(), false);
+        assert_eq!(transcript.ended, Ended::Beginning);
+        let json = serde_json::to_value(&transcript).unwrap();
+        assert_eq!(json["ended"], "beginning");
+        assert!(json.get("read_back_to").is_none());
     }
 }
