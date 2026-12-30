@@ -231,6 +231,8 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     let no_reader = "`--source picture` reads the chat from pictures of the screen, and \
                      needs a recognition service to read them: --ocr http://host:port";
     let kept = if by_sight { kept_pictures()? } else { None };
+    // Pictures kept in files are read without the device they came from.
+    let replayed = kept.is_some();
     // LINE's own window on this computer, read from pictures of it: the kind of the chat is
     // still told by the tabs over the list of chats.
     let window = by_sight
@@ -332,9 +334,11 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     if let Some(recognizer) = check {
         reader = reader.check_with(recognizer);
     }
-    if let Some(serial) = &cli.android {
-        let serial = (!serial.is_empty()).then(|| serial.clone());
-        reader = reader.beside(Box::new(crate::android::AndroidLine::connect(serial)?));
+    let device = cli.android.as_ref().filter(|_| !replayed);
+    if let Some(beside) = watched(device, |serial| {
+        Ok(Box::new(crate::android::AndroidLine::connect(serial)?))
+    }) {
+        reader = reader.beside(beside);
     }
     if cli.keep_screens {
         reader = reader.keep_screens(crate::keep::Keeper::new(&cli.out));
@@ -417,6 +421,24 @@ fn desktop() -> Result<(Box<dyn Screen>, &'static str)> {
     {
         anyhow::bail!("LINE has no app for this system. Read LINE on an Android device (--android)")
     }
+}
+
+/// What tells of LINE's memory while the chat is read: a second connection to the device, where
+/// there is one. The chat can be read without it, so where it fails that is only said.
+fn watched(
+    device: Option<&String>,
+    connect: impl FnOnce(Option<String>) -> Result<Box<dyn crate::line::Beside>>,
+) -> Option<Box<dyn crate::line::Beside>> {
+    let serial = device?;
+    connect((!serial.is_empty()).then(|| serial.clone()))
+        .inspect_err(|error| {
+            eprintln!(
+                "aletsch: LINE's memory is not watched during this reading (no second \
+                 connection to the device: {error:#}); of a very long chat LINE may use up \
+                 its memory and close"
+            );
+        })
+        .ok()
 }
 
 /// Whether the kind of the open chat is asked for before it is read: where that was wanted,
@@ -753,6 +775,34 @@ pub fn chinese() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Quiet;
+    impl crate::line::Beside for Quiet {
+        fn memory(&mut self) -> Option<crate::line::Memory> {
+            None
+        }
+        fn chat_in_front(&mut self) -> Option<bool> {
+            None
+        }
+    }
+
+    #[test]
+    fn where_kept_pictures_are_read_no_device_is_asked_for_lines_memory() {
+        let watch = watched(None, |_| panic!("there is no device"));
+        assert!(watch.is_none());
+    }
+
+    #[test]
+    fn a_reading_goes_on_where_lines_memory_cannot_be_watched() {
+        let some = String::from("a serial");
+        assert!(watched(Some(&some), |_| anyhow::bail!("no answer")).is_none());
+        let none = String::new();
+        let watch = watched(Some(&none), |serial| {
+            assert_eq!(serial, None);
+            Ok(Box::new(Quiet))
+        });
+        assert!(watch.is_some());
+    }
 
     #[test]
     fn the_kind_of_a_chat_is_asked_for_where_pictures_of_the_window_leave_official_accounts_out() {
