@@ -466,7 +466,7 @@ public final class SelfTest {
     private static void smallPictures() {
         String[][] all = {{"(smile)(heart (red))", "(smile)(heart (red))"},
                 {"回覆Bob的訊息。Bob的原始訊息：(no)。回覆訊息：(smile)(heart)。", "(smile)(heart)"},
-                {"something else", Parse.MEDIA_PLACEHOLDER}, {null, "[照片]"}};
+                {"something else", Parse.MEDIA_PLACEHOLDER}, {null, "[照片（多張）]"}};
         for (String[] one : all) {
             String inner = one[0] == null ? node("chathistory_row_msg_grid_image_root", "FrameLayout", "", "[114,400][600,560]", "")
                     : node("chat_ui_row_first_sticon_image", "ImageView", "", "[114,400][270,560]", "").replace("content-desc=\"\"", "content-desc=\"" + one[0] + "\"");

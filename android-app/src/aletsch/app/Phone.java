@@ -44,9 +44,12 @@ final class Phone {
 
     /** What stands in for a message without words, named as LINE's own text export names it. */
     private static String kindOf(List<Node> all) {
-        if (has(all, "sticker")) {
+        // Several photos sent at once are one message on screen, and a line each in LINE's export.
+        if (has(all, "grid_image")) {
+            return "[照片（多張）]";
+        } else if (has(all, "sticker")) {
             return "[貼圖]";
-        } else if (has(all, "row_image") || has(all, "image_balloon") || has(all, "grid_image")) {
+        } else if (has(all, "row_image") || has(all, "image_balloon")) {
             return "[照片]";
         } else if (has(all, "video") && !has(all, "link_preview")) {
             return "[影片]";
