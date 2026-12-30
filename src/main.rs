@@ -179,6 +179,10 @@ enum Command {
         /// A chat whose row matches this is left alone (it has something unread).
         #[arg(long)]
         unread: Option<String>,
+        /// Only the chat whose name is in this file, wherever it stands in the list; if it is
+        /// left alone no other one is opened in its place.
+        #[arg(long, conflicts_with_all = ["skip", "chats"])]
+        only: Option<PathBuf>,
         /// How many notches of the wheel the list is turned between two pictures.
         #[arg(long, default_value_t = 2)]
         notches: usize,
@@ -476,12 +480,19 @@ fn collect(
     skip: usize,
     screens: usize,
     unread: Option<&str>,
+    only: Option<&std::path::Path>,
     notches: usize,
 ) -> Result<()> {
     use aletsch::line::Window;
     use aletsch::ui::Screen;
     use std::time::Duration;
     let unread = unread.map(regex::Regex::new).transpose()?;
+    let only = only.map(std::fs::read_to_string).transpose()?;
+    // The name stands first in what a row tells.
+    let named = |row: &aletsch::ui::Node, name: &str| {
+        let first = row.text().split('\n').next().unwrap_or_default();
+        first.split(", ").next() == Some(name)
+    };
     let mut line = aletsch::windows::WinLine::connect()?;
     std::fs::create_dir_all(to)?;
     let save = |line: &mut aletsch::windows::WinLine,
@@ -528,6 +539,24 @@ fn collect(
             anyhow::bail!("no chat list");
         };
         let rows = line.rows_in_view(chat_list)?;
+        let index = match &only {
+            None => index,
+            Some(name) => {
+                let mut at = (0..rows.len()).filter(|at| named(&rows[*at], name));
+                match (at.next(), at.next()) {
+                    (Some(at), None) => at,
+                    (at, _) => {
+                        let why = if at.is_none() {
+                            "no row"
+                        } else {
+                            "several rows"
+                        };
+                        eprintln!("the chat asked for: {why} of that name, left alone");
+                        return Ok(Step::Left);
+                    }
+                }
+            }
+        };
         let Some(row) = rows.get(index) else {
             return Ok(Step::End);
         };
@@ -591,7 +620,7 @@ fn collect(
         }
         Ok(Step::Done)
     };
-    let mut done = 0;
+    let (mut done, chats) = (0, if only.is_some() { 1 } else { chats });
     'chats: for index in skip.. {
         if done >= chats {
             break;
@@ -613,6 +642,9 @@ fn collect(
                 }
                 Err(error) => eprintln!("chat {index}: {error:#}, left out"),
             }
+        }
+        if only.is_some() {
+            break;
         }
     }
     Ok(())
@@ -769,8 +801,17 @@ fn main() {
             skip,
             screens,
             ref unread,
+            ref only,
             notches,
-        }) => collect(to, chats, skip, screens, unread.as_deref(), notches),
+        }) => collect(
+            to,
+            chats,
+            skip,
+            screens,
+            unread.as_deref(),
+            only.as_deref(),
+            notches,
+        ),
         #[cfg(feature = "gui")]
         Some(Command::Gui) => settings(&cli).map(gui::run),
         #[cfg(feature = "gui")]
