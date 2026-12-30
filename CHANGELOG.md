@@ -1,6 +1,6 @@
 # Changes
 
-## 0.2.0 (not released yet)
+## 0.2.0
 
 aletsch exports the text of the one chat LINE is showing to TXT and JSON. It is an export, not
 LINE's backup and restore. **For the text of one chat use LINE's own export on the phone
