@@ -143,6 +143,14 @@ final class Strip {
         return all;
     }
 
+    /** The rows gathered so far, to be put in order without touching these. */
+    Strip copy() {
+        Strip copy = new Strip();
+        copy.rows.addAll(rows);
+        copy.gaps = gaps;
+        return copy;
+    }
+
     /** Whether rows lie over each other, which no screen shows: they were not read at one moment. */
     static boolean overlap(List<Seen> rows) {
         for (int at = 1; rows != null && at < rows.size(); at++) {

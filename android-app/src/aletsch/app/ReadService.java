@@ -181,6 +181,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         reader.stepPart = step;
         reader.trace = traced ? new StringBuilder() : null;
         reader.kept = kept ? new StringBuilder() : null;
+        running(folder, reader);
         Transcript transcript;
         try {
             transcript = reader.read();
@@ -196,12 +197,8 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         write(json, transcript.json());
         savedText = text;
         savedJson = json;
-        if (reader.trace != null) {
-            write(new File(folder, "looks.txt"), reader.trace.toString());
-        }
-        if (reader.kept != null) {
-            write(new File(folder, "rows.txt"), reader.kept.toString());
-        }
+        handOn();
+        forget(transcript);
         // Numbers only: how long the run took and where the time went.
         write(new File(folder, "timing.txt"), "lines=" + transcript.lines.size()
                 + " reached_start=" + transcript.reachedStart + " gaps=" + transcript.gaps
@@ -217,7 +214,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
                 + " ms_joining=" + reader.nanosJoining / 1000000
                 + " ms_writing=" + (SystemClock.uptimeMillis() - writing)
                 + " quiet=" + quiet + " move=" + move + " hold=" + hold + " step=" + step + "\n");
-        String ended = Words.of("讀完了：", "Done: ") + transcript.lines.size() + Words.of(" 行", " lines")
+        String ended = (reader.failed != null ? Words.of("中途出錯，只留下讀到的部分（", "It failed on the way, what was read is kept (") + reader.failed + Words.of("）：", "): ") : Words.of("讀完了：", "Done: ")) + transcript.lines.size() + Words.of(" 行", " lines")
                 + (transcript.reachedStart ? Words.of("，已讀到開頭", ", read to the beginning")
                         : reader.left ? Words.of("，聊天室離開了畫面，只讀到這裡", ", the chat left the screen, read up to here")
                         : Words.of("，沒有讀到開頭", ", not read to the beginning"))
@@ -279,12 +276,69 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         }
     }
 
+    /** The whole file or, if the app is ended in the middle of it, the one that was there. */
     private static void write(File file, String text) throws Exception {
-        FileOutputStream out = new FileOutputStream(file);
+        File next = new File(file.getPath() + ".new");
+        put(next, text, false);
+        if (!next.renameTo(file)) {
+            put(file, text, false);
+            next.delete();
+        }
+    }
+
+    private static void put(File file, String text, boolean after) throws Exception {
+        FileOutputStream out = new FileOutputStream(file, after);
         try {
             out.write(text.getBytes(StandardCharsets.UTF_8));
         } finally {
             out.close();
+        }
+    }
+
+    private File folder;
+    private Reader reader;
+
+    private void running(File into, Reader now) {
+        folder = into;
+        reader = now;
+        new File(folder, "looks.txt").delete();
+        new File(folder, "rows.txt").delete();
+    }
+
+    /** Write down what was kept of the looks, and hold it no longer. */
+    private void handOn() throws Exception {
+        if (reader.trace != null) {
+            put(new File(folder, "looks.txt"), reader.trace.toString(), true);
+            reader.trace.setLength(0);
+        }
+        if (reader.kept != null) {
+            put(new File(folder, "rows.txt"), reader.kept.toString(), true);
+            reader.kept.setLength(0);
+        }
+    }
+
+    /** The name of what a run leaves that was cut off: beside an older whole one, not over it. */
+    private File unfinished(Transcript transcript, String end) {
+        return new File(folder, "[LINE] " + transcript.fileName() + Words.of("（未完成）", " (unfinished)") + end);
+    }
+
+    private void forget(Transcript transcript) {
+        unfinished(transcript, ".txt").delete();
+        unfinished(transcript, ".json").delete();
+    }
+
+    @Override
+    public void soFar(Transcript transcript) {
+        try {
+            File text = unfinished(transcript, ".txt");
+            File json = unfinished(transcript, ".json");
+            write(text, transcript.export(Words.of("我", "Me")));
+            write(json, transcript.json());
+            savedText = text;
+            savedJson = json;
+            handOn();
+        } catch (Exception full) {
+            // The reading goes on: it is written once more at its end.
         }
     }
 

@@ -215,6 +215,39 @@ public final class SelfTest {
         check("a message first seen as a strip", items.size() + " " + (items.isEmpty() ? "" : items.get(0).text) + " gaps " + strip.loose, "1 long gaps 0");
     }
 
+    /** A run that breaks on the way leaves what it read, says so, and was handing it on before. */
+    private static void cutOff() throws Exception {
+        FakeChat whole = new FakeChat(7, 200, true, false);
+        Reader reader = new Reader(whole, LocalDate.of(2026, 12, 27), 0);
+        reader.millisBetweenSaves = -1;
+        Transcript all = reader.read();
+        check("saving on the way changes nothing", all.lines.size() + " " + all.gaps, whole.truth.size() + " 0");
+        // (The last time before the list was known to be at its beginning: the first day's
+        // divider was not whole in view, so the messages of that day have no date yet.)
+        List<String> handed = new ArrayList<String>();
+        for (Transcript.Line line : whole.handed.lines) {
+            handed.add(key(line));
+        }
+        List<String> truth = new ArrayList<String>();
+        for (Transcript.Line line : whole.truth) {
+            truth.add(key(line));
+        }
+        check("handed on last", !whole.handed.reachedStart && handed.size() >= truth.size() - 18
+                && handed.equals(truth.subList(truth.size() - handed.size(), truth.size())), true);
+        FakeChat breaks = new FakeChat(7, 200, true, false);
+        breaks.breaksAt = whole.looks / 2;
+        reader = new Reader(breaks, LocalDate.of(2026, 12, 27), 0);
+        reader.millisBetweenSaves = -1;
+        Transcript part = reader.read();
+        check("a run that broke tells it", reader.failed != null && part.gaps == 1 && !part.reachedStart, true);
+        boolean end = part.lines.size() > 20;
+        for (int at = 1; at <= part.lines.size() - 3 && end; at++) {
+            end = key(part.lines.get(part.lines.size() - at)).equals(key(whole.truth.get(whole.truth.size() - at)));
+        }
+        check("and keeps what was read", end, true);
+        check("as was handed on before it broke", breaks.handed.lines.size() + 12 > part.lines.size(), true);
+    }
+
     private static void keptLooks() {
         Strip.Seen row = new Strip.Seen();
         row.item = Item.message(Item.NAMED, "Bob\tB", "one\ntwo \\n three", LocalTime.of(9, 5));
@@ -427,6 +460,9 @@ public final class SelfTest {
         @Override
         public Node look() {
             looks += 1;
+            if (breaksAt > 0 && looks == breaksAt) {
+                throw new IllegalStateException("made up");
+            }
             boolean late = tornFor > 0;
             tornFor -= late ? 1 : 0;
             StringBuilder list = new StringBuilder();
@@ -521,6 +557,15 @@ public final class SelfTest {
 
         @Override
         public void progress(int rows, LocalDate oldest) {}
+
+        /** What was handed on last, and after which look the screen breaks (0: never). */
+        Transcript handed;
+        int breaksAt;
+
+        @Override
+        public void soFar(Transcript transcript) {
+            handed = transcript;
+        }
     }
 
     /** Chats read without the device's word that came out a line or two off. */
@@ -624,6 +669,7 @@ public final class SelfTest {
     public static void main(String[] arguments) throws Exception {
         strips();
         sliver();
+        cutOff();
         keptLooks();
         lines();
         phone();
