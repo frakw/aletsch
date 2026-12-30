@@ -257,7 +257,7 @@ final class Strip {
      * and moves the places of all that is known so that they are true for this look. Gives how
      * far the row nearest to the end the list was moved to went, or null if none is found.
      */
-    private Double settle(List<Seen> now, double moved) {
+    private Double settle(List<Seen> now, double moved, double told) {
         int n = last.size();
         int m = now.size();
         // The most pairs, and of as many those that went most nearly as far as `moved`.
@@ -265,7 +265,7 @@ final class Strip {
         for (int i = n - 1; i >= 0; i--) {
             for (int j = m - 1; j >= 0; j--) {
                 best[i][j] = Math.max(best[i + 1][j], best[i][j + 1]);
-                double worth = worth(last.get(i), now.get(j), moved);
+                double worth = worth(last.get(i), now.get(j), moved, told);
                 if (worth > 0.0) {
                     best[i][j] = Math.max(best[i][j], worth + best[i + 1][j + 1]);
                 }
@@ -273,7 +273,7 @@ final class Strip {
         }
         List<Seen[]> pairs = new ArrayList<Seen[]>();
         for (int i = 0, j = 0; i < n && j < m;) {
-            double worth = worth(last.get(i), now.get(j), moved);
+            double worth = worth(last.get(i), now.get(j), moved, told);
             if (worth > 0.0 && best[i][j] == worth + best[i + 1][j + 1]) {
                 pairs.add(new Seen[] {last.get(i), now.get(j)});
                 i += 1;
@@ -313,13 +313,15 @@ final class Strip {
     }
 
     /** What it is worth to take the two for the same row: 0 if they cannot be. */
-    private static double worth(Seen old, Seen fresh, double moved) {
+    private static double worth(Seen old, Seen fresh, double moved, double told) {
         Double way = old.place == null ? null : way(old, fresh);
         if (way == null) {
             return 0.0;
         }
-        // Two rows that read alike stand at least the height of one apart.
-        double off = Math.abs(way - moved);
+        // Where a row came in between them, those over it went as far as `moved`, those under it
+        // as far as the device told. Two rows that read alike stand at least the height of
+        // one apart.
+        double off = Math.min(Math.abs(way - moved), Math.abs(way - told));
         double most = old.whole() && fresh.whole() ? Math.min(200.0, Math.min(old.height, fresh.height) * 0.95) : 200.0;
         return off < most ? 1.0 - off / 100000.0 : 0.0;
     }
@@ -552,7 +554,7 @@ final class Strip {
         }
         Double moved = joins(now, expected);
         if (unlike && moved != null) {
-            Double by = settle(now, moved);
+            Double by = settle(now, moved, sure ? expected : moved);
             if (by != null) {
                 found = by;
                 moved = by;
