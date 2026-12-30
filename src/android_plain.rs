@@ -1,17 +1,20 @@
 //! Giving the chat LINE shows on an Android device a background of one colour, through
-//! LINE's own screens: the menu button of the chat, its settings, the background, the
-//! colours, one of them, apply. Asked for only (`--plain-background`, `aletsch background`).
+//! LINE's own screens: the menu button of the chat, its settings, the chat wallpaper, the
+//! tab of colours, one of them, apply. Asked for only (`--plain-background`,
+//! `aletsch background`).
 //!
 //! Every step is found in what the app tells of its screen (ids and the words of its
-//! controls), and each screen is looked at again before it is touched. Where a step is not
-//! found surely, nothing more is touched, the way back to the chat is taken, and the reason
-//! is said. Nothing else is pressed, and the old background is not put back.
+//! controls), and each screen is looked at again before it is touched. Which of the colours
+//! LINE offers are of one colour is told by a picture of the screen: most of what LINE
+//! calls colours runs from one colour into another. Where a step is not found surely,
+//! nothing more is touched, the way back to the chat is taken, and the reason is said.
+//! Nothing else is pressed, and the old background is not put back.
 //!
-//! Only the chat's own screen was seen as LINE tells it (the menu button). The screens
-//! after it are known by the words the user of the device named; see [`SETTINGS`],
-//! [`BACKGROUND`], [`COLOURS`] and [`APPLY`].
+//! The screens were seen on LINE in English (an emulator); the words of other languages
+//! in [`SETTINGS`], [`BACKGROUND`], [`COLOURS`] and [`APPLY`] were not.
 
 use crate::ui::Frame;
+use crate::vlm::Picture;
 use anyhow::{Result, bail};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -53,9 +56,11 @@ const LIST: &str = "chathistory_message_list";
 /// Which of the colours LINE offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Colour {
-    /// The first one offered.
+    /// Of the colours of one colour the screen shows, the one nearest to the blue LINE
+    /// draws a chat on by default.
     Auto,
-    /// Counted from 1, row by row from the left.
+    /// Of the colours of one colour the screen shows, counted from 1, row by row from the
+    /// left.
     Nth(usize),
 }
 
@@ -85,6 +90,8 @@ pub struct Mark {
     pub package: String,
     pub frame: Frame,
     pub clickable: bool,
+    /// Whether the app marks it as chosen.
+    pub selected: bool,
     /// Whether it lies in the list of a chat's messages: what a message says is no control.
     pub in_list: bool,
 }
@@ -122,6 +129,7 @@ pub fn marks_of(xml: &str) -> Vec<Mark> {
             package: String::new(),
             frame: Frame::default(),
             clickable: false,
+            selected: false,
             in_list: open.last().copied().unwrap_or(false),
         };
         for attribute in RE_ATTRIBUTE.captures_iter(&tag[2]) {
@@ -134,6 +142,7 @@ pub fn marks_of(xml: &str) -> Vec<Mark> {
                 }
                 "package" => mark.package = value.to_string(),
                 "clickable" => mark.clickable = value == "true",
+                "selected" | "checked" => mark.selected |= value == "true",
                 "bounds" => {
                     if let Some(b) = RE_BOUNDS.captures(value) {
                         let n = |i: usize| b[i].parse::<f64>().unwrap_or(0.0);
@@ -157,14 +166,13 @@ pub fn marks_of(xml: &str) -> Vec<Mark> {
     marks
 }
 
-/// A step of the way.
+/// A step of the way that is found by its name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     Menu,
     Settings,
     Background,
     Colours,
-    Swatch(Colour),
     Apply,
 }
 
@@ -173,9 +181,8 @@ impl Step {
         match self {
             Step::Menu => "the menu button of the chat",
             Step::Settings => "the settings of the chat",
-            Step::Background => "the background of the chat",
-            Step::Colours => "the colours",
-            Step::Swatch(_) => "the colour",
+            Step::Background => "the wallpaper of the chat",
+            Step::Colours => "the tab of colours",
             Step::Apply => "the button that takes the colour",
         }
     }
@@ -216,47 +223,6 @@ fn named(marks: &[Mark], names: &[&str], what: &str) -> Result<Frame, String> {
     ))
 }
 
-/// The colours a screen offers: the controls without words that are square, of one size,
-/// and at least four, row by row from the left.
-pub fn swatches(marks: &[Mark]) -> Result<Vec<Frame>, String> {
-    let widest = marks
-        .iter()
-        .map(|mark| mark.frame.x + mark.frame.width)
-        .fold(0.0, f64::max);
-    let square = |mark: &&Mark| {
-        let frame = mark.frame;
-        of_line(mark)
-            && mark.clickable
-            && mark.text.is_empty()
-            && (frame.width - frame.height).abs() <= frame.width * 0.1
-            && frame.width >= widest * 0.04
-            && frame.width <= widest * 0.3
-    };
-    let mut groups: Vec<Vec<Frame>> = Vec::new();
-    for mark in marks.iter().filter(square) {
-        match groups.iter_mut().find(|group| {
-            (group[0].width - mark.frame.width).abs() <= 2.0
-                && (group[0].height - mark.frame.height).abs() <= 2.0
-        }) {
-            Some(group) => group.push(mark.frame),
-            None => groups.push(vec![mark.frame]),
-        }
-    }
-    groups.retain(|group| group.len() >= 4);
-    match groups.len() {
-        0 => Err("no row of colours is on the screen (four squares of one size or more)".into()),
-        1 => {
-            let mut colours = groups.remove(0);
-            colours.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
-            Ok(colours)
-        }
-        more => Err(format!(
-            "{more} sets of squares are on the screen, and which of them is the colours \
-             cannot be told"
-        )),
-    }
-}
-
 /// Where to touch for a step, if the screen shows it surely; else why not.
 pub fn find(marks: &[Mark], step: Step) -> Result<Frame, String> {
     match step {
@@ -281,28 +247,94 @@ pub fn find(marks: &[Mark], step: Step) -> Result<Frame, String> {
         Step::Settings => named(marks, SETTINGS, step.name()),
         Step::Background => named(marks, BACKGROUND, step.name()),
         Step::Colours => named(marks, COLOURS, step.name()),
-        Step::Swatch(colour) => {
-            let colours = swatches(marks)?;
-            let nth = match colour {
-                Colour::Auto => 1,
-                Colour::Nth(nth) => nth,
-            };
-            colours.get(nth - 1).copied().ok_or_else(|| {
-                format!(
-                    "LINE offers {} colours, and number {nth} was asked for",
-                    colours.len()
-                )
-            })
-        }
         Step::Apply => named(marks, APPLY, step.name()),
     }
+}
+
+/// Whether the tab of colours is the one LINE shows as chosen.
+pub fn shows_colours(marks: &[Mark]) -> bool {
+    marks
+        .iter()
+        .any(|mark| of_line(mark) && mark.selected && COLOURS.iter().any(|name| mark.text == *name))
+}
+
+/// The pictures LINE offers on the screen, whole ones only: the edge of the screen cuts
+/// the lowest row, and the list may stand anywhere.
+pub fn cells(marks: &[Mark]) -> Vec<Frame> {
+    let all: Vec<Frame> = marks
+        .iter()
+        .filter(|mark| of_line(mark) && mark.id == "thumbnail_image")
+        .map(|mark| mark.frame)
+        .collect();
+    let high = all.iter().map(|frame| frame.height).fold(0.0, f64::max);
+    let mut whole: Vec<Frame> = all
+        .into_iter()
+        .filter(|frame| frame.height >= high - 1.0)
+        .collect();
+    whole.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+    whole
+}
+
+/// The colour of a picture LINE offers, if it is of one colour all over: the same within
+/// a little at every one of a grid of places in it.
+pub fn of_one_colour(picture: &Picture, cell: Frame) -> Option<[u8; 3]> {
+    let at = |x: f64, y: f64| -> Option<[u8; 3]> {
+        let (x, y) = (x.round() as usize, y.round() as usize);
+        if x >= picture.width as usize || y >= picture.height as usize {
+            return None;
+        }
+        let i = (y * picture.width as usize + x) * 3;
+        Some([
+            picture.pixels[i],
+            picture.pixels[i + 1],
+            picture.pixels[i + 2],
+        ])
+    };
+    let first = at(cell.x + cell.width / 2.0, cell.y + cell.height / 2.0)?;
+    for row in 0..9 {
+        for column in 0..5 {
+            // Clear of the edges, and of the mark LINE draws in the corner of the chosen.
+            let x = cell.x + cell.width * (0.1 + 0.6 * column as f64 / 4.0);
+            let y = cell.y + cell.height * (0.25 + 0.7 * row as f64 / 8.0);
+            let here = at(x, y)?;
+            if (0..3).any(|i| here[i].abs_diff(first[i]) > 3) {
+                return None;
+            }
+        }
+    }
+    Some(first)
+}
+
+/// The blue LINE draws a chat on by default: bubbles and words are told on it.
+const USUAL: [u8; 3] = [140, 171, 216];
+
+/// Which of the colours of one colour on the screen to take: its number among them, where
+/// it is, and what colour it is. Nothing if the screen does not show that many.
+pub fn choose(plain: &[(Frame, [u8; 3])], colour: Colour) -> Option<(usize, Frame, [u8; 3])> {
+    let at = match colour {
+        Colour::Nth(nth) => nth.checked_sub(1)?,
+        Colour::Auto => {
+            let far = |c: &[u8; 3]| (0..3).map(|i| c[i].abs_diff(USUAL[i]) as u32).sum::<u32>();
+            plain
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, (_, colour))| far(colour))?
+                .0
+        }
+    };
+    let (frame, colour) = plain.get(at)?;
+    Some((at + 1, *frame, *colour))
 }
 
 /// What the way needs of a device.
 pub trait Device {
     /// The layout of the screen as Android describes it.
     fn layout(&mut self) -> Result<String>;
+    /// A picture of the screen.
+    fn picture(&mut self) -> Result<Picture>;
     fn touch(&mut self, x: f64, y: f64) -> Result<()>;
+    /// Move what is in this place up the screen by about this much.
+    fn drag_up(&mut self, within: Frame, distance: f64) -> Result<()>;
     /// The key that goes back.
     fn back(&mut self) -> Result<()>;
     /// Whether the screen in front is a chat of LINE.
@@ -316,10 +348,12 @@ pub trait Device {
 /// What was done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Set {
-    /// Which of the colours offered was taken, counted from 1.
+    /// Which of the colours of one colour the screen showed was taken, counted from 1.
     pub nth: usize,
-    /// How many colours LINE offered.
+    /// How many of them the screen showed.
     pub of: usize,
+    /// The colour, as LINE showed it among the others.
+    pub colour: [u8; 3],
 }
 
 /// Look at the screen until it shows the step, a few times; then where to touch for it.
@@ -354,54 +388,136 @@ fn to_chat(device: &mut dyn Device) -> bool {
     device.shows_chat()
 }
 
+/// Find a colour of one colour among what the tab of colours offers, moving the list on
+/// while the screen shows too few: where it is, with its number and how many there were.
+fn await_colour(device: &mut dyn Device, colour: Colour) -> Result<(Set, Frame), String> {
+    let mut why = "the tab of colours is not shown as chosen".to_string();
+    let mut before: Vec<[u8; 3]> = Vec::new();
+    for _ in 0..10 {
+        if !device.shows_line() {
+            return Err("LINE is not in front any more".into());
+        }
+        let layout = device.layout().map_err(|error| error.to_string())?;
+        let marks = marks_of(&layout);
+        if !shows_colours(&marks) {
+            device.wait(Duration::from_millis(400));
+            continue;
+        }
+        let offered = cells(&marks);
+        if offered.len() < 3 {
+            why = "the tab of colours shows no row of colours".to_string();
+            device.wait(Duration::from_millis(400));
+            continue;
+        }
+        let picture = device.picture().map_err(|error| error.to_string())?;
+        // The picture and the layout are of the same screen only if it stood still.
+        let again = device.layout().map_err(|error| error.to_string())?;
+        if cells(&marks_of(&again)) != offered {
+            continue;
+        }
+        let plain: Vec<(Frame, [u8; 3])> = offered
+            .iter()
+            .filter_map(|cell| of_one_colour(&picture, *cell).map(|colour| (*cell, colour)))
+            .collect();
+        if let Some((nth, frame, colour)) = choose(&plain, colour) {
+            let set = Set {
+                nth,
+                of: plain.len(),
+                colour,
+            };
+            return Ok((set, frame));
+        }
+        why = format!(
+            "of the colours LINE offers the screen showed {} of one colour at most",
+            plain.len()
+        );
+        // The list did not move any more: its end.
+        let now: Vec<[u8; 3]> = plain.iter().map(|(_, colour)| *colour).collect();
+        let high = offered[0].height;
+        let around = Frame {
+            x: offered[0].x,
+            y: offered[0].y,
+            width: offered.last().map_or(0.0, |last| last.x + last.width) - offered[0].x,
+            height: offered.last().map_or(0.0, |last| last.y + last.height) - offered[0].y,
+        };
+        if !before.is_empty() && before == now && !now.is_empty() {
+            break;
+        }
+        before = now;
+        device
+            .drag_up(around, high)
+            .map_err(|error| error.to_string())?;
+        device.wait(Duration::from_millis(900));
+    }
+    Err(why)
+}
+
 /// Give the chat in front a background of one colour. On any doubt nothing is changed, the
 /// chat is gone back to, and the error says at which step and why.
 pub fn make_plain(device: &mut dyn Device, colour: Colour) -> Result<Set> {
     if !device.shows_chat() {
         bail!("No chat of LINE is in front on the device: its background was not touched");
     }
-    let steps = [
-        Step::Menu,
-        Step::Settings,
-        Step::Background,
-        Step::Colours,
-        Step::Swatch(colour),
-        Step::Apply,
-    ];
-    let mut set = Set { nth: 0, of: 0 };
-    for step in steps {
-        let frame = match await_step(device, step) {
-            Ok(frame) => frame,
-            Err(why) => {
-                // Until the last step is pressed LINE has taken nothing.
-                let back = to_chat(device);
-                bail!(
-                    "The background of this chat was not changed: {} was not found surely \
-                     ({why}). {}",
-                    step.name(),
-                    if back {
-                        "The chat is in front again"
-                    } else {
-                        "The way back to the chat was not found either: look at the device"
-                    }
-                );
+    // Until the last step is pressed LINE has taken nothing.
+    let unsure = |device: &mut dyn Device, what: &str, why: String| -> anyhow::Error {
+        let back = to_chat(device);
+        anyhow::anyhow!(
+            "The background of this chat was not changed: {what} was not found surely \
+             ({why}). {}",
+            if back {
+                "The chat is in front again"
+            } else {
+                "The way back to the chat was not found either: look at the device"
             }
-        };
-        if let Step::Swatch(_) = step {
-            // Which one it is, for the report: read from the same screen once more.
-            let layout = device.layout()?;
-            if let Ok(colours) = swatches(&marks_of(&layout)) {
-                set.of = colours.len();
-                set.nth = colours
-                    .iter()
-                    .position(|one| *one == frame)
-                    .map_or(0, |at| at + 1);
-            }
-        }
+        )
+    };
+    let press = |device: &mut dyn Device, frame: Frame| -> Result<()> {
         device.touch(frame.x + frame.width / 2.0, frame.y + frame.height / 2.0)?;
         device.wait(Duration::from_millis(700));
+        Ok(())
+    };
+    for step in [Step::Menu, Step::Settings, Step::Background, Step::Colours] {
+        match await_step(device, step) {
+            Ok(frame) => press(device, frame)?,
+            Err(why) => return Err(unsure(device, step.name(), why)),
+        }
     }
-    if !to_chat(device) {
+    let (set, frame) = match await_colour(device, colour) {
+        Ok(found) => found,
+        Err(why) => return Err(unsure(device, "a colour of one colour", why)),
+    };
+    press(device, frame)?;
+    match await_step(device, Step::Apply) {
+        Ok(frame) => press(device, frame)?,
+        Err(why) => return Err(unsure(device, Step::Apply.name(), why)),
+    }
+    // LINE shows the colours again, with its mark on the one it has taken.
+    let mut taken = false;
+    for _ in 0..8 {
+        let marks = marks_of(&device.layout()?);
+        if marks
+            .iter()
+            .any(|mark| of_line(mark) && mark.id == "selected_check_mark" && mark.selected)
+            && shows_colours(&marks)
+        {
+            taken = true;
+            break;
+        }
+        device.wait(Duration::from_millis(400));
+    }
+    let back = to_chat(device);
+    if !taken {
+        bail!(
+            "The colour was pressed and applied, and LINE did not show it as chosen \
+             afterwards: whether the background of this chat changed is not known. {}",
+            if back {
+                "The chat is in front again"
+            } else {
+                "The way back to the chat was not found: look at the device"
+            }
+        );
+    }
+    if !back {
         bail!(
             "The colour was applied, and the way back to the chat was not found: look at \
              the device"
@@ -415,8 +531,16 @@ impl Device for crate::android::AndroidLine {
         self.dump()
     }
 
+    fn picture(&mut self) -> Result<Picture> {
+        crate::android::AndroidLine::picture(self)
+    }
+
     fn touch(&mut self, x: f64, y: f64) -> Result<()> {
         self.tap(x, y)
+    }
+
+    fn drag_up(&mut self, within: Frame, distance: f64) -> Result<()> {
+        crate::ui::Screen::scroll(self, within, -distance).map(drop)
     }
 
     fn back(&mut self) -> Result<()> {
@@ -440,102 +564,132 @@ impl Device for crate::android::AndroidLine {
 mod tests {
     use super::*;
 
-    /// The header of a chat as LINE for Android tells it (ids and labels as seen on a
-    /// phone; the title and the messages masked), and after it screens made up from the
-    /// words the way is known by: no layout of those was ever saved from a device.
-    const CHAT: &str = r#"<hierarchy rotation="0">
-<node class="android.widget.FrameLayout" package="jp.naver.line.android" bounds="[0,0][1008,2244]">
- <node class="android.widget.LinearLayout" resource-id="jp.naver.line.android:id/header_up_button_bg" package="jp.naver.line.android" content-desc="返回" clickable="true" bounds="[0,149][110,271]" />
- <node class="android.widget.TextView" resource-id="jp.naver.line.android:id/header_title" package="jp.naver.line.android" text="字字字字" clickable="true" bounds="[110,149][560,271]" />
- <node class="android.widget.FrameLayout" resource-id="jp.naver.line.android:id/header_button_layout" package="jp.naver.line.android" content-desc="搜尋 按鍵" clickable="true" bounds="[640,149][760,271]" />
- <node class="android.widget.FrameLayout" resource-id="jp.naver.line.android:id/header_button_layout" package="jp.naver.line.android" content-desc="通話 按鍵" clickable="true" bounds="[760,149][880,271]" />
- <node class="android.widget.FrameLayout" resource-id="jp.naver.line.android:id/header_button_layout" package="jp.naver.line.android" content-desc="Menu 按鍵" clickable="true" bounds="[880,149][1000,271]" />
- <node class="androidx.recyclerview.widget.RecyclerView" resource-id="jp.naver.line.android:id/chathistory_message_list" package="jp.naver.line.android" bounds="[0,271][1008,2075]">
-  <node class="android.widget.TextView" resource-id="jp.naver.line.android:id/chat_ui_message_text" package="jp.naver.line.android" text="設定" clickable="true" bounds="[97,400][300,488]" />
-  <node class="android.widget.TextView" resource-id="jp.naver.line.android:id/chat_ui_message_text" package="jp.naver.line.android" text="背景" clickable="true" bounds="[97,500][300,588]" />
- </node>
-</node>
-</hierarchy>"#;
+    // The screens of the way as LINE for Android told them on an emulator (in English),
+    // every word that is not LINE's own masked, the rows of the chat left out.
+    const CHAT: &str = include_str!("../tests/android_plain/chat.xml");
+    const MENU: &str = include_str!("../tests/android_plain/menu.xml");
+    const SETTINGS_SCREEN: &str = include_str!("../tests/android_plain/settings.xml");
+    const WALLPAPER: &str = include_str!("../tests/android_plain/wallpaper.xml");
+    const COLOURS_TOP: &str = include_str!("../tests/android_plain/colours.xml");
+    const COLOURS_LOWER: &str = include_str!("../tests/android_plain/colours_lower.xml");
+    const PREVIEW: &str = include_str!("../tests/android_plain/preview.xml");
+    const APPLIED: &str = include_str!("../tests/android_plain/applied.xml");
 
-    fn screen(inner: &str) -> String {
-        format!(
-            "<hierarchy rotation=\"0\"><node class=\"android.widget.FrameLayout\" \
-             package=\"jp.naver.line.android\" bounds=\"[0,0][1008,2244]\">{inner}</node>\
-             </hierarchy>"
-        )
+    const GREEN: [u8; 3] = [151, 197, 158];
+    const TEAL: [u8; 3] = [107, 182, 152];
+    const BLUE: [u8; 3] = [111, 143, 220];
+
+    /// A picture of a screen of colours: every picture LINE offers runs from one colour
+    /// into another, but the ones given here, by their place among the whole ones.
+    fn painted(layout: &str, flat: &[(usize, [u8; 3])]) -> Picture {
+        let (width, height) = (1080usize, 2400usize);
+        let mut pixels = vec![255u8; width * height * 3];
+        for (at, cell) in cells(&marks_of(layout)).iter().enumerate() {
+            let of_one = flat.iter().find(|(nth, _)| *nth == at).map(|(_, c)| *c);
+            for y in cell.y as usize..((cell.y + cell.height) as usize).min(height) {
+                let colour = of_one.unwrap_or([200, (y % 256) as u8, 180]);
+                for x in cell.x as usize..((cell.x + cell.width) as usize).min(width) {
+                    let i = (y * width + x) * 3;
+                    pixels[i..i + 3].copy_from_slice(&colour);
+                }
+            }
+        }
+        Picture {
+            width: width as u32,
+            height: height as u32,
+            pixels,
+        }
     }
 
-    fn button(words: &str, y: usize) -> String {
-        format!(
-            "<node class=\"android.widget.TextView\" package=\"jp.naver.line.android\" \
-             text=\"{words}\" clickable=\"true\" bounds=\"[40,{y}][900,{}]\" />",
-            y + 120
-        )
-    }
-
-    fn colours(count: usize) -> String {
-        (0..count)
-            .map(|at| {
-                let (x, y) = (60 + (at % 4) * 230, 600 + (at / 4) * 230);
-                format!(
-                    "<node class=\"android.view.View\" package=\"jp.naver.line.android\" \
-                     text=\"\" clickable=\"true\" bounds=\"[{x},{y}][{},{}]\" />",
-                    x + 200,
-                    y + 200
-                )
-            })
-            .collect()
-    }
-
-    /// A device that shows one screen after the other as it is touched in the right place.
+    /// A device that shows the screens of the way, each going on to the next when touched
+    /// where the way touches it.
     struct Shown {
-        screens: Vec<String>,
         at: usize,
         touched: Vec<(f64, f64)>,
+        dragged: usize,
         backs: usize,
-        /// Where each screen goes on when touched: anywhere else changes nothing.
-        targets: Vec<Step>,
+        /// Whether the colours further down are of one colour.
+        with_plain: bool,
     }
 
+    const ORDER: [&str; 8] = [
+        CHAT,
+        MENU,
+        SETTINGS_SCREEN,
+        WALLPAPER,
+        COLOURS_TOP,
+        COLOURS_LOWER,
+        PREVIEW,
+        APPLIED,
+    ];
+
     impl Shown {
-        fn new(screens: Vec<String>, targets: Vec<Step>) -> Self {
+        fn new(with_plain: bool) -> Self {
             Self {
-                screens,
                 at: 0,
                 touched: Vec::new(),
+                dragged: 0,
                 backs: 0,
-                targets,
+                with_plain,
             }
         }
     }
 
     impl Device for Shown {
         fn layout(&mut self) -> Result<String> {
-            Ok(self.screens[self.at].clone())
+            Ok(ORDER[self.at].to_string())
+        }
+
+        fn picture(&mut self) -> Result<Picture> {
+            let flat: &[(usize, [u8; 3])] = if self.at == 5 && self.with_plain {
+                &[(3, GREEN), (4, TEAL), (5, BLUE)]
+            } else {
+                &[]
+            };
+            Ok(painted(ORDER[self.at], flat))
         }
 
         fn touch(&mut self, x: f64, y: f64) -> Result<()> {
             self.touched.push((x, y));
-            let marks = marks_of(&self.screens[self.at]);
-            let hit = self
-                .targets
-                .get(self.at)
-                .and_then(|step| find(&marks, *step).ok());
-            if let Some(frame) = hit
-                && x >= frame.x
-                && x <= frame.x + frame.width
-                && y >= frame.y
-                && y <= frame.y + frame.height
-                && self.at + 1 < self.screens.len()
-            {
+            let marks = marks_of(ORDER[self.at]);
+            let inside = |frame: Frame| {
+                x >= frame.x
+                    && x <= frame.x + frame.width
+                    && y >= frame.y
+                    && y <= frame.y + frame.height
+            };
+            let goes = match self.at {
+                0 => find(&marks, Step::Menu).is_ok_and(inside),
+                1 => find(&marks, Step::Settings).is_ok_and(inside),
+                2 => find(&marks, Step::Background).is_ok_and(inside),
+                3 => find(&marks, Step::Colours).is_ok_and(inside),
+                5 => cells(&marks).into_iter().any(inside),
+                6 => find(&marks, Step::Apply).is_ok_and(inside),
+                _ => false,
+            };
+            if goes {
                 self.at += 1;
+            }
+            Ok(())
+        }
+
+        fn drag_up(&mut self, _: Frame, _: f64) -> Result<()> {
+            self.dragged += 1;
+            if self.at == 4 {
+                self.at = 5;
             }
             Ok(())
         }
 
         fn back(&mut self) -> Result<()> {
             self.backs += 1;
-            self.at = self.at.saturating_sub(1);
+            // As LINE went on the emulator: from the wallpaper to the menu, then the chat.
+            self.at = match self.at {
+                0 | 1 => 0,
+                2 => 1,
+                6 => 5,
+                _ => 1,
+            };
             Ok(())
         }
 
@@ -550,60 +704,56 @@ mod tests {
         fn wait(&mut self, _: Duration) {}
     }
 
-    fn way(colour_screen: String) -> Shown {
-        Shown::new(
-            vec![
-                CHAT.to_string(),
-                screen(&(button("通知", 300) + &button("其他設定", 440))),
-                screen(&(button("背景", 300) + &button("匯出聊天記錄", 440))),
-                screen(&(button("顏色", 300) + &button("插圖", 440))),
-                colour_screen.clone(),
-                screen(&(colours(8) + &button("套用", 1900))),
-                // Applied: LINE shows the chat's settings again.
-                screen(&button("背景", 300)),
-            ],
-            vec![
-                Step::Menu,
-                Step::Settings,
-                Step::Background,
-                Step::Colours,
-                Step::Swatch(Colour::Nth(6)),
-                Step::Apply,
-            ],
-        )
-    }
-
     #[test]
-    fn the_menu_button_is_found_in_the_header_of_a_chat_and_nowhere_else() {
-        let marks = marks_of(CHAT);
-        let menu = find(&marks, Step::Menu).expect("the menu button");
-        assert_eq!((menu.x, menu.y, menu.width), (880.0, 149.0, 120.0));
-        // What a message says is no control, whatever it says.
-        assert!(find(&marks, Step::Settings).is_err());
-        assert!(find(&marks, Step::Background).is_err());
-        // A screen without the list of a chat has no menu button to press.
-        assert!(find(&marks_of(&screen(&button("背景", 300))), Step::Menu).is_err());
+    fn every_step_is_found_on_the_screen_lines_app_showed_for_it() {
+        let menu = find(&marks_of(CHAT), Step::Menu).expect("the menu button");
+        assert_eq!((menu.x, menu.y, menu.width), (956.0, 128.0, 100.0));
+        assert!(find(&marks_of(MENU), Step::Settings).is_ok());
+        assert!(find(&marks_of(SETTINGS_SCREEN), Step::Background).is_ok());
+        assert!(find(&marks_of(WALLPAPER), Step::Colours).is_ok());
+        assert!(find(&marks_of(PREVIEW), Step::Apply).is_ok());
+        // And on no screen before its own.
+        assert!(find(&marks_of(MENU), Step::Menu).is_err());
+        assert!(find(&marks_of(CHAT), Step::Settings).is_err());
+        assert!(find(&marks_of(MENU), Step::Background).is_err());
+        assert!(find(&marks_of(SETTINGS_SCREEN), Step::Colours).is_err());
+        assert!(find(&marks_of(COLOURS_LOWER), Step::Apply).is_err());
+        // Which tab is the chosen one LINE tells.
+        assert!(!shows_colours(&marks_of(WALLPAPER)));
+        assert!(shows_colours(&marks_of(COLOURS_TOP)));
     }
 
     #[test]
     fn a_step_two_controls_could_be_is_not_taken() {
-        let twice = marks_of(&screen(&(button("背景", 300) + &button("背景", 440))));
-        assert!(find(&twice, Step::Background).is_err());
-        // Of another app, or without a place on the screen: not LINE's control.
-        let other = screen(&button("背景", 300)).replace("jp.naver.line.android", "com.other");
-        assert!(find(&marks_of(&other), Step::Background).is_err());
+        let twice = MENU.replace("\"Notes\"", "\"Settings\"");
+        assert!(find(&marks_of(&twice), Step::Settings).is_err());
+        // Of another app: not LINE's control.
+        let other = MENU.replace("jp.naver.line.android", "com.other");
+        assert!(find(&marks_of(&other), Step::Settings).is_err());
     }
 
     #[test]
-    fn the_colours_are_the_squares_of_one_size_counted_row_by_row() {
-        let marks = marks_of(&screen(&(colours(8) + &button("套用", 1900))));
-        let all = swatches(&marks).expect("eight colours");
-        assert_eq!(all.len(), 8);
-        assert_eq!((all[0].x, all[0].y), (60.0, 600.0));
-        assert_eq!((all[5].x, all[5].y), (290.0, 830.0));
-        assert!(find(&marks, Step::Swatch(Colour::Nth(9))).is_err());
-        // Three squares are not a row of colours.
-        assert!(swatches(&marks_of(&screen(&colours(3)))).is_err());
+    fn only_what_is_of_one_colour_all_over_is_a_colour_to_take() {
+        let marks = marks_of(COLOURS_LOWER);
+        let whole = cells(&marks);
+        // Three rows of three are whole; the rows the edges cut are left out.
+        assert_eq!(whole.len(), 9);
+        let picture = painted(COLOURS_LOWER, &[(3, GREEN), (4, TEAL), (5, BLUE)]);
+        let plain: Vec<(Frame, [u8; 3])> = whole
+            .iter()
+            .filter_map(|cell| of_one_colour(&picture, *cell).map(|colour| (*cell, colour)))
+            .collect();
+        assert_eq!(plain.len(), 3);
+        // By itself: the one nearest to the blue of a chat. By number: among these three.
+        assert_eq!(
+            choose(&plain, Colour::Auto).map(|c| (c.0, c.2)),
+            Some((3, BLUE))
+        );
+        assert_eq!(
+            choose(&plain, Colour::Nth(1)).map(|c| (c.0, c.2)),
+            Some((1, GREEN))
+        );
+        assert_eq!(choose(&plain, Colour::Nth(4)), None);
         assert_eq!("auto".parse::<Colour>().unwrap(), Colour::Auto);
         assert_eq!("6".parse::<Colour>().unwrap(), Colour::Nth(6));
         assert!("0".parse::<Colour>().is_err());
@@ -611,33 +761,39 @@ mod tests {
 
     #[test]
     fn the_way_is_gone_step_by_step_and_ends_in_the_chat() {
-        let mut device = way(screen(&colours(8)));
-        let set = make_plain(&mut device, Colour::Nth(6)).expect("set");
-        assert_eq!(set, Set { nth: 6, of: 8 });
-        // Six touches, each on what the step was: menu, settings, background, colours,
-        // the sixth colour, apply.
+        let mut device = Shown::new(true);
+        let set = make_plain(&mut device, Colour::Auto).expect("set");
+        assert_eq!(
+            set,
+            Set {
+                nth: 3,
+                of: 3,
+                colour: BLUE
+            }
+        );
+        // Menu, settings, wallpaper, the tab of colours, the blue, apply; the list of
+        // colours was moved on once, since its first screen has nothing of one colour.
         assert_eq!(device.touched.len(), 6);
-        assert_eq!(device.touched[0], (940.0, 210.0));
-        assert_eq!(device.touched[4], (390.0, 930.0));
+        assert_eq!(device.dragged, 1);
+        assert_eq!(device.touched[0], (1006.0, 199.0));
         assert_eq!(device.at, 0);
     }
 
     #[test]
     fn where_a_step_is_not_found_nothing_more_is_touched_and_the_chat_is_gone_back_to() {
-        // The screen of colours shows no colours.
-        let mut device = way(screen(&button("插圖", 440)));
+        // Nothing LINE offers is of one colour.
+        let mut device = Shown::new(false);
         let error = make_plain(&mut device, Colour::Auto).expect_err("not found");
         assert!(error.to_string().contains("was not changed"), "{error}");
         assert!(
             error.to_string().contains("The chat is in front again"),
             "{error}"
         );
-        // Menu, settings, background, colours: then nothing more.
+        // Menu, settings, wallpaper, the tab: then no colour was pressed.
         assert_eq!(device.touched.len(), 4);
-        assert_eq!(device.backs, 4);
         assert_eq!(device.at, 0);
         // And with no chat in front nothing is touched at all.
-        let mut elsewhere = way(screen(&colours(8)));
+        let mut elsewhere = Shown::new(true);
         elsewhere.at = 2;
         assert!(make_plain(&mut elsewhere, Colour::Auto).is_err());
         assert!(elsewhere.touched.is_empty());

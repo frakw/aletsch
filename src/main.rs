@@ -228,9 +228,10 @@ fn background(cli: &Cli, colour: &str) -> Result<()> {
     let mut phone = aletsch::android::AndroidLine::connect(serial)?;
     let set = aletsch::android_plain::make_plain(&mut phone, colour)?;
     println!(
-        "This chat's background is now colour {} of the {} LINE offers: the colour was \
-         pressed and applied, by what LINE's screens tell of themselves",
-        set.nth, set.of
+        "This chat's background is now #{:02x}{:02x}{:02x}, number {} of the {} colours of one \
+         colour LINE's screen showed: it was pressed and applied, and LINE shows it as \
+         chosen",
+        set.colour[0], set.colour[1], set.colour[2], set.nth, set.of
     );
     Ok(())
 }

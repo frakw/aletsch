@@ -271,7 +271,8 @@ impl AndroidLine {
     pub fn shows_chat(&self) -> bool {
         self.shell("dumpsys activity activities | grep -m1 ResumedActivity")
             .is_ok_and(|front| {
-                front.contains(LINE_PACKAGE) && front.to_lowercase().contains("chathistory")
+                // The menu of a chat has "chathistory" in its name too, and is no chat.
+                front.contains(LINE_PACKAGE) && front.to_lowercase().contains("chathistoryactivity")
             })
     }
 

@@ -183,39 +183,43 @@ row by row from the left.
 
 A chat on a background with a picture or a gradient is refused. With `--plain-background`,
 aletsch sets the background itself once it has found it not to be of one colour, through
-LINE's own screens: the menu button at the right end of the chat's header, "其他設定" or
-"設定" (settings), "背景" (background), "顏色" (colours), one of the colours, "套用"
-(apply), and back to the chat. Then it judges the chat again, and reads it only if it is
-of one colour now.
+LINE's own screens: the menu button at the right end of the chat's header, "Settings",
+"Chat wallpaper", the tab "Colors", one of the colours that is of one colour, "Apply", and
+back to the chat. Then it judges the chat again, and reads it only if it is of one colour
+now.
 
 ```
 aletsch --android --source picture --ocr http://host:port --plain-background
-aletsch --android --source picture --ocr http://host:port --plain-background 5
+aletsch --android --source picture --ocr http://host:port --plain-background 2
 aletsch --android background        # set it and read nothing
-aletsch --android background 3
+aletsch --android background 2
 ```
 
-* **Not run on a device yet.** Only the chat's own screen (its menu button) was seen as
-  LINE tells it. No layout of the menu, the settings, the background screen or the
-  colours was ever saved from a device: those steps are found by the words above alone,
-  and the tests run on screens made up from them. Whether LINE's screens have these words
-  and this order has to be seen on a device first; where they do not, the step is not
-  found and nothing is changed.
-* Each step is looked for in what LINE tells of its screen (not in pictures), again before
-  each touch. It has to be exactly one control of LINE's with the word, outside the list
-  of messages. The colours are the controls without words that are square and of one
-  size, four or more; `auto` takes the first, a number the n-th, row by row from the left.
+* **Run on an emulator with LINE in English only** (Android 14, 1080x2400, OpenChats).
+  The layouts of all the screens of the way were saved there, and the tests run on them
+  (`tests/android_plain/`, every word that is not LINE's own masked). Not run on a phone,
+  not with LINE in Chinese or Japanese: the words of those languages in the tables at the
+  top of `src/android_plain.rs` were never seen on a screen, and where they are wrong the
+  step is not found and nothing is changed. The settings of a chat that is not an OpenChat
+  were not seen either.
+* Each step is looked for in what LINE tells of its screen, again before each touch. It
+  has to be exactly one control of LINE's with the word, outside the list of messages.
+* Most of what LINE's tab "Colors" offers runs from one colour into another, which
+  aletsch would refuse again. So a picture of that screen is taken, and only the offers
+  that are the same colour all over count; the list is moved on until the screen shows
+  some (they stand further down). `auto` takes the one nearest to the blue LINE draws a
+  chat on by default; a number takes the n-th of those the screen shows, row by row from
+  the left.
 * Where a step is not found surely, nothing more is touched, the key that goes back is
   pressed until the chat is in front again, the reason is said, and the chat is not read.
-  Until "套用" is pressed LINE has taken nothing.
-* Only the menu button, the three words, one colour and "套用" are touched, and the key
-  that goes back. Whether the colour was taken is not read back from LINE; the chat is
-  judged again from its pictures instead.
+  Until "Apply" is pressed LINE has taken nothing.
+* Only the menu button, the three words, one colour and "Apply" are touched, the list of
+  colours is moved, and the key that goes back is pressed. After "Apply" LINE shows the
+  colours again with its mark on the chosen one: that is looked for, and the chat is
+  judged again from its pictures.
 * **LINE keeps the colour for the chat, and aletsch does not put the old background back.**
   An OpenChat no longer follows the cover its admin set. Only your own view on this
   device changes; nobody else sees a difference.
-* The words were given for LINE in Chinese (Taiwan); the English and Japanese ones are
-  guesses (the tables at the top of `src/android_plain.rs`).
 * aletsch reads one chat a run: a run that refuses a chat for its background ends with
   that reason, and a caller that reads many chats can tell this refusal from a failure
   (the error `NotPlain`) and list the chats left out.

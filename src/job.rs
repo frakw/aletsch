@@ -193,8 +193,9 @@ fn read(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) -> Re
             let set = crate::android_plain::make_plain(&mut phone, colour)?;
             eprintln!(
                 "aletsch: the background of this chat was not of one colour; it is now \
-                 colour {} of the {} LINE offers",
-                set.nth, set.of
+                 #{:02x}{:02x}{:02x}, number {} of the {} colours of one colour LINE's screen \
+                 showed",
+                set.colour[0], set.colour[1], set.colour[2], set.nth, set.of
             );
             drop(phone);
             read_once(cli, control, status)
