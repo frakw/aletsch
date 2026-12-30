@@ -216,6 +216,26 @@ pub fn is_row(row: &Node) -> bool {
     row.walk().iter().any(|n| n.id().starts_with("chat_ui_"))
 }
 
+/// A day or a time this row shows in words that are not understood: LINE writes both in the
+/// language of its interface, and in the order of the region. Without the day what stands
+/// under it would be put under the day before, and a message without its time be left out.
+pub fn strange_words(row: &Node, today: NaiveDate) -> Option<String> {
+    let all = row.walk();
+    let day = all
+        .iter()
+        .find(|n| n.id() == "chat_ui_row_date_indicator")
+        .and_then(|node| node.walk().into_iter().find(|n| !n.value.is_empty()))
+        .map(|n| n.value.as_str())
+        .filter(|text| parse::parse_day(text, today).is_none());
+    // (Only what holds a figure is a time: a message on its way may say so there instead.)
+    let time = all
+        .iter()
+        .filter(|n| n.id() == "chat_ui_row_timestamp")
+        .map(|n| n.value.as_str())
+        .find(|text| text.chars().any(char::is_numeric) && parse::parse_clock(text).is_none());
+    day.or(time).map(str::to_string)
+}
+
 /// Take one row of the message list apart. A row may hold a day divider and a message.
 pub fn entries(row: &Node, today: NaiveDate, screen_width: f64) -> Vec<Found> {
     let mut found = Vec::new();
@@ -474,5 +494,54 @@ mod tests {
         inside.push(at(OWN, ""));
         assert_eq!(sender(&inside), Sender::Me);
         assert_eq!(text_of(&inside.iter().collect::<Vec<_>>()), "a long one");
+    }
+
+    /// A made-up row with a day over a message.
+    fn a_day_and_a_message(day: &str, time: &str) -> Node {
+        let parts = [
+            node(
+                "chat_ui_message_text",
+                "TextView",
+                "at 8:15 then",
+                "[114,440][800,560]",
+                "",
+            ),
+            node(
+                "chat_ui_row_timestamp",
+                "TextView",
+                time,
+                "[850,520][950,560]",
+                "",
+            ),
+        ];
+        let divider = node(
+            "chat_ui_row_date_indicator",
+            "FrameLayout",
+            "",
+            "[0,300][1080,380]",
+            &node(
+                "chat_ui_date_indicator_text",
+                "TextView",
+                day,
+                "[400,310][700,370]",
+                "",
+            ),
+        );
+        let rows = [divider, message_row(400, &parts.concat())].concat();
+        let xml = format!("<hierarchy>{rows}</hierarchy>");
+        parse_dump(&xml, &mut Vec::new())
+    }
+
+    #[test]
+    fn a_day_or_a_time_in_words_that_are_not_understood_is_said() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 27).unwrap();
+        let strange = |day, time| strange_words(&a_day_and_a_message(day, time), today);
+        assert_eq!(strange("Yesterday", "9:41 PM"), None);
+        assert_eq!(strange("12月24日(木)", "21:41"), None);
+        // Without this the day would be passed over, and the message put under the one before.
+        assert_eq!(strange("xyz 24", "21:41").as_deref(), Some("xyz 24"));
+        assert_eq!(strange("Today", "ab 9:41").as_deref(), Some("ab 9:41"));
+        // A message on its way has words there and no time.
+        assert_eq!(strange("Today", "Sending"), None);
     }
 }

@@ -1417,6 +1417,8 @@ pub enum Ended {
     Left,
     /// The list would not go further back.
     Stuck,
+    /// A day or a time stands there in words that are not understood.
+    Words,
     /// Something broke; what was read until then is kept.
     Failed,
 }
@@ -1444,6 +1446,10 @@ impl Ended {
             Ended::Stuck => (
                 "聊天室捲不上去了",
                 "the list would not go further back",
+            ),
+            Ended::Words => (
+                "看不懂那裡的日期或時間寫法",
+                "a day or a time there is written in a way that is not understood",
             ),
             Ended::Failed => ("中途出錯", "something went wrong on the way"),
         };
@@ -2250,6 +2256,29 @@ impl<'a> Reader<'a> {
                 }
                 Err(error) => return Err(error),
             };
+            let words = rows
+                .iter()
+                .filter(|_| !self.screen.reads_pictures())
+                .find_map(|row| phone::strange_words(row, self.today));
+            if let Some(words) = words {
+                // Reading on would put messages under a wrong day or leave them out. What
+                // was read before is good, and is kept: older messages may be told in
+                // another form than newer ones (with the year).
+                if !strip.rows.iter().any(|row| is_day(&row.entry)) {
+                    anyhow::bail!(
+                        "LINE shows a day or a time as \"{words}\", which is not understood, so \
+                         no message could be put under its day. Set LINE to Chinese, Japanese \
+                         or English while it is read (on the phone: Settings, Apps, LINE, \
+                         Language) and read the chat again"
+                    );
+                }
+                eprintln!(
+                    "LINE shows a day or a time as \"{words}\", which is not understood: \
+                     reading ends there, and what is older is missing"
+                );
+                ended = Ended::Words;
+                break;
+            }
             let now = seen(&rows, view, edges);
             edges = inner;
             let went = self.screen.scrolled();
@@ -2417,7 +2446,7 @@ impl<'a> Reader<'a> {
             }
         }
 
-        let mut gaps = strip.gaps + self.screen.lost();
+        let mut gaps = strip.gaps + self.screen.lost() + usize::from(ended == Ended::Words);
         let read = strip.rows.len();
         let shots = std::mem::take(&mut strip.shots);
         let (mut entries, mut rooms, loose) = strip.oldest_first_placed();
