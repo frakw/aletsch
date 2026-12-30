@@ -3814,6 +3814,27 @@ impl<G: Glass> Sight<G> {
                 if top && bottom && !waits {
                     return Plan::Whole;
                 }
+                // Too near the lower edge for what may hang under it to be in view, but
+                // its lowest part is one a look before gave as a message of its own, to
+                // the dot (that look had the rest of it under what lies over the list, or
+                // cut by the upper edge): then all of it is in view here, with the face
+                // and the name that part was given without.
+                let ends = |part: &Part| {
+                    let (y0, y1) = (place(part.frame.y0), place(part.frame.y1));
+                    self.wholes
+                        .iter()
+                        .any(|whole| (whole.0 - y0).abs() < 3.0 && (whole.1 - y1).abs() < 3.0)
+                };
+                if top
+                    && !waits
+                    && wallpaper.is_none()
+                    && self.drifting.is_none()
+                    && frame.y1 < layout.bottom
+                    && message.parts.len() > 1
+                    && message.parts.last().is_some_and(ends)
+                {
+                    return Plan::Whole;
+                }
                 // Nor where it is not known yet how far the list went: the next look tells.
                 if wallpaper.is_some() || self.drifting.is_some() {
                     return Plan::Skip;

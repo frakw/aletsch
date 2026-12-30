@@ -239,6 +239,31 @@ struct Placed {
 }
 
 impl Placed {
+    /// Whether this is the message `other` with the name of who sent it, which `other`
+    /// lacks: the same time and words, and `other` lies in the room this one takes (it is
+    /// the lower end of it, seen when the rest was hidden).
+    fn names(&self, other: &Placed) -> bool {
+        let (
+            Entry::Item(Item::Message {
+                sender: Sender::Named(_),
+                text,
+                time,
+            }),
+            Entry::Item(Item::Message {
+                sender: Sender::Unnamed,
+                text: other_text,
+                time: other_time,
+            }),
+        ) = (&self.entry, &other.entry)
+        else {
+            return false;
+        };
+        text == other_text
+            && time == other_time
+            && self.at < other.at - SAME_PLACE
+            && self.at + self.height > other.at + other.height - SAME_PLACE
+    }
+
     /// Whether this is the row that stands at `at` and is `height` high: at the same place,
     /// or, both seen whole, taking the same room.
     fn is_at(&self, at: f64, room: Option<(f64, f64)>) -> bool {
@@ -682,13 +707,20 @@ impl Strip {
             // one is that row, wherever its edges were found this time.
             let room = (row.top + self.offset, row.top + row.height + self.offset);
             let room = (self.exact && row.whole()).then_some(room);
-            let known = self.rows.iter().position(|known| known.is_at(at, room));
             let placed = Placed {
                 at,
                 height: row.height,
                 entry: row.entry.clone(),
                 stretch: self.stretch,
             };
+            // Of the rows known in its room, the one it names (if any): the day that
+            // floats under the top of a list that has just moved may have been read where
+            // it lay over the same message.
+            let known = self
+                .rows
+                .iter()
+                .position(|known| known.is_at(at, room) && placed.names(known))
+                .or_else(|| self.rows.iter().position(|known| known.is_at(at, room)));
             match known {
                 None => {
                     self.rows.push(placed);
@@ -703,6 +735,11 @@ impl Strip {
                     if matches!(self.rows[known].entry, Entry::Item(Item::Untimed { .. }))
                         && matches!(row.entry, Entry::Item(Item::Message { .. })) =>
                 {
+                    self.rows[known] = placed;
+                }
+                // And one seen with the name over it more than its lower end alone, which
+                // a look before gave without: the same message, by its time and words.
+                Some(known) if placed.names(&self.rows[known]) => {
                     self.rows[known] = placed;
                 }
                 Some(_) => {}
@@ -1817,6 +1854,78 @@ mod tests {
         );
         // A row that stands where another one is known: not that place.
         assert_eq!(strip.among(&look(100.0, &["photo", "other", "end"])), None);
+    }
+
+    /// A message in view as a whole.
+    fn message(top: f64, height: f64, sender: Sender, text: &str, minute: u32) -> Seen {
+        let item = Item::Message {
+            sender,
+            text: text.to_string(),
+            time: chrono::NaiveTime::from_hms_opt(4, minute, 0).unwrap(),
+        };
+        Seen {
+            text: format!("{item:?}"),
+            top,
+            height,
+            entry: Entry::Item(item),
+        }
+    }
+
+    #[test]
+    fn a_photo_first_seen_by_its_foot_takes_the_name_seen_with_its_head() {
+        // A photo 800 high. The first look has all of it but its foot under what lies over
+        // the list: the foot is read as a message of its own, with the time and no name;
+        // the day floating under the top of the list is read over it. A sticker follows.
+        let named = |name: &str| Sender::Named(name.to_string());
+        let mut strip = Strip::default();
+        (strip.read, strip.sure, strip.exact) = (true, true, true);
+        let mut first = look(100.0, &["2026.12.29"]);
+        first.push(message(160.0, 40.0, Sender::Unnamed, "[photo]", 37));
+        first.push(message(220.0, 300.0, Sender::Unnamed, "[sticker]", 37));
+        strip.add(first, 0.0);
+        // 700 further up all of the photo is in view, under the face and name of its
+        // sender, and over it a message of somebody else.
+        let second = vec![
+            message(20.0, 60.0, named("甲"), "before", 30),
+            message(100.0, 800.0, named("乙"), "[photo]", 37),
+        ];
+        assert_eq!(strip.add(second, 700.0).1, 1);
+        let senders: Vec<(Sender, String)> = strip
+            .oldest_first()
+            .into_iter()
+            .filter_map(|entry| match entry {
+                Entry::Item(Item::Message { sender, text, .. }) => Some((sender, text)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            senders,
+            [
+                (named("甲"), "before".to_string()),
+                (named("乙"), "[photo]".to_string()),
+                (Sender::Unnamed, "[sticker]".to_string()),
+            ]
+        );
+        // Another message in the room of a known one does not take its place: not one
+        // with other words, nor one sent at another time.
+        let mut strip = Strip::default();
+        (strip.read, strip.sure, strip.exact) = (true, true, true);
+        strip.add(
+            vec![message(160.0, 40.0, Sender::Unnamed, "[photo]", 37)],
+            0.0,
+        );
+        strip.add(vec![message(100.0, 110.0, named("乙"), "words", 37)], 0.0);
+        strip.add(vec![message(100.0, 110.0, named("乙"), "[photo]", 38)], 0.0);
+        assert!(matches!(
+            &strip.rows[..],
+            [Placed {
+                entry: Entry::Item(Item::Message {
+                    sender: Sender::Unnamed,
+                    ..
+                }),
+                ..
+            }]
+        ));
     }
 
     #[test]
