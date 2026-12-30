@@ -294,6 +294,7 @@ public final class SelfTest {
                 + "，更早的訊息不在這裡（已讀到一次能安全讀取的行數）。Incomplete: read back to " + some.lines.get(0).date
                 + ", nothing older is here (as many lines were read as are safe at one time).");
         check("and the JSON", some.json().contains("\"ended\": \"lines\",\n  \"read_back_to\": \"" + some.lines.get(0).date + "\""), true);
+        check("lines a phone can bear", Reader.linesFor(512) + " " + Reader.linesFor(256) + " " + Reader.linesFor(0) + " " + Reader.linesFor(128), "3600 1400 3000 300");
         // Read on from where the chat stands: nothing newer, everything older, and it says so.
         reader = new Reader(new FakeChat(7, 200, true, false), LocalDate.of(2026, 12, 27), 0);
         reader.fromHere = true;

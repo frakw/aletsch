@@ -93,6 +93,19 @@ final class Reader {
      * from which chats had been read before.
      */
     static final int LINES_PER_START = 3000;
+
+    /**
+     * The same for a phone on which an app like LINE may take `megabytes` of memory: up to six
+     * tenths of it. Measured on a phone that allows 512: 50 when a chat is open, and up to 70
+     * more for every 1,000 lines.
+     */
+    static int linesFor(int megabytes) {
+        if (megabytes <= 0) {
+            return LINES_PER_START;
+        }
+        int lines = (int) ((megabytes * 0.6 - 50.0) * 1000.0 / 70.0);
+        return Math.max(300, Math.min(lines / 100 * 100, 5000));
+    }
     /** How many lines this run may read; 0 is no limit. */
     int mostLines;
     /** How often what was read so far is handed on. */

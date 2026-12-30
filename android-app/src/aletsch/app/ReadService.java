@@ -290,7 +290,16 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
     }
 
     /** How many lines may be read between two starts of LINE; 0 is no limit. */
-    private int most = Reader.LINES_PER_START;
+    private int most;
+
+    /** That number on this phone. */
+    static int linesPerStart(android.content.Context context) {
+        try {
+            return Reader.linesFor(((android.app.ActivityManager) context.getSystemService("activity")).getLargeMemoryClass());
+        } catch (RuntimeException none) {
+            return Reader.LINES_PER_START;
+        }
+    }
 
     private static final String FULL = Words.of(
             "先不讀：從 LINE 上次重開到現在，已經讀到一次能安全讀取的行數。LINE 會把讀過的訊息都留在記憶體裡，再讀下去 LINE 可能會當掉。\n\n"
@@ -337,7 +346,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         traced = false;
         kept = false;
         join = true;
-        most = Reader.LINES_PER_START;
+        most = linesPerStart(this);
         try {
             for (String line : new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).split("\n")) {
                 String[] pair = line.trim().split("=");
