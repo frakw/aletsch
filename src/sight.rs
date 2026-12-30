@@ -1568,6 +1568,28 @@ impl Layout {
 
         let left_edge = px(m.left);
         let right_edge = width.saturating_sub(px(m.right));
+        // The bar that shows how far the list is scrolled may lie over the whole right end of
+        // a bubble of one line: its field goes on under the bar.
+        let past_the_bar = px(m.bar) + px(m.within);
+        for (frame, fill, _, ground) in &mut whole {
+            let short = right_edge.saturating_sub(frame.x1);
+            if *ground != Ground::Field || short <= px(m.within) || short > past_the_bar {
+                continue;
+            }
+            let x = frame.x1 + px(3.0);
+            let bar = pixel(picture, x, (frame.y0 + frame.y1) / 2);
+            // (It may end where the round corner has left the wallpaper beside the field.)
+            let of_the_bar = (frame.y0..frame.y1)
+                .filter(|y| near(pixel(picture, x, *y), bar, 6))
+                .count();
+            if !near(bar, wall, 24)
+                && !near(bar, *fill, 24)
+                && of_the_bar * 10 >= frame.height() * 6
+                && (frame.y0..frame.y1).all(|y| !near(pixel(picture, x, y), *fill, 6))
+            {
+                frame.x1 = right_edge;
+            }
+        }
         let side_of = |frame: &Rect| {
             // The tip of a bubble that points at who wrote it may reach further out.
             if frame.x0.abs_diff(left_edge) <= px(m.within)
@@ -5981,6 +6003,27 @@ mod tests {
                 .iter()
                 .any(|one| matches!(one, Found::Unread { .. }))
         );
+    }
+
+    #[test]
+    fn a_line_whose_end_the_bar_covers_is_still_a_text() {
+        // The bar over the right end of all of it, the round corners included, and one that
+        // ends beside the lower corner.
+        for over in [8, -20] {
+            let mut canvas = Canvas::new();
+            let foot = canvas.bubble(600, 600, 1059, 1, GREEN);
+            let until = foot.checked_add_signed(over).unwrap();
+            canvas.fill(1052, 590, 1060, until, [104, 114, 143]);
+            // What the corner leaves under the bar.
+            canvas.fill(1052, until, 1060, foot + 8, WALL);
+            let layout = Layout::of(&canvas.0, METRICS, None);
+            let Some(Found::Message(message)) = layout.found.first() else {
+                panic!("a message: {:#?}", layout.found)
+            };
+            assert_eq!(message.side, Side::Right);
+            assert!(message.parts[0].text, "{over}: {:?}", message.parts);
+            assert_eq!((message.frame.x0, message.frame.x1), (600, 1059));
+        }
     }
 
     #[test]
