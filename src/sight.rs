@@ -5179,6 +5179,10 @@ pub fn marks(picture: &Picture, layout: &Layout, pictured: bool) -> Vec<u64> {
             // the list moves, and the same words would never show the same row twice.
             let mut seen = 0xcbf2_9ce4_8422_2325u64;
             let mut any = false;
+            // A row with nothing but thin lines (the frame of a card) is told by those as
+            // they are: of cards that look alike such rows are much of what there is.
+            let mut thin = seen;
+            let mut lines = false;
             let mut begun: Option<usize> = None;
             for x in 0..=until {
                 let wall = x == until || near(pixel(picture, x, y), layout.wall, 12);
@@ -5190,6 +5194,9 @@ pub fn marks(picture: &Picture, layout: &Layout, pictured: bool) -> Vec<u64> {
                         if x0 < x1 {
                             seen = hashed(seen ^ x0 as u64, x0, x1, y);
                             any = true;
+                        } else if let Some(x0) = begun {
+                            thin = hashed(thin ^ x0 as u64, x0, x, y);
+                            lines = true;
                         }
                         begun = None;
                     }
@@ -5198,6 +5205,8 @@ pub fn marks(picture: &Picture, layout: &Layout, pictured: bool) -> Vec<u64> {
             }
             if any {
                 *mark = seen | 1;
+            } else if lines {
+                *mark = thin | 1;
             }
             continue;
         }
@@ -6438,6 +6447,13 @@ mod tests {
             marks(&canvas.0, &layout, false)
         };
         assert_eq!(moved_by(&look(0), &look(307)), Some(307.0));
+        // A line two dots wide tells a row, too, where nothing else is in it.
+        let mut canvas = Canvas::new();
+        canvas.bubble(114, 500, 700, 1, WHITE);
+        canvas.fill(300, 900, 302, 960, BLACK);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        let told = marks(&canvas.0, &layout, false);
+        assert!(told[900..960].iter().all(|mark| *mark != 0));
     }
 
     #[test]
