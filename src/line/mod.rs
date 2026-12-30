@@ -902,6 +902,12 @@ pub struct Transcript {
 
 pub const FORMAT: &str = "aletsch-transcript/1";
 
+/// Whether reading goes on though the time allowed for it is over: where no day was seen
+/// yet, for as long again at most.
+fn reads_on(dated: bool, read_for: Duration, limit: Option<Duration>) -> bool {
+    !dated && limit.is_some_and(|limit| read_for <= limit * 2)
+}
+
 /// How many messages stand before the first day divider: they have no date.
 fn undated(entries: &[Entry]) -> usize {
     entries
@@ -1267,6 +1273,7 @@ impl<'a> Reader<'a> {
         let control = Arc::clone(&self.control);
         let ending =
             move || control.stopping() || limit.is_some_and(|limit| started.elapsed() > limit);
+        let mut went_on = false;
 
         // A list that tells all its rows, in view or not, is not gone through screen by
         // screen. It is only moved towards its beginning so that LINE fetches what is older,
@@ -1466,7 +1473,26 @@ impl<'a> Reader<'a> {
                 break;
             }
             if ending() {
-                break;
+                // A message is written under its day. Where the time allowed for reading
+                // pictures ran out before any divider between days was seen, nothing read
+                // so far could be written: reading goes on to the first divider, for as
+                // long again at most.
+                let dated = strip.rows.iter().any(|row| {
+                    matches!(
+                        row.entry,
+                        Entry::Item(Item::Date(_) | Item::DayWithoutYear { .. })
+                    )
+                });
+                let longer = !self.control.stopping()
+                    && self.screen.reads_pictures()
+                    && reads_on(dated, started.elapsed(), limit);
+                if !longer {
+                    break;
+                }
+                if trace && !went_on {
+                    eprintln!("the time allowed is over with no day seen: reading on to the first");
+                }
+                went_on = true;
             }
             if moved.is_some() {
                 step = (step * 1.5).round().min(full_step);
@@ -1585,6 +1611,15 @@ mod tests {
                 },
             },
         }
+    }
+
+#[test]
+    fn reading_goes_on_past_its_time_only_until_a_day_is_seen_and_not_for_ever() {
+        let minute = Duration::from_secs(60);
+        assert!(reads_on(false, minute + minute / 2, Some(minute)));
+        assert!(!reads_on(true, minute + minute / 2, Some(minute)));
+        assert!(!reads_on(false, minute * 2 + minute / 60, Some(minute)));
+        assert!(!reads_on(false, minute, None));
     }
 
     #[test]
