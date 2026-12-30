@@ -1123,8 +1123,9 @@ impl Strip {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Line {
     pub date: NaiveDate,
-    /// `HH:MM`; a notice takes the time of the message before it.
-    pub time: String,
+    /// `HH:MM`, as LINE shows it. Absent for a line LINE shows no time with: a notice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<String>,
     /// Absent for a notice, empty for a message of the signed-in user.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sender: Option<String>,
@@ -1166,7 +1167,7 @@ pub struct Transcript {
     pub lines: Vec<Line>,
 }
 
-pub const FORMAT: &str = "aletsch-transcript/1";
+pub const FORMAT: &str = "aletsch-transcript/2";
 
 /// Whether reading goes on though the time allowed for it is over: where no day was seen
 /// yet, for as long again at most.
@@ -1280,6 +1281,7 @@ fn to_lines_from(
                 if !timed {
                     for at in waiting.drain(..) {
                         lines[at].sender = None;
+                        lines[at].time = None;
                         lines[at].text = crate::sight::UNREAD.to_string();
                     }
                 }
@@ -1302,11 +1304,11 @@ fn to_lines_from(
                 // LINE shows no time beside a message where the next one of the same minute
                 // has it: a message read without a time is of the time that follows.
                 for at in waiting.drain(..) {
-                    lines[at].time = last_time.clone();
+                    lines[at].time = Some(last_time.clone());
                 }
                 lines.push(Line {
                     date,
-                    time: last_time.clone(),
+                    time: Some(last_time.clone()),
                     sender: Some(sender),
                     text,
                     seen: None,
@@ -1325,7 +1327,7 @@ fn to_lines_from(
                 waiting.push(lines.len());
                 lines.push(Line {
                     date,
-                    time: last_time.clone(),
+                    time: Some(last_time.clone()),
                     sender: Some(sender),
                     text,
                     seen: None,
@@ -1340,7 +1342,7 @@ fn to_lines_from(
                 }
                 lines.push(Line {
                     date,
-                    time: last_time.clone(),
+                    time: None,
                     sender: None,
                     text,
                     seen: None,
@@ -1353,6 +1355,7 @@ fn to_lines_from(
     if !timed {
         for at in waiting.drain(..) {
             lines[at].sender = None;
+            lines[at].time = None;
             lines[at].text = crate::sight::UNREAD.to_string();
         }
     }
@@ -2032,22 +2035,40 @@ pub const CUT: &str = "[LINE 只顯示了開頭，後面還有]";
 pub fn as_export(transcript: &Transcript, own_name: &str) -> String {
     let mut out = format!("[LINE] {}的聊天記錄\n", transcript.title);
     let mut day = None;
+    let mut last = "00:00";
     for line in &transcript.lines {
+        // LINE's own export has a line for a message somebody else unsent, and none for one's own.
+        if line.sender.is_none() && says_own_unsent(&line.text) {
+            continue;
+        }
         if day != Some(line.date) {
             day = Some(line.date);
+            last = "00:00";
             out.push_str(&format!("\n{}\n", line.date.format("%Y/%m/%d")));
         }
+        // Every line of this format begins with a time: one that does not goes on with the
+        // message before it. LINE writes a notice as its time, a tab and its text; the time is
+        // not on the screen, so it stands at the one before it.
+        let time = line.time.as_deref().unwrap_or(last);
+        last = time;
         let mut text = line.text.replace('\n', "\n\t\t");
         if line.cut {
             text.push_str(&format!("\n\t\t{CUT}"));
         }
         match line.sender.as_deref() {
-            None => out.push_str(&format!("{}\t\t{text}\n", line.time)),
-            Some("") => out.push_str(&format!("{}\t{own_name}\t{text}\n", line.time)),
-            Some(sender) => out.push_str(&format!("{}\t{sender}\t{text}\n", line.time)),
+            None => out.push_str(&format!("{time}\t{text}\n")),
+            Some("") => out.push_str(&format!("{time}\t{own_name}\t{text}\n")),
+            Some(sender) => out.push_str(&format!("{time}\t{sender}\t{text}\n")),
         }
     }
     out
+}
+
+/// Whether a line without a sender is the one LINE leaves where one unsent a message oneself.
+fn says_own_unsent(notice: &str) -> bool {
+    ["您已收回訊息", "你已收回訊息", "You unsent a message"]
+        .iter()
+        .any(|own| notice.trim_start().starts_with(own))
 }
 
 #[cfg(test)]
@@ -2058,7 +2079,7 @@ mod tests {
     fn a_text_shown_only_in_part_is_said_to_be_that_in_both_files() {
         let line = |text: &str, cut| Line {
             date: NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(),
-            time: "08:01".to_string(),
+            time: Some("08:01".to_string()),
             sender: Some("Alice".to_string()),
             text: text.to_string(),
             seen: None,
@@ -2084,6 +2105,56 @@ mod tests {
         let json = serde_json::to_value(&transcript).unwrap();
         assert_eq!(json["lines"][0]["cut"], true);
         assert!(json["lines"][1].get("cut").is_none());
+    }
+
+    #[test]
+    fn a_time_line_does_not_show_is_not_written() {
+        let rows = [
+            "2026年12月26日",
+            "Alice已收回訊息",
+            "2026年12月27日",
+            "Bob joined the chat",
+            "Alice, hi, 上午 9:05",
+            "Alice已收回訊息",
+            "您已收回訊息",
+            "Bob left the chat",
+            "Alice, 我已收回訊息, 上午 9:06",
+        ];
+        let entries = rows
+            .into_iter()
+            .map(|row| Entry::Sentence(row.to_string()))
+            .collect();
+        let day = NaiveDate::from_ymd_opt(2026, 12, 27).unwrap();
+        let transcript = Transcript {
+            format: FORMAT,
+            source: "line-mac".to_string(),
+            title: "Alice".to_string(),
+            reached_start: true,
+            gaps: 0,
+            kind: None,
+            screens: None,
+            lines: to_lines(entries, None, day, "Alice"),
+        };
+        // The JSON keeps every line, and says no time where LINE shows none.
+        let json = serde_json::to_value(&transcript).unwrap();
+        assert_eq!(json["format"], "aletsch-transcript/2");
+        let times: Vec<Option<&str>> = json["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line.get("time").map(|time| time.as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            times,
+            [None, None, Some("09:05"), None, None, None, Some("09:06")]
+        );
+        // The TXT leaves out what one unsent oneself, as LINE does, and nothing else.
+        assert_eq!(
+            as_export(&transcript, "me"),
+            "[LINE] Alice的聊天記錄\n\n2026/12/26\n00:00\tAlice已收回訊息\n\n2026/12/27\n\
+             00:00\tBob joined the chat\n09:05\tAlice\thi\n09:05\tAlice已收回訊息\n\
+             09:05\tBob left the chat\n09:06\tAlice\t我已收回訊息\n"
+        );
     }
 
     /// A look at rows of 50 units each, the first at `top`.
@@ -2874,12 +2945,12 @@ mod tests {
         let lines = to_lines(entries, day, day.unwrap(), "Alice");
         assert_eq!(lines.len(), 3);
         assert_eq!(
-            (lines[0].time.as_str(), lines[0].sender.as_deref()),
-            ("09:05", Some("Alice"))
+            (lines[0].time.as_deref(), lines[0].sender.as_deref()),
+            (Some("09:05"), Some("Alice"))
         );
         assert_eq!(
-            (lines[1].time.as_str(), lines[1].sender.as_deref()),
-            ("09:05", None)
+            (lines[1].time.as_deref(), lines[1].sender.as_deref()),
+            (None, None)
         );
         assert_eq!(lines[2].sender.as_deref(), Some(""));
     }
@@ -2961,7 +3032,7 @@ mod tests {
                 use chrono::Datelike;
                 (
                     l.date.day(),
-                    l.time.as_str(),
+                    l.time.as_deref().unwrap_or("none"),
                     l.sender.as_deref(),
                     l.text.as_str(),
                 )
@@ -2976,9 +3047,9 @@ mod tests {
                 (1, "11:30", Some("Bob"), "three"),
                 (1, "11:30", Some(""), "four"),
                 (1, "11:30", Some("Bob"), "five"),
-                (2, "00:00", None, unread),
+                (2, "none", None, unread),
                 (3, "08:30", Some(""), "seven"),
-                (4, "00:00", None, unread),
+                (4, "none", None, unread),
             ]
         );
     }

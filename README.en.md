@@ -553,8 +553,7 @@ What differs from Android:
   an advertisement lies over its top.
 * How far a notch of the wheel moves LINE's list is not fixed, so every turn is measured
   on pictures.
-* A notice (somebody joined) shows no time on the screen: it is written with the time of
-  the message after it.
+* A notice (somebody joined) shows no time on the screen: see [Limits](#limits).
 * A light theme and other scalings were not measured.
 
 #### Letting aletsch give a chat a plain background on Windows (`--plain-background`, off by default; experimental)
@@ -690,6 +689,13 @@ long chat to take long; `--since` and `--minutes` cut it into parts.
   files) is written as LINE names it there: `[照片]`, `[貼圖]` on Android, LINE's own
   description on a computer.
 * Times are written as LINE shows them on the device, so in the device's time zone.
+* A notice (somebody joined, left, unsent a message) shows no time, so its line in the JSON
+  has no `time`. The TXT follows LINE's own export, where every line has one: there it stands
+  at the time of the message before it on that day (`00:00` if there is none), which is
+  **not the notice's real time**. A message you unsent yourself is left out of the TXT, as
+  LINE's export does. Checked against two chats exported by LINE for Android in Chinese,
+  which hold only notices of joining and unsending; leaving, a new name and other languages
+  were not checked.
 * What the text recognition misreads lowers `seen` for a message that is in fact right; the
   number says where to look, not what is wrong.
 * Not every message gets a `seen`: only those that stood whole on the screen when a picture was

@@ -190,7 +190,8 @@ impl Check {
     /// Write into each line how much of it the picture showed.
     pub fn mark(&self, lines: &mut [Line]) {
         for line in lines {
-            if let Some((told, found)) = self.rows.get(&(line.time.clone(), line.text.clone()))
+            if let Some(time) = &line.time
+                && let Some((told, found)) = self.rows.get(&(time.clone(), line.text.clone()))
                 && *told > 0
             {
                 line.seen = Some((found * 100 / told).min(100) as u8);

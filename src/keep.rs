@@ -611,7 +611,7 @@ pub fn as_page(transcript: &Transcript, own_name: &str, chinese: bool) -> String
         out.push_str(&format!(
             "<div class=\"m{}\"><span class=\"t\">{}</span><span class=\"b\">",
             if sender.is_none() { " n" } else { "" },
-            escaped(&line.time)
+            escaped(line.time.as_deref().unwrap_or_default())
         ));
         if let Some(sender) = sender {
             out.push_str(&format!("<span class=\"s\">{}</span>", escaped(sender)));
@@ -727,7 +727,7 @@ mod tests {
     fn line(text: &str) -> Line {
         Line {
             date: chrono::NaiveDate::from_ymd_opt(2026, 3, 1).unwrap(),
-            time: "09:00".to_string(),
+            time: Some("09:00".to_string()),
             sender: Some(String::new()),
             text: text.to_string(),
             seen: None,

@@ -1,5 +1,5 @@
 {
-  "format": "aletsch-transcript/1",
+  "format": "aletsch-transcript/2",
   "source": "line-android",
   "title": "週末爬山小隊",
   "reached_start": false,
@@ -48,7 +48,6 @@
     },
     {
       "date": "2026-03-14",
-      "time": "06:58",
       "text": "小安已收回訊息"
     },
     {

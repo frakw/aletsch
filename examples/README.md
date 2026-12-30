@@ -12,7 +12,8 @@ The chat here is **made up**. The two files are the pair one run writes. An Engl
 LINE 自己「匯出聊天」的格式：第一行是標題，每一天前面有一行日期，每則訊息是「時間、Tab、傳送者、Tab、文字」。
 
 * 自己的訊息寫在 `--me` 給的名字底下（預設「我」）。
-* 沒有傳送者的那一行（`06:58		小安已收回訊息`）是通知；通知在畫面上沒有時間，寫的是它前一則訊息的時間。
+* 沒有傳送者的那一行（`06:58	小安已收回訊息`）是通知（有人加入、離開、收回訊息），和 LINE 匯出的寫法一樣：時間、一個 Tab、文字。**時間不一樣**：LINE 匯出的是通知真正的時間，但畫面上沒有顯示，所以這裡寫的是同一天前一則訊息的時間；當天前面還沒有訊息時寫 `00:00`。要分辨請看 JSON，那裡的通知沒有 `time`。
+* 你自己收回的訊息（「您已收回訊息」）不寫進 TXT，LINE 匯出的也沒有；JSON 裡有。
 * 一則訊息有好幾行時，第二行起前面是兩個 Tab。
 * `[貼圖]`、`[照片]` 是 LINE 在那個位置寫的字；圖片本身不會存。
 
@@ -22,19 +23,21 @@ TXT 裡**看不出**這份紀錄完不完整，那要看 JSON。
 
 | 欄位 | 意思 |
 |---|---|
-| `format` | 格式的名稱與版本，目前是 `aletsch-transcript/1` |
+| `format` | 格式的名稱與版本，目前是 `aletsch-transcript/2` |
 | `source` | 從哪一種 LINE 讀的：`line-windows`、`line-mac`、`line-android`、`line-android-app` |
 | `title` | 聊天的名稱 |
 | `reached_start` | 有沒有讀到 LINE 給的最前面。範例裡是 `false`：這份只是聊天後面的一段 |
 | `gaps` | 有幾處前後兩個畫面接不上，那裡可能少了訊息。範例裡是 `1` |
 | `kind` | 聊天的種類（`friend`、`group`、`community`、`official`）。只有在 Windows 上加了 `--chat-kind` 才有，所以範例裡沒有 |
 | `lines` | 訊息，由舊到新 |
-| `lines[].date`、`time` | 日期與時間，照那台裝置上 LINE 顯示的 |
+| `lines[].date`、`time` | 日期與時間，照那台裝置上 LINE 顯示的。LINE 沒有顯示時間的那一行（通知，例如範例裡的「小安已收回訊息」）沒有 `time` |
 | `lines[].sender` | 傳送者。空字串 `""` 是你自己；通知沒有這個欄位 |
 | `lines[].text` | 文字。寫的永遠是畫面樹的字（只看截圖的讀法則是辨識出來的字） |
 | `lines[].seen` | 0 到 100：畫面樹說的這則訊息的字，有百分之幾在截圖裡也照順序看到了 |
 | `screens`、`lines[].screens` | 加了 `--keep-screens` 才有（範例裡沒有）：存畫面的資料夾名稱，以及看得到這則訊息的圖片檔名 |
 | `lines[].cut` | 只有 `true` 或沒有這一欄。`true`：LINE 在畫面上只顯示了這則訊息的開頭，`text` 也只到那裡（只看截圖的讀法才會有；範例裡沒有） |
+
+**和 `/1` 不同的地方**：`/1` 給沒有顯示時間的那一行寫前一則訊息的時間，`/2` 不寫 `time`。讀取的程式要能接受沒有這一欄。
 
 ### `seen` 怎麼看
 
@@ -51,25 +54,27 @@ TXT 裡**看不出**這份紀錄完不完整，那要看 JSON。
 
 ## In English
 
-**TXT** is the format LINE's own "export chat" writes: a title line, a line with the date before each day, and each message as time, tab, sender, tab, text. Your own messages stand under the name given with `--me` (default `我`). A line with no sender is a notice (somebody joined, a message was unsent); it has no time on the screen and takes the time of the message before it. Further lines of one message begin with two tabs. `[貼圖]` (sticker) and `[照片]` (photo) are the words LINE writes in that place; the pictures themselves are not saved. The TXT does not show whether the transcript is complete; the JSON does.
+**TXT** is the format LINE's own "export chat" writes: a title line, a line with the date before each day, and each message as time, tab, sender, tab, text. Your own messages stand under the name given with `--me` (default `我`). A line with no sender is a notice (somebody joined, left, unsent a message), written as LINE's export writes it: time, tab, text. **Its time is not LINE's:** LINE exports the notice's real time but does not show it on the screen, so here it stands at the time of the message before it on that day, or at `00:00` if there is none; the JSON tells the two apart, since a notice has no `time` there. A message you unsent yourself is left out, as in LINE's export; the JSON has it. Further lines of one message begin with two tabs. `[貼圖]` (sticker) and `[照片]` (photo) are the words LINE writes in that place; the pictures themselves are not saved. The TXT does not show whether the transcript is complete; the JSON does.
 
 **JSON**
 
 | Field | Meaning |
 |---|---|
-| `format` | name and version of the format, `aletsch-transcript/1` |
+| `format` | name and version of the format, `aletsch-transcript/2` |
 | `source` | which LINE it was read from: `line-windows`, `line-mac`, `line-android`, `line-android-app` |
 | `title` | the chat's title |
 | `reached_start` | whether the beginning of what LINE holds was reached. `false` in the example: it is only the later part of the chat |
 | `gaps` | how often two screens could not be joined; messages may be missing there. `1` in the example |
 | `kind` | `friend`, `group`, `community` or `official`; only with `--chat-kind` on Windows, so absent here |
 | `lines` | the messages, oldest first |
-| `lines[].date`, `time` | as LINE shows them on that device |
+| `lines[].date`, `time` | as LINE shows them on that device. A line LINE shows no time with (a notice, such as the unsent message in the example) has no `time` |
 | `lines[].sender` | the sender; `""` is you; a notice has no such field |
 | `lines[].text` | the text: always what the app told of its screen (with `--source picture`, what was recognised) |
 | `lines[].seen` | 0 to 100: of the characters the app told for this message, how many the picture showed too, in the same order |
 | `screens`, `lines[].screens` | only with `--keep-screens` (absent here): the folder of the kept screens, and the pictures this message is seen in |
 | `lines[].cut` | `true` or absent. `true`: LINE showed only the beginning of this message on the screen, and `text` ends there too (only with `--source picture`; none in the example) |
+
+**What changed from `/1`.** `/1` gave a line without a time the time of the message before it; `/2` leaves `time` out. A program that reads the file has to bear that.
 
 **Reading `seen`.** `100`: every character was also seen in the picture. `70` (the message with the address): three in ten were not seen in the picture, which mostly means the recognition read it badly (addresses, emoji, very short messages). Nothing is missing from the file: the text written is still all of what the app told. The number says where to look. No `seen` (the sticker, the photo, the notice): that message was not checked, because it is not text, never stood whole in a picture, `--ocr off` was given, or the run read pictures alone.
 
