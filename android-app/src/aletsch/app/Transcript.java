@@ -266,7 +266,8 @@ final class Transcript {
     /** Whether a line without a sender is the one LINE leaves where one unsent a message oneself. */
     private static boolean saysOwnUnsent(String notice) {
         String said = notice.trim();
-        return said.startsWith("您已收回訊息") || said.startsWith("你已收回訊息") || said.startsWith("You unsent a message");
+        return said.startsWith("您已收回訊息") || said.startsWith("你已收回訊息") || said.startsWith("You unsent a message")
+                || said.startsWith("メッセージの送信を取り消しました") || said.startsWith("คุณยกเลิกข้อความ");
     }
 
     /** The title as a name for a file. */

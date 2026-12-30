@@ -2714,9 +2714,16 @@ pub fn as_export(transcript: &Transcript, own_name: &str) -> String {
 
 /// Whether a line without a sender is the one LINE leaves where one unsent a message oneself.
 fn says_own_unsent(notice: &str) -> bool {
-    ["您已收回訊息", "你已收回訊息", "You unsent a message"]
-        .iter()
-        .any(|own| notice.trim_start().starts_with(own))
+    // (Japanese and Thai as they follow from what LINE says of somebody else, which has the
+    // name in front.)
+    const OWN: [&str; 5] = [
+        "您已收回訊息",
+        "你已收回訊息",
+        "You unsent a message",
+        "メッセージの送信を取り消しました",
+        "คุณยกเลิกข้อความ",
+    ];
+    OWN.iter().any(|own| notice.trim_start().starts_with(own))
 }
 
 #[cfg(test)]
@@ -2823,6 +2830,26 @@ mod tests {
         let json = serde_json::to_value(&transcript).unwrap();
         assert_eq!(json["lines"][0]["cut"], true);
         assert!(json["lines"][1].get("cut").is_none());
+    }
+
+    #[test]
+    fn ones_own_unsent_message_is_told_from_another_ones_in_every_language() {
+        for own in [
+            "您已收回訊息",
+            "You unsent a message.",
+            "メッセージの送信を取り消しました",
+            "คุณยกเลิกข้อความ",
+        ] {
+            assert!(says_own_unsent(own), "{own}");
+        }
+        for other in [
+            "Alice已收回訊息",
+            "Alice unsent a message.",
+            "Aliceがメッセージの送信を取り消しました",
+            "Alice ยกเลิกข้อความ",
+        ] {
+            assert!(!says_own_unsent(other), "{other}");
+        }
     }
 
     #[test]
