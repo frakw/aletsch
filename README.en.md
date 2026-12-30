@@ -461,9 +461,10 @@ and is not solved:
   131 dots more), so that two looks shared too little to be joined. Once, six moves back
   did not find what was read already, and a stretch already read was written a second
   time, under the wrong day, with gaps told. **Since fixed** (shown by reading the looks
-  kept from that run again, not yet by another run on LINE): what every look showed is
-  kept, and a look that the one before does not place is placed by an earlier one; on the
-  same looks the lines too many went from 26 to 2. Messages that come in while a chat is
+  kept from that run again, not yet by another run on LINE): what the last twelve looks
+  showed is kept, and a look that the one before does not place is placed by an earlier
+  one (not where the same thing stands several times and they lie over each other in
+  several ways); on the same looks the lines too many went from 26 to 2. Messages that come in while a chat is
   read: where the look that shows them also shows messages read already, they stand at
   the newest end; where a look shows nothing known, a phone tells that the list is at its
   newest end (it will not go further that way and the button to the newest message is not
