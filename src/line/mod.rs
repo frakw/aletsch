@@ -237,6 +237,8 @@ struct Placed {
     entry: Entry,
     /// Which stretch of the chat it was seen in: see [`Strip::stretch`].
     stretch: usize,
+    /// Tells it from all others, wherever it is put.
+    id: usize,
 }
 
 impl Placed {
@@ -353,6 +355,10 @@ struct Strip {
     /// Added to a row's place on screen to get its place in the chat.
     offset: f64,
     last: Vec<Seen>,
+    /// For each row of the last look the [`Placed::id`] of the row it is.
+    last_ids: Vec<usize>,
+    /// How many ids were given out.
+    ids: usize,
     /// Whether a look was taken in yet.
     begun: bool,
     /// Whether how far the list moved before the look to come is known from the device.
@@ -387,6 +393,45 @@ struct Strip {
 }
 
 const SAME_PLACE: f64 = 3.0;
+
+/// How far a row may be from where it should be when one near it went away, came in or
+/// changed its height. (On LINE for Android 136 were seen: a sign that went.)
+const SHIFT: f64 = 200.0;
+
+/// Whether `part` is an end of the message `whole` shows as a whole, by what the two show.
+fn part_of(whole: &Entry, part: &Entry) -> bool {
+    let (Entry::Item(Item::Message { sender, text, time }), Entry::Piece { upper, piece }) =
+        (whole, part)
+    else {
+        return false;
+    };
+    piece.said.as_ref().is_none_or(|said| said == text)
+        && if *upper {
+            piece.sender == *sender
+        } else {
+            piece.time.is_none_or(|shown| shown == *time)
+        }
+}
+
+/// How far a row went between two looks, if `old` and `new` may be the same one.
+fn way(old: &Seen, new: &Seen) -> Option<f64> {
+    let end = |whole: &Seen, part: &Seen| match part.entry {
+        Entry::Piece { upper: true, .. } => whole.top,
+        _ => whole.top + whole.height,
+    };
+    match (&old.entry, &new.entry) {
+        (Entry::Piece { upper: a, .. }, Entry::Piece { upper: b, .. }) => {
+            (a == b && old.text == new.text).then(|| new.anchor() - old.anchor())
+        }
+        (_, Entry::Piece { .. }) => {
+            part_of(&old.entry, &new.entry).then(|| new.anchor() - end(old, new))
+        }
+        (Entry::Piece { .. }, _) => {
+            part_of(&new.entry, &old.entry).then(|| end(new, old) - old.anchor())
+        }
+        _ => (old.text == new.text).then(|| new.top - old.top),
+    }
+}
 
 /// Whether two rows, each from its upper to its lower edge, take the same room: more than
 /// half of the lower one of them.
@@ -447,6 +492,11 @@ impl Strip {
                     best = Some(moved);
                 }
             }
+        }
+        // Where the device told how far the list went, a distance far from that is the one of
+        // two rows that only read alike.
+        if self.sure && !self.read {
+            best = best.filter(|best| (best - expected).abs() <= expected.abs() * 0.2 + SHIFT);
         }
         let other = best.is_some_and(|best| all.iter().any(|one| (one - best).abs() > SAME_PLACE));
         (best, other)
@@ -622,14 +672,129 @@ impl Strip {
         let among = || {
             if self.sure { None } else { self.among(now) }
         };
-        self.movement(now, expected).or_else(among).or_else(|| {
-            // In the middle of a message higher than the list no row is in view as a whole,
-            // and nothing can be found again: the list then went as far as the finger did.
-            // And where the device itself tells how far the list went, its word holds
-            // whether rows are found again or not: rows read from a picture may read
-            // differently each time.
-            (self.sure || !whole(now) || !whole(&self.last)).then_some(expected)
-        })
+        let agreed = || {
+            if self.read {
+                None
+            } else {
+                self.agreed(now, expected)
+            }
+        };
+        self.movement(now, expected)
+            .or_else(agreed)
+            .or_else(among)
+            .or_else(|| {
+                // In the middle of a message higher than the list no row is in view as a whole,
+                // and nothing can be found again: the list then went as far as the finger did.
+                // And where the device itself tells how far the list went, its word holds
+                // whether rows are found again or not: rows read from a picture may read
+                // differently each time.
+                (self.sure || !whole(now) || !whole(&self.last)).then_some(expected)
+            })
+    }
+
+    /// How far the list went by the rows alone, where no distance fits all of them: a row
+    /// went away or came between the looks, or changed its height when its picture came, and
+    /// the rows over it and under it went differently far. Rows that read alike are left out.
+    /// Two rows at least must say the same, or the device something near it.
+    fn agreed(&self, now: &[Seen], expected: f64) -> Option<f64> {
+        let once = |rows: &[Seen], row: &Seen| {
+            row.whole() && rows.iter().filter(|other| other.text == row.text).count() == 1
+        };
+        let ways: Vec<f64> = now
+            .iter()
+            .filter(|new| once(now, new))
+            .filter_map(|new| {
+                let old = self.last.iter().find(|old| old.text == new.text)?;
+                once(&self.last, old).then_some(new.top - old.top)
+            })
+            .filter(|way| (way - expected).abs() <= SHIFT)
+            .collect();
+        ways.iter()
+            .copied()
+            .find(|way| {
+                ways.iter()
+                    .filter(|other| (*other - way).abs() < SAME_PLACE)
+                    .count()
+                    >= 2
+            })
+            .or_else(|| ways.first().copied().filter(|_| self.sure))
+    }
+
+    /// Where rows of the two looks went differently far: finds the rows of the last look
+    /// again in this one, each at most once and in their order, and moves the places of what
+    /// is known so that they are true for this look. Gives how far the look as a whole is to
+    /// be put, or nothing if no row is found again.
+    fn settle(&mut self, now: &[Seen], moved: f64, expected: f64) -> Option<f64> {
+        if self.last_ids.len() != self.last.len() {
+            return None;
+        }
+        let told = if self.sure { expected } else { moved };
+        // What it is worth to take the two for the same row: nothing if they cannot be. Rows
+        // over the place that changed went `moved`, those under it as far as the device told.
+        // Two rows that read alike stand at least the height of one apart.
+        let worth = |old: &Seen, new: &Seen| -> f64 {
+            let Some(way) = way(old, new) else { return 0.0 };
+            let off = (way - moved).abs().min((way - told).abs());
+            let most = if old.whole() && new.whole() {
+                SHIFT.min(old.height.min(new.height) * 0.95)
+            } else {
+                SHIFT
+            };
+            if off < most {
+                1.0 - off / 100_000.0
+            } else {
+                0.0
+            }
+        };
+        // The most pairs, and of as many those that went most nearly as far as they should.
+        let (n, m) = (self.last.len(), now.len());
+        let mut best = vec![vec![0.0f64; m + 1]; n + 1];
+        for i in (0..n).rev() {
+            for j in (0..m).rev() {
+                best[i][j] = best[i + 1][j].max(best[i][j + 1]);
+                let worth = worth(&self.last[i], &now[j]);
+                if worth > 0.0 {
+                    best[i][j] = best[i][j].max(worth + best[i + 1][j + 1]);
+                }
+            }
+        }
+        // Where each row found again was put, and how far it went.
+        let mut pairs: Vec<(f64, f64)> = Vec::new();
+        let (mut i, mut j) = (0, 0);
+        while i < n && j < m {
+            let worth = worth(&self.last[i], &now[j]);
+            if worth > 0.0 && best[i][j] == worth + best[i + 1][j + 1] {
+                let known = self.rows.iter().find(|row| row.id == self.last_ids[i]);
+                if let (Some(known), Some(way)) = (known, way(&self.last[i], &now[j])) {
+                    pairs.push((known.at, way));
+                }
+                i += 1;
+                j += 1;
+            } else if best[i][j] == best[i + 1][j] {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+        // Most of the chat lies beyond the end the list came from: that stays where it is,
+        // and the few rows on the other side of the change are moved to agree with it.
+        let by = if expected >= 0.0 {
+            pairs.last()?.1
+        } else {
+            pairs.first()?.1
+        };
+        pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for row in &mut self.rows {
+            if row.stretch == self.stretch {
+                let near = pairs
+                    .iter()
+                    .rev()
+                    .find(|(at, _)| *at <= row.at + 0.01)
+                    .unwrap_or(&pairs[0]);
+                row.at += near.1 - by;
+            }
+        }
+        Some(by)
     }
 
     /// Take in one look. `expected` is how far the list was asked to move since the last one.
@@ -640,7 +805,17 @@ impl Strip {
         } else {
             (None, false)
         };
-        let moved = self.joins(&now, expected);
+        let mut moved = self.joins(&now, expected);
+        let mut settled = false;
+        if self.begun
+            && !self.read
+            && found.is_none()
+            && let Some(by) = moved
+            && let Some(by) = self.settle(&now, by, expected)
+        {
+            moved = Some(by);
+            settled = true;
+        }
         // Read from pictures, with nothing but rows that read alike to tell how far the
         // list went, and those allowing more than one distance: the one taken is a guess,
         // and rows may be missing or twice there.
@@ -651,7 +826,7 @@ impl Strip {
         // Where the way the list went was only taken from the finger, the place may be off by
         // a little, and rows known already would be taken for new ones. They are looked for
         // near where they should be, and the place is set right by them.
-        let guessed = moved.is_some() && found.is_none();
+        let guessed = moved.is_some() && found.is_none() && !settled;
         match moved {
             Some(moved) => {
                 self.offset -= moved;
@@ -667,6 +842,7 @@ impl Strip {
                 self.gaps += 1;
                 if now.is_empty() {
                     self.last = now;
+                    self.last_ids.clear();
                     return (None, 0);
                 }
                 self.stretches += 1;
@@ -732,6 +908,7 @@ impl Strip {
         }
         self.last_offset = self.offset;
         let mut gained = 0;
+        let mut ids = Vec::with_capacity(now.len());
         for row in &now {
             // A lower part is put just above its lower end: after everything above the row
             // and before everything below it, wherever the row begins. Not so near the end
@@ -749,7 +926,9 @@ impl Strip {
                 height: row.height,
                 entry: row.entry.clone(),
                 stretch: self.stretch,
+                id: self.ids,
             };
+            self.ids += 1;
             // Of the rows known in its room, the one it names (if any): the day that
             // floats under the top of a list that has just moved may have been read where
             // it lay over the same message.
@@ -757,31 +936,49 @@ impl Strip {
                 .rows
                 .iter()
                 .position(|known| known.is_at(at, room) && placed.names(known))
+                .or_else(|| {
+                    self.rows.iter().position(|known| {
+                        !self.read && known.is_at(at, room) && known.entry == row.entry
+                    })
+                })
                 .or_else(|| self.rows.iter().position(|known| known.is_at(at, room)));
             match known {
                 None => {
+                    ids.push(placed.id);
                     self.rows.push(placed);
                     gained += 1;
                 }
-                // The whole row is worth more than a part of it seen before.
-                Some(known) if row.whole() && !self.rows[known].whole() => {
-                    self.rows[known] = placed;
+                Some(known) => {
+                    let id = self.rows[known].id;
+                    let was = &self.rows[known];
+                    // The whole row is worth more than a part of it seen before.
+                    let better = row.whole() && !was.whole()
+                        // And a message with its time more than the same without.
+                        || matches!(was.entry, Entry::Item(Item::Untimed { .. }))
+                            && matches!(row.entry, Entry::Item(Item::Message { .. }))
+                        // And one seen with the name over it more than its lower end alone,
+                        // which a look before gave without: the same message, by its time
+                        // and words.
+                        || placed.names(was)
+                        // And how high a row is now more than how high it was.
+                        || !self.read && row.whole() && was.entry == row.entry;
+                    if better {
+                        ids.push(id);
+                        self.rows[known] = Placed { id, ..placed };
+                    } else if !self.read && row.whole() && was.whole() && was.entry != row.entry {
+                        // What an app tells of a row is what it says: another row stands
+                        // there, one that has gone since, or a look was put a little wrong.
+                        // Whichever it is, this row is one more and is not left out for it.
+                        ids.push(placed.id);
+                        self.rows.push(placed);
+                        gained += 1;
+                    } else {
+                        ids.push(id);
+                    }
                 }
-                // And a message with its time more than the same without.
-                Some(known)
-                    if matches!(self.rows[known].entry, Entry::Item(Item::Untimed { .. }))
-                        && matches!(row.entry, Entry::Item(Item::Message { .. })) =>
-                {
-                    self.rows[known] = placed;
-                }
-                // And one seen with the name over it more than its lower end alone, which
-                // a look before gave without: the same message, by its time and words.
-                Some(known) if placed.names(&self.rows[known]) => {
-                    self.rows[known] = placed;
-                }
-                Some(_) => {}
             }
         }
+        self.last_ids = ids;
         self.last = now;
         (moved, gained)
     }
@@ -794,22 +991,35 @@ impl Strip {
     }
 
     /// As [`Strip::oldest_first`], and where in the chat each of them is, from its upper to
-    /// its lower edge.
-    fn oldest_first_placed(mut self) -> (Vec<Entry>, Vec<(f64, f64)>) {
+    /// its lower edge. Last, how many parts of messages an app told could not be kept,
+    /// their other end not seen, that no whole row explains: something is missing there.
+    fn oldest_first_placed(mut self) -> (Vec<Entry>, Vec<(f64, f64)>, usize) {
         self.rows.sort_by(|a, b| a.at.total_cmp(&b.at));
         // Where rows were seen as a whole: a part that lies in one of them is that row again.
         // A part that begins where a whole row ends is the row after it.
-        let whole: Vec<(f64, f64)> = self
+        // What an app tells of the two has to agree as well: the place alone would lose a
+        // message where a look was put a little wrong.
+        let read = self.read;
+        let whole: Vec<(f64, f64, Entry)> = self
             .rows
             .iter()
             .filter(|row| row.whole())
-            .map(|row| (row.at, row.at + row.height))
+            .map(|row| (row.at, row.at + row.height, row.entry.clone()))
             .collect();
-        let inside = |at: f64| {
-            whole
-                .iter()
-                .any(|(top, bottom)| at > top - SAME_PLACE && at < bottom - SAME_PLACE)
+        let near = |a: f64, b: f64, height: f64| (a - b).abs() < SHIFT.min(height * 0.95);
+        let inside = |part: &Placed| {
+            whole.iter().any(|(top, bottom, entry)| {
+                if read {
+                    return part.at > top - SAME_PLACE && part.at < bottom - SAME_PLACE;
+                }
+                let end = match part.entry {
+                    Entry::Piece { upper: true, .. } => *top,
+                    _ => bottom - 2.0 * SAME_PLACE,
+                };
+                near(part.at, end, bottom - top) && part_of(entry, &part.entry)
+            })
         };
+        let mut loose = 0;
         let mut entries = Vec::new();
         let mut rooms: Vec<(f64, f64)> = Vec::new();
         let mut upper: Option<(phone::Piece, f64)> = None;
@@ -817,14 +1027,18 @@ impl Strip {
         let mut pieced: Vec<usize> = Vec::new();
         for row in self.rows {
             match row.entry {
-                Entry::Piece { .. } if inside(row.at) => {}
-                Entry::Piece { upper: true, piece } => upper = Some((piece, row.at)),
+                Entry::Piece { .. } if inside(&row) => {}
+                Entry::Piece { upper: true, piece } => {
+                    loose += usize::from(upper.is_some());
+                    upper = Some((piece, row.at));
+                }
                 Entry::Piece {
                     upper: false,
                     piece,
                 } => {
                     // The part right above is the other end of the same message, unless the
                     // two show different words: then they are parts of two messages.
+                    let had = upper.is_some();
                     let above =
                         upper
                             .take()
@@ -832,8 +1046,10 @@ impl Strip {
                                 (Some(above), Some(below)) => above == below,
                                 _ => true,
                             });
+                    loose += usize::from(had && above.is_none());
                     // Without its time a message cannot be kept; the lower part has it.
                     let Some(time) = piece.time else {
+                        loose += 1;
                         continue;
                     };
                     // (A lower part is placed by its lower end: see `Strip::add`.)
@@ -851,17 +1067,34 @@ impl Strip {
                     entries.push(Entry::Item(Item::Message { sender, text, time }));
                 }
                 entry => {
-                    upper = None;
+                    loose += usize::from(upper.take().is_some());
                     rooms.push((row.at, row.at + row.height));
                     entries.push(entry);
                 }
             }
         }
+        loose += usize::from(upper.is_some());
         // A part put a little off its place may be of a row that was seen whole as well:
-        // that message is there already, right next to it, and with the right time.
-        let words = |entry: &Entry| match entry {
-            Entry::Item(Item::Message { text, .. }) => Some(text.clone()),
-            _ => None,
+        // that message is there already, right next to it. It has to be that very message:
+        // people say the same thing twice, and photos all read alike.
+        let same = |whole: usize, part: usize| {
+            let (
+                Entry::Item(Item::Message { sender, text, time }),
+                Entry::Item(Item::Message {
+                    sender: part_sender,
+                    text: part_text,
+                    time: part_time,
+                }),
+            ) = (&entries[whole], &entries[part])
+            else {
+                return false;
+            };
+            let (top, bottom) = rooms[whole];
+            text == part_text
+                && (read
+                    || time == part_time
+                        && (*part_sender == Sender::Unnamed || part_sender == sender)
+                        && near(rooms[part].1, bottom, bottom - top))
         };
         let twice: Vec<usize> = pieced
             .iter()
@@ -869,11 +1102,7 @@ impl Strip {
             .filter(|&at| {
                 let from = at.saturating_sub(3);
                 let to = (at + 4).min(entries.len());
-                (from..to).any(|other| {
-                    other != at
-                        && !pieced.contains(&other)
-                        && words(&entries[other]) == words(&entries[at])
-                })
+                (from..to).any(|other| other != at && !pieced.contains(&other) && same(other, at))
             })
             .collect();
         let mut at = 0;
@@ -886,7 +1115,7 @@ impl Strip {
             at += 1;
             !twice.contains(&(at - 1))
         });
-        (entries, rooms)
+        (entries, rooms, if read { 0 } else { loose })
     }
 }
 
@@ -1721,7 +1950,12 @@ impl<'a> Reader<'a> {
         let mut gaps = strip.gaps + self.screen.lost();
         let read = strip.rows.len();
         let shots = std::mem::take(&mut strip.shots);
-        let (entries, rooms) = strip.oldest_first_placed();
+        let (entries, rooms, loose) = strip.oldest_first_placed();
+        // A message of which only a part could be read is a place where the chat is not whole.
+        gaps += loose;
+        if trace && loose > 0 {
+            eprintln!("{loose} parts of messages could not be kept");
+        }
         // A chat begins with the divider of its first day. Where it was read to its
         // beginning and messages stand over the first divider that was seen (it may lie
         // under an announcement pinned over the list, in pictures), they have no day and
@@ -2026,6 +2260,7 @@ mod tests {
         strip.add(look(100.0, &["c", "d", "e"]), 0.0);
         strip.sure = true;
         strip.exact = true;
+        strip.read = true;
         // The list went down by 100, and this look passed "c" over between "b" and "d".
         let mut now = look(100.0, &["a", "b"]);
         now.extend(look(250.0, &["d"]));
@@ -2238,6 +2473,296 @@ mod tests {
             top,
             height,
             entry: Entry::Item(item),
+        }
+    }
+
+    fn said(sender: &str, text: &str, minute: u32) -> Entry {
+        Entry::Item(Item::Message {
+            sender: Sender::Named(sender.into()),
+            text: text.into(),
+            time: chrono::NaiveTime::from_hms_opt(9, minute, 0).unwrap(),
+        })
+    }
+
+    /// The row as a list shows it whose upper and lower edges are at 0 and `list`: cut off
+    /// by one of them, only that part of it, as an app tells it.
+    fn in_list(entry: &Entry, top: f64, height: f64, list: f64) -> Option<Seen> {
+        let (from, to) = (top.max(0.0), (top + height).min(list));
+        if to - from < 1.0 {
+            return None;
+        }
+        let (above, below) = (top < 0.0, top + height > list);
+        let entry = match entry {
+            Entry::Item(Item::Message { sender, text, time }) if above != below => Entry::Piece {
+                upper: below,
+                piece: phone::Piece {
+                    sender: if below {
+                        sender.clone()
+                    } else {
+                        Sender::Unnamed
+                    },
+                    said: Some(text.clone()),
+                    text: text.clone(),
+                    time: above.then_some(*time),
+                },
+            },
+            _ if above || below => return None,
+            entry => entry.clone(),
+        };
+        let text = match &entry {
+            Entry::Piece { piece, .. } => format!("part of {:?}", piece.text),
+            entry => format!("{entry:?}"),
+        };
+        Some(Seen {
+            text,
+            top: from,
+            height: to - from,
+            entry,
+        })
+    }
+
+    fn in_view(rows: &[(Entry, f64)], position: f64, list: f64) -> Vec<Seen> {
+        let mut top = -position;
+        rows.iter()
+            .filter_map(|(entry, height)| {
+                let seen = in_list(entry, top, *height, list);
+                top += height;
+                seen
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_message_told_in_parts_is_not_left_out_for_one_near_it_that_reads_the_same() {
+        // The same word by two people, and by one of them a minute later: one of the four
+        // was only ever seen in parts.
+        let part = |upper: bool, sender: Sender, time: Option<u32>, top: f64| Seen {
+            text: "part of \"ok\"".into(),
+            top,
+            height: 150.0,
+            entry: Entry::Piece {
+                upper,
+                piece: phone::Piece {
+                    sender,
+                    said: Some("ok".into()),
+                    text: "ok".into(),
+                    time: time.map(|minute| chrono::NaiveTime::from_hms_opt(9, minute, 0).unwrap()),
+                },
+            },
+        };
+        let whole = |entry: Entry, top: f64| Seen {
+            text: format!("{entry:?}"),
+            top,
+            height: 100.0,
+            entry,
+        };
+        let mut strip = Strip::default();
+        strip.add(
+            vec![
+                whole(said("a", "ok", 1), 100.0),
+                part(true, Sender::Named("b".into()), None, 200.0),
+                part(false, Sender::Unnamed, Some(1), 350.0),
+                whole(said("a", "ok", 2), 500.0),
+            ],
+            0.0,
+        );
+        assert_eq!(
+            strip.oldest_first(),
+            [said("a", "ok", 1), said("b", "ok", 1), said("a", "ok", 2)]
+        );
+    }
+
+    #[test]
+    fn a_row_in_the_place_of_one_that_went_is_not_left_out() {
+        // The sign over the list went as older rows came in, and the device counts its
+        // height as way: "c" stands where the sign was.
+        let mut strip = Strip::default();
+        strip.add(look(100.0, &["sign", "d", "e", "f"]), 0.0);
+        strip.sure = true;
+        let (moved, gained) = strip.add(look(100.0, &["b", "c", "d", "e"]), 150.0);
+        assert_eq!((moved, gained), (Some(50.0), 2));
+        let mut read = texts(strip);
+        read.retain(|row| row != "sign");
+        assert_eq!(read, ["b", "c", "d", "e", "f"]);
+    }
+
+    #[test]
+    fn rows_are_known_again_where_one_grew_or_came_in_between_them() {
+        let mut strip = Strip::default();
+        strip.add(look(100.0, &["d", "e", "f", "g"]), 0.0);
+        strip.sure = true;
+        let mut grown = look(100.0, &["b", "c", "d", "e", "f"]);
+        grown[3].height += 40.0;
+        grown[4].top += 40.0;
+        assert_eq!(strip.add(grown, 140.0).1, 2);
+        assert_eq!(texts(strip), ["b", "c", "d", "e", "f", "g"]);
+
+        let mut strip = Strip::default();
+        strip.add(look(400.0, &["c", "d", "e", "f"]), 0.0);
+        strip.sure = true;
+        let mut parted = look(300.0, &["a", "b", "x", "y", "c", "d"]);
+        parted.extend(look(736.0, &["e", "f"]));
+        assert_eq!(strip.add(parted, 236.0).1, 4);
+        assert_eq!(texts(strip), ["a", "b", "x", "y", "c", "d", "e", "f"]);
+    }
+
+    #[test]
+    fn a_part_of_a_message_that_cannot_be_kept_is_counted() {
+        let mut strip = Strip::default();
+        let mut now = vec![part(100.0, 250.0, true, "long")];
+        now.extend(look(350.0, &["end"]));
+        strip.add(now, 0.0);
+        let (entries, _, loose) = strip.oldest_first_placed();
+        assert_eq!((entries.len(), loose), (1, 1));
+    }
+
+    /// Reads made-up chats off a list that does what LINE's was seen to do: rows change their
+    /// height while others come into view, the way the device tells is off by a sign that
+    /// went or by a few points, and people say the same thing twice within a minute. Gives
+    /// how many messages there were, how many were lost, how many were too many, and how many
+    /// were lost in chats said to be whole.
+    fn lively(chats: u64, tells: bool, cuts: bool) -> (usize, usize, usize, usize) {
+        const LIST: f64 = 1800.0;
+        let mut sums = (0, 0, 0, 0);
+        for chat in 1..=chats {
+            let mut state = chat.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut random = move |below: u64| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 11) % below
+            };
+            let mut rows: Vec<(Entry, f64)> = Vec::new();
+            let (mut minute, mut last) = (0, String::new());
+            for at in 0..200 {
+                let again = at > 0 && random(8) == 0;
+                minute += if again { 0 } else { random(2) as u32 };
+                let (text, height) = match random(10) {
+                    0..6 if again => (last.clone(), 120.0 + random(300) as f64),
+                    0..6 => (format!("message {at}"), 120.0 + random(300) as f64),
+                    6..9 => ("[photo]".to_string(), 600.0),
+                    _ => (format!("long {at}"), 2200.0 + random(900) as f64),
+                };
+                last.clone_from(&text);
+                let sender = format!("sender {}", random(3));
+                let time = chrono::NaiveTime::from_hms_opt(minute / 60, minute % 60, 0);
+                rows.push((
+                    Entry::Item(Item::Message {
+                        sender: Sender::Named(sender),
+                        text,
+                        time: time.unwrap(),
+                    }),
+                    height,
+                ));
+            }
+            let mut wanted: Vec<Entry> = rows.iter().map(|row| row.0.clone()).collect();
+            let mut position = rows.iter().map(|row| row.1).sum::<f64>() - LIST;
+            let mut strip = Strip::default();
+            let (full, mut step) = ((LIST * 0.5).round(), (LIST * 0.5).round());
+            let (mut asked, mut told, mut lost, mut still) = (0.0, 0.0, 0, 0);
+            while still < 4 {
+                let mut now = in_view(&rows, position, LIST);
+                if !cuts {
+                    // A list on a Mac tells every row in view as a whole.
+                    let mut top = -position;
+                    now.clear();
+                    for (entry, height) in &rows {
+                        if top + height > 0.0 && top < LIST {
+                            now.push(Seen {
+                                text: format!("{entry:?}"),
+                                top,
+                                height: *height,
+                                entry: entry.clone(),
+                            });
+                        }
+                        top += height;
+                    }
+                }
+                let expected = if tells { told } else { asked };
+                strip.sure = tells && strip.begun;
+                let go = if strip.joins(&now, expected).is_none() && lost < 6 {
+                    lost += 1;
+                    step = (step / 2.0).max(LIST * 0.15);
+                    asked = 0.0;
+                    -LIST * 0.3
+                } else {
+                    lost = 0;
+                    strip.add(now, expected);
+                    told = 0.0;
+                    step = (step * 1.5).min(full);
+                    asked = step;
+                    step
+                };
+                // The list goes a little less far than the finger, and not past its ends.
+                let total: f64 = rows.iter().map(|row| row.1).sum();
+                let to = position - (go * (0.9 + random(80) as f64 / 1000.0)).round();
+                let to = to.clamp(0.0, total - LIST);
+                let went = position - to;
+                position = to;
+                told += went;
+                still = if position == 0.0 { still + 1 } else { 0 };
+                if went == 0.0 {
+                    continue;
+                }
+                if random(25) == 0 {
+                    told += 136.0;
+                }
+                if random(4) == 0 {
+                    told += random(13) as f64 - 6.0;
+                }
+                if random(7) == 0 {
+                    let mut top = -position;
+                    let shown: Vec<usize> = (0..rows.len())
+                        .filter(|at| {
+                            let from = top;
+                            top += rows[*at].1;
+                            top > 0.0 && from < LIST && rows[*at].1 < 1000.0
+                        })
+                        .collect();
+                    if !shown.is_empty() {
+                        let row = shown[random(shown.len() as u64) as usize];
+                        let by = [-35.0, -31.0, 35.0, 77.0, 134.0][random(5) as usize];
+                        rows[row].1 += by;
+                        if random(2) == 0 {
+                            position = (position + by).max(0.0);
+                        }
+                    }
+                }
+            }
+            let mut gaps = strip.gaps;
+            sums.0 += wanted.len();
+            let (entries, _, loose) = strip.oldest_first_placed();
+            gaps += loose;
+            for entry in entries {
+                match wanted.iter().position(|one| *one == entry) {
+                    Some(at) => {
+                        wanted.remove(at);
+                    }
+                    None => sums.2 += 1,
+                }
+            }
+            sums.1 += wanted.len();
+            sums.3 += if gaps == 0 { wanted.len() } else { 0 };
+        }
+        sums
+    }
+
+    #[test]
+    fn nothing_is_lost_in_silence_on_a_list_whose_rows_change() {
+        // An Android phone; one that does not tell how far the list went; a Mac.
+        for (tells, cuts) in [(true, true), (false, true), (false, false)] {
+            let (all, lost, twice, silent) = lively(150, tells, cuts);
+            // Without the device's word nothing tells photos that read alike, or two looks at
+            // the middle of a long message, apart: a known limit, held small.
+            let (most_silent, most_twice) = match (tells, cuts) {
+                (true, _) => (0, all / 100),
+                (false, true) => (all / 200, all / 25),
+                (false, false) => (all / 2000, all / 50),
+            };
+            let what = format!(
+                "told {tells}, cut {cuts}: {lost} lost, {silent} silent, {twice} twice of {all}"
+            );
+            assert!(silent <= most_silent && twice <= most_twice, "{what}");
         }
     }
 
