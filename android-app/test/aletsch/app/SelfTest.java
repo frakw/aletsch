@@ -234,6 +234,18 @@ public final class SelfTest {
         }
         check("handed on last", !whole.handed.reachedStart && handed.size() >= truth.size() - 18
                 && handed.equals(truth.subList(truth.size() - handed.size(), truth.size())), true);
+        check("the beginning", all.ended + " " + all.note(), "BEGINNING null");
+        check("a whole text has no note", all.export("我").split("\n", 3)[1], "");
+        check("handed on says it is not whole", whole.handed.export("我").split("\n", 3)[1].startsWith("不完整：只往回讀到 " + whole.handed.lines.get(0).date), true);
+        FakeChat many = new FakeChat(7, 200, true, false);
+        reader = new Reader(many, LocalDate.of(2026, 12, 27), 0);
+        reader.mostLines = 60;
+        Transcript some = reader.read();
+        check("so many lines and no more", some.ended + " " + (some.lines.size() >= 60 - 17 && some.lines.size() < 75), "LINES true");
+        check("the text says so", some.export("我").split("\n", 3)[1], "不完整：只往回讀到 " + some.lines.get(0).date
+                + "，更早的訊息不在這裡（已讀到一次能安全讀取的行數）。Incomplete: read back to " + some.lines.get(0).date
+                + ", nothing older is here (as many lines were read as are safe at one time).");
+        check("and the JSON", some.json().contains("\"ended\": \"lines\",\n  \"read_back_to\": \"" + some.lines.get(0).date + "\""), true);
         FakeChat breaks = new FakeChat(7, 200, true, false);
         breaks.breaksAt = whole.looks / 2;
         reader = new Reader(breaks, LocalDate.of(2026, 12, 27), 0);

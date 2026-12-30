@@ -73,6 +73,14 @@ final class Reader {
     long millisReading;
     /** The part of the list's height the list is moved by between two looks. */
     double stepPart = 0.65;
+    /**
+     * How many lines are read of LINE between two starts of it. LINE keeps what it has loaded,
+     * and at the limit Android sets its memory it ends: seen after some 7,000 lines, in a LINE
+     * from which chats had been read before.
+     */
+    static final int LINES_PER_START = 3000;
+    /** How many lines this run may read; 0 is no limit. */
+    int mostLines;
     /** How often what was read so far is handed on. */
     long millisBetweenSaves = 180000;
     /** What went wrong while the list was read; what was read until then is kept. */
@@ -244,6 +252,7 @@ final class Reader {
                 List<Strip.Seen> now = rows(false, bottom);
                 if (now == null) {
                     left = true;
+                    transcript.ended = Transcript.Ended.LEFT;
                     break;
                 }
                 bottom = false;
@@ -322,6 +331,7 @@ final class Reader {
                 }
                 if (still >= 5 || (still >= 3 && System.currentTimeMillis() - stillSince > 4000)) {
                     transcript.reachedStart = true;
+                    transcript.ended = Transcript.Ended.BEGINNING;
                     // The list stands at its beginning, so the row at its upper edge is whole.
                     // It may just be springing back: the look is laid where its rows say.
                     List<Strip.Seen> first = rows(true, false);
@@ -334,10 +344,20 @@ final class Reader {
                 }
                 barren = strip.gained == 0 ? barren + 1 : 0;
                 if (barren >= 40) {
+                    transcript.ended = Transcript.Ended.STUCK;
                     transcript.gaps += 1;
                     break;
                 }
-                if (screen.stopping() || (limitMillis > 0 && System.currentTimeMillis() - started > limitMillis)) {
+                if (screen.stopping()) {
+                    transcript.ended = Transcript.Ended.STOPPED;
+                    break;
+                }
+                if (limitMillis > 0 && System.currentTimeMillis() - started > limitMillis) {
+                    transcript.ended = Transcript.Ended.TIME;
+                    break;
+                }
+                if (mostLines > 0 && strip.entries() >= mostLines) {
+                    transcript.ended = Transcript.Ended.LINES;
                     break;
                 }
                 if (moved != null) {
@@ -353,6 +373,7 @@ final class Reader {
         } catch (RuntimeException error) {
             // Better what was read until here, with a gap told, than nothing.
             failed = error;
+            transcript.ended = Transcript.Ended.FAILED;
             transcript.gaps += 1;
         }
 

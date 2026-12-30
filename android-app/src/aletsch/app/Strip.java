@@ -143,6 +143,16 @@ final class Strip {
         return all;
     }
 
+    /** How many messages and notices were seen whole so far. */
+    int entries() {
+        int count = 0;
+        for (Placed row : rows) {
+            Item item = row.row.item;
+            count += item != null && item.kind != Item.DATE && item.kind != Item.DAY_WITHOUT_YEAR ? 1 : 0;
+        }
+        return count;
+    }
+
     /** The rows gathered so far, to be put in order without touching these. */
     Strip copy() {
         Strip copy = new Strip();

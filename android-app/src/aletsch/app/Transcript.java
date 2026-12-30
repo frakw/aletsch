@@ -20,6 +20,29 @@ final class Transcript {
         String text;
     }
 
+    /** What ended a reading. Everything but the first leaves older messages unread. */
+    enum Ended {
+        BEGINNING("beginning", null, null),
+        TIME("time", "設定的時間到了", "the time allowed was over"),
+        STOPPED("stopped", "使用者停止", "stopped by the user"),
+        LINES("lines", "已讀到一次能安全讀取的行數", "as many lines were read as are safe at one time"),
+        LEFT("left", "聊天室離開了畫面，或 LINE 關閉了", "the chat left the screen, or LINE ended"),
+        STUCK("stuck", "聊天室捲不上去了", "the list would not go further back"),
+        FAILED("failed", "中途出錯", "something went wrong on the way");
+
+        final String name;
+        final String chinese;
+        final String english;
+
+        Ended(String name, String chinese, String english) {
+            this.name = name;
+            this.chinese = chinese;
+            this.english = english;
+        }
+    }
+
+    /** Until a reading says how it ended, it broke off. */
+    Ended ended = Ended.FAILED;
     String title = "";
     /** False if reading stopped before the beginning of what the app holds. */
     boolean reachedStart;
@@ -124,6 +147,12 @@ final class Transcript {
         out.append(",\n  \"title\": ");
         quoted(title, out);
         out.append(",\n  \"reached_start\": ").append(reachedStart);
+        out.append(",\n  \"ended\": ");
+        quoted(ended.name, out);
+        if (ended != Ended.BEGINNING && !lines.isEmpty()) {
+            out.append(",\n  \"read_back_to\": ");
+            quoted(lines.get(0).date.toString(), out);
+        }
         out.append(",\n  \"gaps\": ").append(gaps);
         out.append(",\n  \"lines\": [");
         for (int at = 0; at < lines.size(); at++) {
@@ -147,9 +176,37 @@ final class Transcript {
         return out.toString();
     }
 
+    /**
+     * What the text file says under its title where the chat is not whole, null where it is: one
+     * line, where LINE's own export says when it was written.
+     */
+    String note() {
+        String zh = "";
+        String en = "";
+        if (ended != Ended.BEGINNING) {
+            if (lines.isEmpty()) {
+                zh = "沒有讀到訊息（" + ended.chinese + "）";
+                en = "no message was read (" + ended.english + ")";
+            } else {
+                LocalDate day = lines.get(0).date;
+                zh = "只往回讀到 " + day + "，更早的訊息不在這裡（" + ended.chinese + "）";
+                en = "read back to " + day + ", nothing older is here (" + ended.english + ")";
+            }
+        }
+        if (gaps > 0) {
+            zh += (zh.isEmpty() ? "" : "；") + "有 " + gaps + " 處可能少了訊息";
+            en += (en.isEmpty() ? "" : "; ") + "messages may be missing in " + gaps + " places";
+        }
+        return zh.isEmpty() ? null : "不完整：" + zh + "。Incomplete: " + en + ".";
+    }
+
     /** The chat as LINE's phone apps write one out as text: a format other programs read. */
     String export(String ownName) {
         StringBuilder out = new StringBuilder("[LINE] " + title + "的聊天記錄\n");
+        String note = note();
+        if (note != null) {
+            out.append(note).append('\n');
+        }
         DateTimeFormatter slashed = DateTimeFormatter.ofPattern("yyyy/MM/dd");
         LocalDate day = null;
         String last = "00:00";

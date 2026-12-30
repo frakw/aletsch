@@ -177,10 +177,21 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         drags = 0;
         nodes = 0;
         title = null;
+        int held = LINE.equals(target) ? held() : 0;
+        if (LINE.equals(target) && most > 0 && most - held < most / 10) {
+            state = FULL;
+            say(Words.of("Aletsch 沒有開始讀取。", "Aletsch did not start reading."));
+            return;
+        }
+        if (most <= 0) {
+            held = most;
+        }
         Reader reader = new Reader(this, LocalDate.now(), minutes * 60000L);
         reader.stepPart = step;
+        reader.mostLines = LINE.equals(target) ? most - held : 0;
         reader.trace = traced ? new StringBuilder() : null;
         reader.kept = kept ? new StringBuilder() : null;
+        heldBefore = held;
         running(folder, reader);
         Transcript transcript;
         try {
@@ -199,9 +210,12 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         savedJson = json;
         handOn();
         forget(transcript);
+        if (LINE.equals(target)) {
+            hold(Math.max(held, 0) + transcript.lines.size());
+        }
         // Numbers only: how long the run took and where the time went.
         write(new File(folder, "timing.txt"), "lines=" + transcript.lines.size()
-                + " reached_start=" + transcript.reachedStart + " gaps=" + transcript.gaps
+                + " reached_start=" + transcript.reachedStart + " ended=" + transcript.ended.name + " gaps=" + transcript.gaps
                 + " ms_reading=" + reader.millisReading + " ms_going_down=" + reader.millisGoingDown
                 + " looks=" + reader.looks + " looks_going_down=" + reader.looksGoingDown
                 + " stepped_back=" + reader.steppedBack + " nothing_new=" + reader.looksWithNothingNew
@@ -215,10 +229,9 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
                 + " ms_writing=" + (SystemClock.uptimeMillis() - writing)
                 + " quiet=" + quiet + " move=" + move + " hold=" + hold + " step=" + step + "\n");
         String ended = (reader.failed != null ? Words.of("中途出錯，只留下讀到的部分（", "It failed on the way, what was read is kept (") + reader.failed + Words.of("）：", "): ") : Words.of("讀完了：", "Done: ")) + transcript.lines.size() + Words.of(" 行", " lines")
-                + (transcript.reachedStart ? Words.of("，已讀到開頭", ", read to the beginning")
-                        : reader.left ? Words.of("，聊天室離開了畫面，只讀到這裡", ", the chat left the screen, read up to here")
-                        : Words.of("，沒有讀到開頭", ", not read to the beginning"))
-                + (transcript.gaps > 0 ? Words.of("，有 ", ", ") + transcript.gaps + Words.of(" 處可能不完整", " places may not be whole") : "")
+                + (transcript.note() == null ? Words.of("，已讀到開頭，沒有發現缺漏", ", read to the beginning, no gap found")
+                        : "\n" + transcript.note())
+                + (transcript.ended == Transcript.Ended.LINES ? "\n" + FULL : "")
                 + "\n" + text.getPath();
         if (expected != null) {
             // A rehearsal knows what it showed: say whether all of it was read.
@@ -239,6 +252,44 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         say(Words.of("Aletsch 讀完了。", "Aletsch has finished."));
     }
 
+    /** How many lines may be read between two starts of LINE; 0 is no limit. */
+    private int most = Reader.LINES_PER_START;
+
+    private static final String FULL = Words.of(
+            "先不讀：從 LINE 上次重開到現在，已經讀到一次能安全讀取的行數。LINE 會把讀過的訊息都留在記憶體裡，再讀下去 LINE 可能會當掉。\n\n"
+                    + "請先把 LINE 完全關掉再打開（設定 → 應用程式 → LINE → 強制停止），然後回來按「我已經重開 LINE」。"
+                    + "Aletsch 看不出 LINE 有沒有重開過，所以要請你告訴它。",
+            "Not reading: since LINE was last restarted, as many lines were read as are safe at one time. LINE keeps in memory what was read, and going on could make it crash.\n\n"
+                    + "Close LINE completely and open it again (Settings → Apps → LINE → Force stop), then come back and press \"I restarted LINE\". "
+                    + "Aletsch cannot tell whether LINE was restarted, so it has to be told.");
+
+    private File heldFile() {
+        return new File(getFilesDir(), "lines-since-line-started.txt");
+    }
+
+    /** How many lines were read since the user last said that LINE was restarted. */
+    private int held() {
+        try {
+            return Integer.parseInt(new String(java.nio.file.Files.readAllBytes(heldFile().toPath()), StandardCharsets.UTF_8).trim());
+        } catch (Exception none) {
+            return 0;
+        }
+    }
+
+    private void hold(int lines) {
+        try {
+            write(heldFile(), Integer.toString(lines));
+        } catch (Exception full) {
+            // Nowhere to write: the limit of each run still holds.
+        }
+    }
+
+    /** The user says that LINE was closed and opened again. */
+    void restarted() {
+        hold(0);
+        state = Words.of("好，重新計算。", "All right, counting from the start.");
+    }
+
     private void tune(File file) {
         quiet = 60;
         move = 120;
@@ -248,6 +299,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         together = true;
         traced = false;
         kept = false;
+        most = Reader.LINES_PER_START;
         try {
             for (String line : new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).split("\n")) {
                 String[] pair = line.trim().split("=");
@@ -263,6 +315,8 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
                 } else if (pair[0].equals("trace")) {
                     traced = !pair[1].equals("0");
                     kept = pair[1].equals("2");
+                } else if (pair[0].equals("lines")) {
+                    most = Integer.parseInt(pair[1]);
                 } else if (pair[0].equals("single")) {
                     together = !pair[1].equals("1");
                 } else if (pair[0].equals("whole")) {
@@ -296,6 +350,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
     }
 
     private File folder;
+    private int heldBefore;
     private Reader reader;
 
     private void running(File into, Reader now) {
@@ -337,6 +392,9 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
             savedText = text;
             savedJson = json;
             handOn();
+            if (LINE.equals(target)) {
+                hold(Math.max(heldBefore, 0) + transcript.lines.size());
+            }
         } catch (Exception full) {
             // The reading goes on: it is written once more at its end.
         }
