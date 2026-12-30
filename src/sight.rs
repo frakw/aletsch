@@ -20,6 +20,7 @@ use anyhow::{Result, bail};
 use chrono::NaiveDate;
 use std::time::{Duration, Instant};
 
+mod blocks;
 mod desk;
 pub use desk::{Desk, Kind, Replay, turn_wheel};
 
@@ -3563,6 +3564,61 @@ impl<G: Glass> Sight<G> {
         )
     }
 
+    /// The fields of a look that were taken for bubbles of text and are pictures of text.
+    fn pictured(
+        &self,
+        picture: &Picture,
+        layout: &Layout,
+        metrics: &Measures,
+        step: f64,
+        whole: &dyn Fn(&Rect) -> bool,
+    ) -> Vec<Rect> {
+        let bubble = blocks::Bubble::of(metrics);
+        let mut pictured = Vec::new();
+        for one in &layout.found {
+            let Found::Message(message) = one else {
+                continue;
+            };
+            for part in message
+                .parts
+                .iter()
+                .filter(|p| p.text && !p.under && !p.file)
+            {
+                let field = Rect {
+                    y0: part.text_from,
+                    ..part.frame
+                };
+                // How far the lines of the chat are apart is known once it was measured.
+                let small =
+                    self.pitch.is_some() && blocks::small_writing(picture, field, part.fill, step);
+                let edge = bubble.is_some_and(|bubble| {
+                    let own = whole(&part.frame);
+                    let sides = (own && part.text_from == part.frame.y0, own);
+                    blocks::drawn_to_the_edge(
+                        picture,
+                        part.frame,
+                        part.fill,
+                        &bubble,
+                        metrics.unit,
+                        sides,
+                    )
+                });
+                if small || edge {
+                    if std::env::var_os("ALETSCH_TRACE").is_some() {
+                        eprintln!(
+                            "sight: a field of {}x{} at {} is a picture of text (small {small}, to the edge {edge})",
+                            part.frame.width(),
+                            part.frame.height(),
+                            part.frame.y0
+                        );
+                    }
+                    pictured.push(part.frame);
+                }
+            }
+        }
+        pictured
+    }
+
     /// How far the lines of the chat are apart, by the lowest bubble seen: a bubble with one
     /// line is as high as the line and the room over and under it.
     fn step(&self, metrics: &Measures) -> f64 {
@@ -3650,6 +3706,9 @@ impl<G: Glass> Sight<G> {
             }
         }
         let fills = self.fills.clone();
+        // Nor is a field of the colour of the bubbles that is not laid out like one: a
+        // picture of text. See [`blocks`].
+        let pictured = self.pictured(picture, layout, &metrics, step, &whole);
         let odd = |side: Side, part: &Part| {
             let side = &fills[usize::from(side == Side::Right)];
             let most = side.iter().map(|(_, seen)| *seen).max().unwrap_or(0);
@@ -3657,7 +3716,7 @@ impl<G: Glass> Sight<G> {
                 .iter()
                 .find(|(fill, _)| near(*fill, part.fill, 10))
                 .map_or(0, |(_, seen)| *seen);
-            part.text && most >= 12 && own * 8 <= most
+            part.text && (pictured.contains(&part.frame) || (most >= 12 && own * 8 <= most))
         };
 
         // Of a message the edge of the list cuts, or one so near the top that the name over
@@ -3802,6 +3861,10 @@ impl<G: Glass> Sight<G> {
                             };
                             let within = (field.x0 + px(inset) + 1).saturating_sub(inside.x0);
                             bar_in(picture, inside, part.fill, within, px(high))
+                        }) {
+                            field.y1 = bar.max(field.y0);
+                        } else if let Some(bar) = blocks::Bubble::of(&metrics).and_then(|bubble| {
+                            blocks::bar_of_a_card(picture, field, part.fill, &bubble, metrics.unit)
                         }) {
                             field.y1 = bar.max(field.y0);
                         }
