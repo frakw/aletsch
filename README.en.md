@@ -457,8 +457,19 @@ messages the tree reader told, 0 to 2 were missing, and every time was right. Wh
 and is not solved:
 
 * An official account came out without any time and could not be compared at all.
-* In a busy chat the list moved by itself while it was read (new messages came in): a
-  stretch already read was written a second time, under the wrong day, with gaps told.
+* In a busy chat the list went further than asked three times while it was read (by 92 to
+  131 dots more), so that two looks shared too little to be joined. Once, six moves back
+  did not find what was read already, and a stretch already read was written a second
+  time, under the wrong day, with gaps told. **Since fixed** (shown by reading the looks
+  kept from that run again, not yet by another run on LINE): what every look showed is
+  kept, and a look that the one before does not place is placed by an earlier one; on the
+  same looks the lines too many went from 26 to 2. Messages that come in while a chat is
+  read: where the look that shows them also shows messages read already, they stand at
+  the newest end; where a look shows nothing known, a phone tells that the list is at its
+  newest end (it will not go further that way and the button to the newest message is not
+  in view) and they are put after everything with one `gaps`, while on Windows this cannot
+  be told and they are taken for older ones, with one `gaps`, as before. These two cases
+  have unit tests only.
 * One chat on a plain colour was refused as not of one colour.
 * A run of a few minutes that does not reach the divider of the day before writes only the
   messages under a divider it saw.
