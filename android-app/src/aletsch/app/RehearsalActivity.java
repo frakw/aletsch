@@ -71,7 +71,7 @@ public final class RehearsalActivity extends Activity {
                 notice.kind = 3;
                 notice.text = "notice " + at;
                 rows.add(notice);
-                expected.add(day + " " + clock + " null " + notice.text);
+                expected.add(day + " null null " + notice.text);
             }
         }
     }

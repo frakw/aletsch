@@ -7,13 +7,13 @@ import java.util.List;
 
 /** One chat, read: the same two files the command line tool writes. */
 final class Transcript {
-    static final String FORMAT = "aletsch-transcript/1";
+    static final String FORMAT = "aletsch-transcript/2";
     static final String SOURCE = "line-android-app";
 
     /** One line of a chat. */
     static final class Line {
         LocalDate date;
-        /** `HH:MM`; a notice takes the time of the message before it. */
+        /** `HH:MM`, as LINE shows it; null for a line LINE shows no time with: a notice. */
         String time;
         /** Null for a notice, empty for a message of the signed-in user. */
         String sender;
@@ -62,13 +62,11 @@ final class Transcript {
         }
         List<Line> lines = new ArrayList<Line>();
         LocalDate day = null;
-        String lastTime = "00:00";
         // Who wrote the message before, if it was not the user.
         String before = null;
         for (Item item : items) {
             if (item.kind == Item.DATE) {
                 day = item.date;
-                lastTime = "00:00";
             } else if (item.kind == Item.MESSAGE) {
                 String sender = item.sender == Item.ME ? ""
                         : item.sender == Item.NAMED ? item.name
@@ -77,10 +75,9 @@ final class Transcript {
                 if (day == null) {
                     continue;
                 }
-                lastTime = String.format(java.util.Locale.ROOT, "%02d:%02d", item.time.getHour(), item.time.getMinute());
                 Line line = new Line();
                 line.date = day;
-                line.time = lastTime;
+                line.time = String.format(java.util.Locale.ROOT, "%02d:%02d", item.time.getHour(), item.time.getMinute());
                 line.sender = sender;
                 line.text = item.text;
                 lines.add(line);
@@ -90,7 +87,6 @@ final class Transcript {
                 }
                 Line line = new Line();
                 line.date = day;
-                line.time = lastTime;
                 line.text = item.text;
                 lines.add(line);
             }
@@ -135,8 +131,10 @@ final class Transcript {
             out.append(at == 0 ? "\n" : ",\n");
             out.append("    {\n      \"date\": ");
             quoted(line.date.toString(), out);
-            out.append(",\n      \"time\": ");
-            quoted(line.time, out);
+            if (line.time != null) {
+                out.append(",\n      \"time\": ");
+                quoted(line.time, out);
+            }
             if (line.sender != null) {
                 out.append(",\n      \"sender\": ");
                 quoted(line.sender, out);
@@ -154,16 +152,35 @@ final class Transcript {
         StringBuilder out = new StringBuilder("[LINE] " + title + "的聊天記錄\n");
         DateTimeFormatter slashed = DateTimeFormatter.ofPattern("yyyy/MM/dd");
         LocalDate day = null;
+        String last = "00:00";
         for (Line line : lines) {
+            // LINE's own export has a line for a message somebody else unsent, and none for one's own.
+            if (line.sender == null && saysOwnUnsent(line.text)) {
+                continue;
+            }
             if (!line.date.equals(day)) {
                 day = line.date;
+                last = "00:00";
                 out.append('\n').append(slashed.format(day)).append('\n');
             }
             String text = line.text.replace("\n", "\n\t\t");
-            String sender = line.sender == null ? "" : line.sender.isEmpty() ? ownName : line.sender;
-            out.append(line.time).append('\t').append(sender).append('\t').append(text).append('\n');
+            // Every line of this format begins with a time: one that does not goes on with the
+            // message before it. LINE writes a notice as its time, a tab and its text; the time is
+            // not on the screen, so it stands at the one before it.
+            last = line.time == null ? last : line.time;
+            out.append(last).append('\t');
+            if (line.sender != null) {
+                out.append(line.sender.isEmpty() ? ownName : line.sender).append('\t');
+            }
+            out.append(text).append('\n');
         }
         return out.toString();
+    }
+
+    /** Whether a line without a sender is the one LINE leaves where one unsent a message oneself. */
+    private static boolean saysOwnUnsent(String notice) {
+        String said = notice.trim();
+        return said.startsWith("您已收回訊息") || said.startsWith("你已收回訊息") || said.startsWith("You unsent a message");
     }
 
     /** The title as a name for a file. */

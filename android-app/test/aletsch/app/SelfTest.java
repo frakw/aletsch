@@ -205,8 +205,8 @@ public final class SelfTest {
         }
         check("years and names", got, "2025-12-30 Bob;2025-12-30 Bob;2026-01-02 ;2026-01-02 Carol;");
 
-        // Rows become dated lines: what stands before any divider is left out, a notice takes
-        // the time before it.
+        // Rows become dated lines: what stands before any divider is left out, a notice has
+        // no time.
         items = new ArrayList<Item>(Arrays.asList(
                 Item.message(Item.NAMED, "Alice", "before any divider", LocalTime.of(13, 0)),
                 Item.date(LocalDate.of(2026, 12, 27)),
@@ -215,7 +215,7 @@ public final class SelfTest {
                 Item.message(Item.ME, "", "mine", LocalTime.of(9, 6))));
         List<Transcript.Line> lines = Transcript.toLines(items, LocalDate.of(2026, 12, 27), "Alice");
         check("dated lines", lines.size(), 3);
-        check("notice time", lines.get(1).time + " " + lines.get(1).sender, "09:05 null");
+        check("notice time", lines.get(1).time + " " + lines.get(1).sender, "null null");
         check("own", lines.get(2).sender, "");
 
         check("clock", Parse.clock("9:41\u202fPM"), "21:41");
@@ -234,6 +234,19 @@ public final class SelfTest {
         transcript.title = "a \"b\"";
         transcript.lines.addAll(lines);
         check("json", transcript.json().contains("\"title\": \"a \\\"b\\\"\"") && transcript.json().contains("\"sender\": \"\""), true);
+        // The JSON keeps a notice and says no time; the TXT leaves out only what one unsent oneself, as LINE does.
+        check("json without a time", transcript.json().contains("\"date\": \"2026-12-27\",\n      \"text\": \"Alice unsent a message\""), true);
+        check("export of unsent", transcript.export("我").contains("\n09:05\tAlice unsent a message\n"), true);
+        Transcript.Line own = new Transcript.Line();
+        own.date = LocalDate.of(2026, 12, 27);
+        own.text = "您已收回訊息";
+        transcript.lines.add(own);
+        check("export without own unsent", transcript.export("我").contains("收回") + " " + transcript.json().contains("收回"), "false true");
+        Transcript.Line joined = new Transcript.Line();
+        joined.date = LocalDate.of(2026, 12, 28);
+        joined.text = "Bob joined the chat";
+        transcript.lines.add(joined);
+        check("export of a notice", transcript.export("我").endsWith("\n2026/12/28\n00:00\tBob joined the chat\n"), true);
         check("export", transcript.export("我").contains("09:06\t我\tmine\n") && transcript.export("我").contains("\n2026/12/27\n"), true);
     }
 
@@ -350,7 +363,7 @@ public final class SelfTest {
                                     node("chat_ui_row_system_msg_text", "TextView", "notice " + at, "[300,%d][700,%d]", ""))));
                     Transcript.Line notice = new Transcript.Line();
                     notice.date = day;
-                    notice.time = line.time;
+                    // (It shows none.)
                     notice.text = "notice " + at;
                     truth.add(notice);
                 }
