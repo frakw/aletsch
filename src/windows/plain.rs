@@ -551,6 +551,14 @@ impl WinLine {
         Ok(plain::ground_of_chat(&desk.cut(&whole), scale))
     }
 
+    /// Choose a tab over the chat list: a click told to LINE's window at the tab. Asked to
+    /// act through UI Automation, LINE only says the tab is chosen and shows the same chats;
+    /// and a tab is in no list, so nothing is turned to bring it into view.
+    fn choose_tab(&mut self, tab: usize) -> Result<()> {
+        trace("a tab is chosen by a click told to the window");
+        self.click(tab)
+    }
+
     /// The rows of the chat list under each of the tabs that sort the chats by kind, as
     /// each row tells itself. The tab that shows every chat is chosen again afterwards.
     pub fn kinds(&mut self) -> Result<Vec<(ChatKind, Vec<String>)>> {
@@ -575,7 +583,7 @@ impl WinLine {
                 else {
                     continue;
                 };
-                self.press(tab)?;
+                self.choose_tab(tab)?;
                 sleep(Duration::from_millis(900));
                 let root = self.read()?;
                 let list = Window::of(&root)
@@ -594,7 +602,7 @@ impl WinLine {
         // Back to every chat, whatever happened.
         let back = self.read().and_then(|root| {
             match plain::tabs(&root).into_iter().find(|(of, _)| of.is_none()) {
-                Some((_, tab)) => self.press(tab),
+                Some((_, tab)) => self.choose_tab(tab),
                 None => Ok(()),
             }
         });
