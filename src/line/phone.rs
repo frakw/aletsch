@@ -313,8 +313,19 @@ mod tests {
     #[test]
     fn small_pictures_have_names_and_a_grid_is_photos() {
         let text = |inner: &str| {
-            let parts = node("chat_ui_row_message_layout", "FrameLayout", "", "[114,400][600,560]", inner)
-                + &node("chat_ui_row_timestamp", "TextView", "9:41\u{202f}PM", "[620,520][720,560]", "");
+            let parts = node(
+                "chat_ui_row_message_layout",
+                "FrameLayout",
+                "",
+                "[114,400][600,560]",
+                inner,
+            ) + &node(
+                "chat_ui_row_timestamp",
+                "TextView",
+                "9:41\u{202f}PM",
+                "[620,520][720,560]",
+                "",
+            );
             let xml = format!("<hierarchy>{}</hierarchy>", message_row(400, &parts));
             let root = parse_dump(&xml, &mut Vec::new());
             let today = NaiveDate::from_ymd_opt(2026, 12, 27).unwrap();
@@ -324,14 +335,29 @@ mod tests {
             }
         };
         let picture = |says: &str| {
-            node("chat_ui_row_first_sticon_image", "ImageView", "", "[114,400][270,560]", "")
-                .replace(r#"content-desc="""#, &format!(r#"content-desc="{says}""#))
+            node(
+                "chat_ui_row_first_sticon_image",
+                "ImageView",
+                "",
+                "[114,400][270,560]",
+                "",
+            )
+            .replace(r#"content-desc="""#, &format!(r#"content-desc="{says}""#))
         };
-        assert_eq!(text(&picture("(smile)(heart (red))")), "(smile)(heart (red))");
+        assert_eq!(
+            text(&picture("(smile)(heart (red))")),
+            "(smile)(heart (red))"
+        );
         let reply = "回覆Bob的訊息。Bob的原始訊息：(no)。回覆訊息：(smile)(heart)。";
         assert_eq!(text(&picture(reply)), "(smile)(heart)");
         assert_eq!(text(&picture("something else")), parse::MEDIA_PLACEHOLDER);
-        let grid = node("chathistory_row_msg_grid_image_root", "FrameLayout", "", "[114,400][600,560]", "");
+        let grid = node(
+            "chathistory_row_msg_grid_image_root",
+            "FrameLayout",
+            "",
+            "[114,400][600,560]",
+            "",
+        );
         assert_eq!(text(&grid), "[照片（多張）]");
     }
 

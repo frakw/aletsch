@@ -416,7 +416,10 @@ fn laid_over(known: Vec<Seen>, now: Vec<Seen>) -> (Vec<Seen>, bool, (usize, usiz
             let tail = known.len() - if beyond > over { beyond } else { 0 };
             // And so is what `known` holds before the beginning of `now`.
             let before = if ahead < 0 { first.1 } else { 0 };
-            let firsts = (first.0.saturating_sub(first.1), before);
+            // By how much the rows of `known` moved is what nearly all of them say, not the
+            // first pair: the row that was the first before may read otherwise now, and like
+            // another one further up.
+            let firsts = (ahead.max(0) as usize, before);
             let mut all: Vec<Seen> = known[..before].to_vec();
             all.extend(now);
             all.extend(known.into_iter().skip(tail));
@@ -866,7 +869,9 @@ impl Strip {
                 return Some((old, new));
             }
             let alike = |rows: &'s [Seen]| {
-                let mut found = rows.iter().filter(|row| row.whole() && row.text == old.text);
+                let mut found = rows
+                    .iter()
+                    .filter(|row| row.whole() && row.text == old.text);
                 found.next().filter(|_| found.next().is_none())
             };
             alike(&self.last).filter(|_| old.whole())?;
@@ -894,14 +899,12 @@ impl Strip {
                 Some((way, if mark { 1 } else { 2 }))
             })
             .collect();
-        ways.iter()
-            .map(|(way, _)| *way)
-            .find(|way| {
-                let agree = ways
-                    .iter()
-                    .filter(|(other, _)| (other - way).abs() < SAME_PLACE);
-                agree.map(|(_, says)| says).sum::<usize>() >= 2
-            })
+        ways.iter().map(|(way, _)| *way).find(|way| {
+            let agree = ways
+                .iter()
+                .filter(|(other, _)| (other - way).abs() < SAME_PLACE);
+            agree.map(|(_, says)| says).sum::<usize>() >= 2
+        })
     }
 
     /// Whether a row that stands once in both looks cannot be where the told distance puts it,
@@ -929,8 +932,7 @@ impl Strip {
                         if piece.said.is_none() && !media(&piece.text)
                 ) && (last.top - at).abs() < SHIFT;
                 words.filter(|_| !hidden).is_some_and(|words| {
-                    view.contains(&at)
-                        && !now.iter().any(|new| new.words() == Some(words))
+                    view.contains(&at) && !now.iter().any(|new| new.words() == Some(words))
                 })
             })
         });
@@ -954,13 +956,17 @@ impl Strip {
             matches!(old.entry, Entry::Piece { upper: false, .. })
                 && now.iter().any(|new| begins(new) && room.contains(&new.top))
         });
-        gone || below || inside || self.photo_gone(now, expected) || self
-            .known_again(now)
-            .any(|(old, new)| {
+        gone || below
+            || inside
+            || self.photo_gone(now, expected)
+            || self.known_again(now).any(|(old, new)| {
                 way(old, new).is_some_and(|way| way > expected + SHIFT)
                     || matches!(
                         (&old.entry, &new.entry),
-                        (Entry::Piece { upper: false, .. }, Entry::Piece { upper: true, .. })
+                        (
+                            Entry::Piece { upper: false, .. },
+                            Entry::Piece { upper: true, .. }
+                        )
                     ) && old.top + old.height + expected < new.top
             })
     }
@@ -979,7 +985,13 @@ impl Strip {
             let (top, low) = (old.top + expected, old.top + old.height + expected);
             // The row at the lower edge may be it, unless it shows another's name.
             let other = match (&old.entry, &last.entry) {
-                (Entry::Item(Item::Message { sender: Sender::Named(old), .. }), Entry::Piece { piece, .. }) => {
+                (
+                    Entry::Item(Item::Message {
+                        sender: Sender::Named(old),
+                        ..
+                    }),
+                    Entry::Piece { piece, .. },
+                ) => {
                     matches!(&piece.sender, Sender::Named(new) if new != old)
                 }
                 _ => false,
@@ -1636,10 +1648,7 @@ impl Ended {
                 "聊天室離開了畫面，或 LINE 關閉了",
                 "the chat left the screen, or LINE ended",
             ),
-            Ended::Stuck => (
-                "聊天室捲不上去了",
-                "the list would not go further back",
-            ),
+            Ended::Stuck => ("聊天室捲不上去了", "the list would not go further back"),
             Ended::Words => (
                 "看不懂那裡的日期或時間寫法",
                 "a day or a time there is written in a way that is not understood",
@@ -2326,8 +2335,20 @@ impl<'a> Reader<'a> {
                 let at_top = first_top.is_none_or(|top| top >= list.y - 2.0);
                 let joined;
                 let firsts;
+                let known: Vec<String> = if keeps {
+                    all.iter().map(|row| row.text.clone()).collect()
+                } else {
+                    Vec::new()
+                };
                 (all, joined, firsts) = laid_over(all, now);
                 if keeps {
+                    // Another row stands now where this one stood (the day over the first row
+                    // that was fetched goes up as older ones come in): no picture shows it.
+                    for (at, text) in known.iter().enumerate() {
+                        if all.get(at + firsts.0).is_none_or(|row| row.text != *text) {
+                            shots.forget((at as f64, at as f64 + 1.0));
+                        }
+                    }
                     shots.laid(None, 0, firsts.0 as f64);
                     let place = |at: f64| firsts.1 as f64 + by_rows(&on_screen, at);
                     self.keep_look(list, &on_screen, &mut shots, 0, place);
@@ -2802,12 +2823,15 @@ fn back_to(ended: Ended, lines: &[Line]) -> Option<NaiveDate> {
 pub fn note(transcript: &Transcript) -> Option<String> {
     let mut zh = Vec::new();
     let mut en = Vec::new();
-    if let (Some(why_zh), Some(why_en)) = (transcript.ended.why(true), transcript.ended.why(false)) {
+    if let (Some(why_zh), Some(why_en)) = (transcript.ended.why(true), transcript.ended.why(false))
+    {
         let day = transcript.read_back_to.map(|day| day.format("%Y-%m-%d"));
         match day {
             Some(day) => {
                 zh.push(format!("只往回讀到 {day}，更早的訊息不在這裡（{why_zh}）"));
-                en.push(format!("read back to {day}, nothing older is here ({why_en})"));
+                en.push(format!(
+                    "read back to {day}, nothing older is here ({why_en})"
+                ));
             }
             None => {
                 zh.push(format!("沒有讀到訊息（{why_zh}）"));
@@ -2817,7 +2841,10 @@ pub fn note(transcript: &Transcript) -> Option<String> {
     }
     if transcript.gaps > 0 {
         zh.push(format!("有 {} 處可能少了訊息", transcript.gaps));
-        en.push(format!("messages may be missing in {} places", transcript.gaps));
+        en.push(format!(
+            "messages may be missing in {} places",
+            transcript.gaps
+        ));
     }
     // Read to the end of what a computer has, and joined everywhere: then it is not known.
     let (sure_zh, sure_en) = if transcript.ended == Ended::ThisComputer && transcript.gaps == 0 {
@@ -2825,8 +2852,13 @@ pub fn note(transcript: &Transcript) -> Option<String> {
     } else {
         ("不完整", "Incomplete")
     };
-    (!zh.is_empty())
-        .then(|| format!("{sure_zh}：{}。{sure_en}: {}.", zh.join("；"), en.join("; ")))
+    (!zh.is_empty()).then(|| {
+        format!(
+            "{sure_zh}：{}。{sure_en}: {}.",
+            zh.join("；"),
+            en.join("; ")
+        )
+    })
 }
 
 /// The chat as LINE's phone apps write one out as text: a format other programs read.
@@ -2909,7 +2941,11 @@ mod tests {
         assert!(!notice.contains("sender"), "{notice}");
         // In a chat of several the chat's name is not the name of a sender.
         let unnamed = |title: &str| {
-            let mut all: Vec<Entry> = rows(&["2026.01.02 星期五", "Alice, hi, 下午 8:49", "ok, 下午 8:50, 已讀"]);
+            let mut all: Vec<Entry> = rows(&[
+                "2026.01.02 星期五",
+                "Alice, hi, 下午 8:49",
+                "ok, 下午 8:50, 已讀",
+            ]);
             all.push(Entry::Item(Item::Message {
                 sender: Sender::Unnamed,
                 text: "yes".into(),
@@ -3300,6 +3336,15 @@ mod tests {
         let (all, joined, _) = laid_over(look(&["a", "b", "c", "d"]), look(&["b", "c", "d", "e"]));
         assert!(joined);
         assert_eq!(read(&all), ["a", "b", "c", "d", "e"]);
+        // The day over the first row that was fetched goes further up as older ones of that day
+        // come in: the known rows moved by as many as came in, not by as far as the day did.
+        let (all, joined, firsts) = laid_over(
+            look(&["day", "c", "d", "e", "f"]),
+            look(&["y", "day", "a", "b", "c", "d", "e", "f"]),
+        );
+        assert!(joined);
+        assert_eq!(read(&all), ["y", "day", "a", "b", "c", "d", "e", "f"]);
+        assert_eq!(firsts, (3, 0));
         // Nothing in common: what is told now is older.
         let (all, joined, _) = laid_over(look(&["x", "y", "z"]), look(&["a", "b", "c"]));
         assert!(!joined);
@@ -3673,7 +3718,13 @@ mod tests {
     #[test]
     fn a_push_is_noticed_where_only_photos_and_videos_are_in_common() {
         let bob = || Sender::Named("乙".to_string());
-        let part = |upper, top: f64, height: f64, sender, said: Option<&str>, text: &str, minute: Option<u32>| Seen {
+        let part = |upper,
+                    top: f64,
+                    height: f64,
+                    sender,
+                    said: Option<&str>,
+                    text: &str,
+                    minute: Option<u32>| Seen {
             top,
             height,
             text: format!("part of {text}"),
@@ -3687,7 +3738,8 @@ mod tests {
                 },
             },
         };
-        let row = |top: f64, height: f64, words: &str, minute| message(top, height, bob(), words, minute);
+        let row =
+            |top: f64, height: f64, words: &str, minute| message(top, height, bob(), words, minute);
         let begun = |rows: Vec<Seen>| {
             let mut strip = Strip::default();
             strip.add(rows, 0.0);
@@ -3696,26 +3748,61 @@ mod tests {
         };
         // The text under the video ought to be in view, and only a video's upper end is there.
         let strip = begun(vec![
-            part(false, 271.0, 273.0, Sender::Unnamed, None, "[影片]", Some(4)),
+            part(
+                false,
+                271.0,
+                273.0,
+                Sender::Unnamed,
+                None,
+                "[影片]",
+                Some(4),
+            ),
             row(562.0, 255.0, "short", 5),
             row(1328.0, 380.0, "[影片]", 44),
         ]);
         let now = |words: &str| {
             vec![
-                part(false, 271.0, 1523.0, Sender::Unnamed, Some("long"), "long", Some(3)),
+                part(
+                    false,
+                    271.0,
+                    1523.0,
+                    Sender::Unnamed,
+                    Some("long"),
+                    "long",
+                    Some(3),
+                ),
                 part(true, 1812.0, 257.0, bob(), None, words, None),
             ]
         };
         assert_eq!(strip.joins(&now("[影片]"), 1090.0), None);
         // An end that shows nothing of what it is may be that text.
-        assert_eq!(strip.joins(&now(parse::MEDIA_PLACEHOLDER), 1090.0), Some(1090.0));
+        assert_eq!(
+            strip.joins(&now(parse::MEDIA_PLACEHOLDER), 1090.0),
+            Some(1090.0)
+        );
         // The photo of 9:50 is 558 lower than the list went, among others that read alike.
         let strip = begun(vec![
-            part(false, 271.0, 118.0, Sender::Unnamed, None, "[照片]", Some(50)),
+            part(
+                false,
+                271.0,
+                118.0,
+                Sender::Unnamed,
+                None,
+                "[照片]",
+                Some(50),
+            ),
             row(407.0, 379.0, "[照片]", 57),
         ]);
         let now = vec![
-            part(false, 271.0, 1471.0, Sender::Unnamed, Some("long"), "long", Some(50)),
+            part(
+                false,
+                271.0,
+                1471.0,
+                Sender::Unnamed,
+                Some("long"),
+                "long",
+                Some(50),
+            ),
             row(1760.0, 269.0, "[照片]", 50),
         ];
         assert_eq!(strip.joins(&now, 1082.0), None);
@@ -3731,10 +3818,26 @@ mod tests {
         ]);
         let now = |name: &str| {
             vec![
-                part(false, 271.0, 1071.0, Sender::Unnamed, Some("long"), "long", Some(54)),
+                part(
+                    false,
+                    271.0,
+                    1071.0,
+                    Sender::Unnamed,
+                    Some("long"),
+                    "long",
+                    Some(54),
+                ),
                 by("甲", 1360.0, 319.0, "[照片]", 55),
                 by("甲", 1697.0, 144.0, "words", 55),
-                part(true, 1859.0, 210.0, Sender::Named(name.into()), None, "[照片]", None),
+                part(
+                    true,
+                    1859.0,
+                    210.0,
+                    Sender::Named(name.into()),
+                    None,
+                    "[照片]",
+                    None,
+                ),
             ]
         };
         assert_eq!(strip.joins(&now("乙"), 1028.0), None);
@@ -3747,7 +3850,15 @@ mod tests {
         let now = |top: f64| {
             vec![
                 row(480.0, top - 498.0, "before", 30),
-                part(true, top, 2069.0 - top, Sender::Unnamed, Some("another"), "another", None),
+                part(
+                    true,
+                    top,
+                    2069.0 - top,
+                    Sender::Unnamed,
+                    Some("another"),
+                    "another",
+                    None,
+                ),
             ]
         };
         assert_eq!(strip.joins(&now(1636.0), 1022.0), None);
@@ -3758,9 +3869,8 @@ mod tests {
     /// of different minutes tell by how much.
     #[test]
     fn a_push_is_followed_when_the_reader_went_back() {
-        let row = |top: f64, height: f64, minute| {
-            message(top, height, Sender::Unnamed, "[照片]", minute)
-        };
+        let row =
+            |top: f64, height: f64, minute| message(top, height, Sender::Unnamed, "[照片]", minute);
         let mut strip = Strip::default();
         strip.add(
             vec![
@@ -3878,7 +3988,13 @@ mod tests {
                 },
             ),
         ] {
-            strip.rows.push(Placed { at, height, entry, stretch: 0, id: 0 });
+            strip.rows.push(Placed {
+                at,
+                height,
+                entry,
+                stretch: 0,
+                id: 0,
+            });
         }
         let (entries, _, loose) = strip.oldest_first_placed();
         assert_eq!(loose, [2]);
@@ -3993,7 +4109,10 @@ mod tests {
         );
         assert!(matches!(
             strip.oldest_first()[..],
-            [Entry::Item(Item::Message { sender: Sender::Me, .. })]
+            [Entry::Item(Item::Message {
+                sender: Sender::Me,
+                ..
+            })]
         ));
         // A part that tells no side may be of anybody's message.
         let end = part(true, Sender::Unknown, None, 200.0).entry;
@@ -4796,9 +4915,18 @@ mod tests {
         transcript.read_back_to = back_to(transcript.ended, &transcript.lines);
         let first = transcript.lines[0].date;
         let said = note(&transcript).unwrap();
-        assert!(said.starts_with(&format!("可能不完整：只往回讀到 {first}")), "{said}");
-        assert!(said.contains(&format!("Maybe incomplete: read back to {first}")), "{said}");
-        assert!(said.contains("LINE on this computer has nothing older"), "{said}");
+        assert!(
+            said.starts_with(&format!("可能不完整：只往回讀到 {first}")),
+            "{said}"
+        );
+        assert!(
+            said.contains(&format!("Maybe incomplete: read back to {first}")),
+            "{said}"
+        );
+        assert!(
+            said.contains("LINE on this computer has nothing older"),
+            "{said}"
+        );
         // Where two looks could not be joined as well, it is not whole for certain.
         transcript.gaps = 1;
         assert!(note(&transcript).unwrap().starts_with("不完整"));

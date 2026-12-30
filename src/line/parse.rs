@@ -483,7 +483,15 @@ mod tests {
             text: text.to_string(),
             time: time(20, 50),
         };
-        for call in ["取消", "未接來電", "無應答", "10:05", "1:02:03", "通話時間 0:12", "Missed call"] {
+        for call in [
+            "取消",
+            "未接來電",
+            "無應答",
+            "10:05",
+            "1:02:03",
+            "通話時間 0:12",
+            "Missed call",
+        ] {
             assert_eq!(parse_row(&format!("{call}, 下午 8:50"), &[]), unknown(call));
         }
         // With a name, or with the mark that it was read, it is told.
@@ -670,7 +678,10 @@ mod tests {
             "[照片]"
         );
         // What a person wrote stays.
-        assert_eq!(text("Alice, 照片, 已過期了嗎, 下午 1:02"), "照片, 已過期了嗎");
+        assert_eq!(
+            text("Alice, 照片, 已過期了嗎, 下午 1:02"),
+            "照片, 已過期了嗎"
+        );
         assert_eq!(text("Alice, 照片, 我等等傳, 下午 1:02"), "照片, 我等等傳");
         assert_eq!(text("Alice, 照片拍得很好, 下午 1:02"), "照片拍得很好");
     }
