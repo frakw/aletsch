@@ -302,7 +302,25 @@ pub fn parse_row(value: &str, known_senders: &[String]) -> Item {
 /// with the name of its file after a comma (`照片, 1.jpeg`). Written as the other readers
 /// write it, `[照片]`. Words of a person after the comma are left as they are: a file's
 /// name has a digit or a dot and no letter of Chinese or Japanese.
+///
+/// LINE for Mac says more: that one is no longer kept (`照片, 已過期`), how long a video is
+/// (`影片訊息, 影片長度，12秒, 已過期`), and of a picture of the screen its file's name with the
+/// hour in words (`照片, 截圖 2026-01-02 凌晨1.02.03.png`).
 fn media_label(text: &str) -> Option<String> {
+    static RE_MAC: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"^(?:(?P<photo>照片)|(?P<video>影片)(?:訊息)?)(?:, (?:已過期|影片長度，(?:\d+(?:小時|分鐘|分|秒) ?)+|[^,，]{0,24}\d[^,，]*\.(?i:png|jpe?g|heic|gif|webp|mp4|mov)))+$",
+        )
+        .unwrap()
+    });
+    if let Some(told) = RE_MAC.captures(text) {
+        let word = if told.name("photo").is_some() {
+            "照片"
+        } else {
+            "影片"
+        };
+        return Some(format!("[{word}]"));
+    }
     const WORDS: [&str; 3] = ["照片", "影片", "貼圖"];
     let word = WORDS.iter().find(|word| text.starts_with(**word))?;
     let rest = &text[word.len()..];
@@ -471,7 +489,22 @@ mod tests {
         assert_eq!(text("Alice, 照片, 1.jpeg, 下午 1:02"), "[照片]");
         assert_eq!(text("Alice, 照片, 下午 1:02"), "[照片]");
         assert_eq!(text("Alice, 影片, 17983743821234567, 下午 1:02"), "[影片]");
+        // LINE for Mac.
+        assert_eq!(text("Alice, 照片, 已過期, 下午 1:02"), "[照片]");
+        assert_eq!(
+            text("Alice, 影片訊息, 影片長度，12秒, 已過期, 下午 1:02"),
+            "[影片]"
+        );
+        assert_eq!(
+            text("Alice, 影片訊息, 影片長度，1分 5秒, 下午 1:02"),
+            "[影片]"
+        );
+        assert_eq!(
+            text("Alice, 照片, 截圖 2026-01-02 凌晨1.02.03.png, 下午 1:02"),
+            "[照片]"
+        );
         // What a person wrote stays.
+        assert_eq!(text("Alice, 照片, 已過期了嗎, 下午 1:02"), "照片, 已過期了嗎");
         assert_eq!(text("Alice, 照片, 我等等傳, 下午 1:02"), "照片, 我等等傳");
         assert_eq!(text("Alice, 照片拍得很好, 下午 1:02"), "照片拍得很好");
     }

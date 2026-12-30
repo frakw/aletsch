@@ -846,22 +846,35 @@ fn window_on_screen(pid: i32) -> Option<(i64, Frame)> {
 /// windows cover it or not, and without its shadow.
 fn window_png(window: i64) -> Result<Vec<u8>> {
     let file = std::env::temp_dir().join(format!("aletsch-w{}.png", std::process::id()));
-    let done = Command::new("/usr/sbin/screencapture")
-        .args(["-x", "-o", "-t", "png", "-l"])
-        .arg(window.to_string())
-        .arg(&file)
-        .status()
-        .context("the system's tool for pictures of the screen did not start")?;
-    let png = std::fs::read(&file);
-    let _ = std::fs::remove_file(&file);
-    match png {
-        Ok(png) if done.success() && !png.is_empty() => Ok(png),
-        _ => bail!(
-            "no picture of LINE's window could be taken. Allow this program to record the \
-             screen under System Settings → Privacy & Security → Screen & System Audio \
-             Recording, then try again"
-        ),
+    // The system now and then takes none ("could not create image from window") and takes
+    // the next one all the same.
+    for again in 0..4 {
+        if again > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(300 * again));
+        }
+        let told = Command::new("/usr/sbin/screencapture")
+            .args(["-x", "-o", "-t", "png", "-l"])
+            .arg(window.to_string())
+            .arg(&file)
+            .output()
+            .context("the system's tool for pictures of the screen did not start")?;
+        let png = std::fs::read(&file);
+        let _ = std::fs::remove_file(&file);
+        if let Ok(png) = png
+            && told.status.success()
+            && !png.is_empty()
+        {
+            return Ok(png);
+        }
     }
+    if screen_is_locked() {
+        bail!("The screen of this Mac was locked while LINE was read");
+    }
+    bail!(
+        "no picture of LINE's window could be taken. Leave LINE's window open; if it is, allow \
+         this program to record the screen under System Settings → Privacy & Security → Screen \
+         & System Audio Recording, then try again"
+    )
 }
 
 /// A place of a picture of a window as a place of the screen: the picture has `scale`
