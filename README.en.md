@@ -151,6 +151,14 @@ Two files named after the chat:
 * **`reached_start`**: `false` means the beginning of the chat was not reached (the run was
   interrupted, `--minutes` ran out, or LINE gave no older messages). The file is then only
   the later part of the chat.
+  * **Read from LINE on a computer it is always `false`**, at the very top of the list too
+    (`ended` is `this_computer`). LINE on a computer holds only a part of a chat: older
+    messages, and whole days in between, may be on the phone alone. Nothing on the
+    computer's screen tells of them, and `gaps` is 0 all the same. Of one chat measured, the
+    phone's export has 451 messages; LINE for Windows, moved to the top of the same chat, has
+    328, and 12 whole days are absent (from the screen tree and from pictures alike; time and
+    sender of all 328 are right). The TXT then says `Maybe incomplete: …` under its title.
+    **For a whole record, read from the phone.**
 * **`gaps`**: how often two screens could not be joined; messages may be missing there.
   **If `gaps` is not 0 or `reached_start` is `false`, do not take the file as a complete
   record.** The TXT then
@@ -767,8 +775,11 @@ long chat to take long; `--since` and `--minutes` cut it into parts.
 
 ## Limits
 
-* LINE only holds what it has fetched; a chat is read as far back as LINE gives it.
+* LINE only holds what it has fetched; a chat is read as far back as LINE gives it. LINE on a
+  computer may lack days the phone has (see `reached_start` above).
 * A message of several photos is one row on the screen; it is written as LINE describes it.
+* LINE for Windows tells the line breaks inside a message as spaces, so messages read from its
+  screen tree are not broken into lines (the words are all there).
 * Text messages read the same on all three systems. What is not text (photos, stickers,
   files) is written as LINE names it there: `[照片]`, `[貼圖]` on Android, LINE's own
   description on a computer.

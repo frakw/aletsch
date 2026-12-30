@@ -1444,8 +1444,12 @@ pub const FORMAT: &str = "aletsch-transcript/2";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ended {
-    /// The beginning of what LINE holds.
+    /// The beginning of the chat, as far as LINE on the phone holds it.
     Beginning,
+    /// The beginning of what LINE holds on this computer. LINE gives a computer only a part of
+    /// a chat: older messages, and whole days in between, may be on the phone alone, and
+    /// nothing on the computer's screen tells of them.
+    ThisComputer,
     /// The day that was asked for (`--since`).
     Since,
     /// The time allowed (`--minutes`).
@@ -1467,10 +1471,26 @@ pub enum Ended {
 }
 
 impl Ended {
+    /// The same said of the LINE it was read from: whether a chat is whole is known of no
+    /// computer.
+    fn of(self, source: &str) -> Self {
+        match self {
+            Ended::Beginning if matches!(source, "line-windows" | "line-mac") => {
+                Ended::ThisComputer
+            }
+            other => other,
+        }
+    }
+
     /// Why nothing older was read; nothing where there is nothing older.
     pub fn why(self, chinese: bool) -> Option<&'static str> {
         let (zh, en) = match self {
             Ended::Beginning => return None,
+            Ended::ThisComputer => (
+                "這台電腦的 LINE 只有到這裡；手機上可能還有更早的，中間也可能有幾天只在手機上",
+                "LINE on this computer has nothing older; the phone may have older messages, \
+                 and whole days in between that are not here",
+            ),
             Ended::Since => ("只要求讀到這一天", "that day was asked for"),
             Ended::Time => ("設定的時間到了", "the time allowed was over"),
             Ended::Stopped => ("使用者停止", "stopped by the user"),
@@ -2254,9 +2274,9 @@ impl<'a> Reader<'a> {
                 format: FORMAT,
                 source: self.source.clone(),
                 title,
-                reached_start: ended == Ended::Beginning,
-                ended,
-                read_back_to: back_to(ended, &lines),
+                reached_start: ended.of(&self.source) == Ended::Beginning,
+                ended: ended.of(&self.source),
+                read_back_to: back_to(ended.of(&self.source), &lines),
                 gaps,
                 kind: None,
                 screens: None,
@@ -2572,9 +2592,9 @@ impl<'a> Reader<'a> {
             format: FORMAT,
             source: self.source.clone(),
             title,
-            reached_start: ended == Ended::Beginning,
-            ended,
-            read_back_to: back_to(ended, &lines),
+            reached_start: ended.of(&self.source) == Ended::Beginning,
+            ended: ended.of(&self.source),
+            read_back_to: back_to(ended.of(&self.source), &lines),
             gaps,
             kind: None,
             screens: None,
@@ -2669,7 +2689,14 @@ pub fn note(transcript: &Transcript) -> Option<String> {
         zh.push(format!("有 {} 處可能少了訊息", transcript.gaps));
         en.push(format!("messages may be missing in {} places", transcript.gaps));
     }
-    (!zh.is_empty()).then(|| format!("不完整：{}。Incomplete: {}.", zh.join("；"), en.join("; ")))
+    // Read to the end of what a computer has, and joined everywhere: then it is not known.
+    let (sure_zh, sure_en) = if transcript.ended == Ended::ThisComputer && transcript.gaps == 0 {
+        ("可能不完整", "Maybe incomplete")
+    } else {
+        ("不完整", "Incomplete")
+    };
+    (!zh.is_empty())
+        .then(|| format!("{sure_zh}：{}。{sure_en}: {}.", zh.join("；"), en.join("; ")))
 }
 
 /// The chat as LINE's phone apps write one out as text: a format other programs read.
@@ -4364,6 +4391,28 @@ mod tests {
                 assert!(second.contains(&format!("read back to {day}")), "{second}");
             }
         }
+    }
+
+    #[test]
+    fn of_a_computer_it_is_never_said_that_the_chat_is_whole() {
+        for source in ["line-windows", "line-mac"] {
+            assert_eq!(Ended::Beginning.of(source), Ended::ThisComputer);
+            assert_eq!(Ended::Time.of(source), Ended::Time);
+        }
+        assert_eq!(Ended::Beginning.of("line-android"), Ended::Beginning);
+        let (mut transcript, ..) = read_fake(0, 0, vec![10], Options::default(), false);
+        transcript.ended = transcript.ended.of("line-windows");
+        transcript.read_back_to = back_to(transcript.ended, &transcript.lines);
+        let first = transcript.lines[0].date;
+        let said = note(&transcript).unwrap();
+        assert!(said.starts_with(&format!("可能不完整：只往回讀到 {first}")), "{said}");
+        assert!(said.contains(&format!("Maybe incomplete: read back to {first}")), "{said}");
+        assert!(said.contains("LINE on this computer has nothing older"), "{said}");
+        // Where two looks could not be joined as well, it is not whole for certain.
+        transcript.gaps = 1;
+        assert!(note(&transcript).unwrap().starts_with("不完整"));
+        let json = serde_json::to_value(&transcript).unwrap();
+        assert_eq!(json["ended"], "this_computer");
     }
 
     #[test]

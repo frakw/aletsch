@@ -1,7 +1,7 @@
 //! One run of a backup, started and watched from outside: by the command line or a window.
 
 use crate::control::Control;
-use crate::line::{Options, Progress, Reader, Transcript, as_export};
+use crate::line::{Ended, Options, Progress, Reader, Transcript, as_export};
 use crate::ocr::Recognizer;
 use crate::ui::{Frame, Screen};
 use anyhow::{Context, Result};
@@ -605,6 +605,9 @@ pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
             "是否讀到聊天開頭：{}",
             match (transcript.ended.why(true), transcript.read_back_to) {
                 (None, _) => "是".to_string(),
+                (Some(why), Some(day)) if transcript.ended == Ended::ThisComputer => {
+                    format!("不知道，往回讀到 {day}（{why}）")
+                }
                 (Some(why), Some(day)) => format!("否，不完整，只往回讀到 {day}（{why}）"),
                 (Some(why), None) => format!("否，不完整（{why}）"),
             }
@@ -657,6 +660,9 @@ pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
             "Reached the beginning of the chat: {}",
             match (transcript.ended.why(false), transcript.read_back_to) {
                 (None, _) => "yes".to_string(),
+                (Some(why), Some(day)) if transcript.ended == Ended::ThisComputer => {
+                    format!("not known, read back to {day} ({why})")
+                }
                 (Some(why), Some(day)) => format!("no, incomplete, read back to {day} ({why})"),
                 (Some(why), None) => format!("no, incomplete ({why})"),
             }
