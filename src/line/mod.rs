@@ -297,6 +297,13 @@ impl Placed {
                 && room.is_some_and(|room| same_room(room, (self.at, self.at + self.height))))
     }
 
+    /// Whether this can only be a day where `other` is none. In a picture the day that floats
+    /// under the top of a list on its way looks like a divider, and lies over a row that is
+    /// not seen for it: that row, once it is, is not to be taken for the day.
+    fn is_day_over(&self, other: &Entry) -> bool {
+        is_day(&self.entry) && !is_day(other)
+    }
+
     fn whole(&self) -> bool {
         !matches!(self.entry, Entry::Piece { .. })
     }
@@ -729,7 +736,11 @@ impl Strip {
             row.at += shift;
             row.stretch = other;
             let room = row.whole().then_some((row.at, row.at + row.height));
-            if !rows.iter().any(|known| known.is_at(row.at, room)) {
+            let read = self.read;
+            if !rows
+                .iter()
+                .any(|known| known.is_at(row.at, room) && !(read && known.is_day_over(&row.entry)))
+            {
                 rows.push(row);
             }
         }
@@ -1182,7 +1193,11 @@ impl Strip {
                         !self.read && known.is_at(at, room) && known.entry == row.entry
                     })
                 })
-                .or_else(|| self.rows.iter().position(|known| known.is_at(at, room)));
+                .or_else(|| {
+                    self.rows.iter().position(|known| {
+                        known.is_at(at, room) && !(self.read && known.is_day_over(&row.entry))
+                    })
+                });
             match known {
                 None => {
                     ids.push(placed.id);
@@ -4067,6 +4082,46 @@ mod tests {
             eprintln!("{what}");
             assert!(silent <= most_silent && twice <= most_twice, "{what}");
         }
+    }
+
+    #[test]
+    fn a_message_under_the_floating_day_is_kept_once_it_is_seen() {
+        let mut strip = Strip::default();
+        (strip.read, strip.sure, strip.exact) = (true, true, true);
+        let day = |top: f64| Seen {
+            text: "2026.12.29".to_string(),
+            top,
+            height: 70.0,
+            entry: Entry::Item(Item::Date(NaiveDate::from_ymd_opt(2026, 12, 29).unwrap())),
+        };
+        // The list has just moved: the day floats at 20, over a short message at 0.
+        let mut first = vec![day(20.0)];
+        first.push(message(115.0, 90.0, Sender::Unnamed, "below", 37));
+        strip.add(first, 0.0);
+        // 800 further up that message is in view, and stays so for one more look.
+        let second = vec![
+            message(685.0, 90.0, Sender::Unnamed, "above", 35),
+            message(800.0, 90.0, Sender::Unnamed, "under", 36),
+            message(915.0, 90.0, Sender::Unnamed, "below", 37),
+        ];
+        assert_eq!(strip.add(second, 800.0).1, 2);
+        let third = vec![
+            message(785.0, 90.0, Sender::Unnamed, "above", 35),
+            message(900.0, 90.0, Sender::Unnamed, "under", 36),
+            message(1015.0, 90.0, Sender::Unnamed, "below", 37),
+        ];
+        assert_eq!(strip.add(third, 100.0).1, 0);
+        // Back to where the day floats over it: it is not taken out again.
+        strip.add(vec![day(20.0)], -900.0);
+        let texts: Vec<String> = strip
+            .oldest_first()
+            .into_iter()
+            .filter_map(|entry| match entry {
+                Entry::Item(Item::Message { text, .. }) => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, ["above", "under", "below"]);
     }
 
     #[test]
