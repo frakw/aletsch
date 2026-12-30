@@ -399,17 +399,132 @@ fn write(folder: &Path, id: u32, shown: Shown) -> Result<usize> {
     Ok(png.len())
 }
 
-/// A picture as a small PNG.
+/// A picture as a small PNG: of 256 colours, which writing and bubbles do not need and photos
+/// do well enough with. It takes about a quarter of the room of all colours.
 fn pack(pixels: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
+    let (palette, dots) = few_colours(pixels);
     let mut png = Vec::new();
     let mut encoder = png::Encoder::new(&mut png, width, height);
-    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_color(png::ColorType::Indexed);
     encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_palette(palette);
     encoder.set_compression(png::Compression::Balanced);
+    // Numbers of colours next to each other say nothing about each other.
+    encoder.set_filter(png::Filter::NoFilter);
     let mut writer = encoder.write_header()?;
-    writer.write_image_data(pixels)?;
+    writer.write_image_data(&dots)?;
     writer.finish()?;
     Ok(png)
+}
+
+/// Which of 32768 shades a dot is of: colours that hardly differ are counted together.
+fn shade(dot: &[u8]) -> usize {
+    usize::from(dot[0] >> 3) << 10 | usize::from(dot[1] >> 3) << 5 | usize::from(dot[2] >> 3)
+}
+
+/// The 256 colours (at most) a picture is best told in, and each of its dots as one of them:
+/// the shades it has are parted in two again and again, where the most dots lie furthest
+/// apart, and each part is given its mean colour.
+fn few_colours(pixels: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    // A picture that has no more colours than that keeps them as they are.
+    let mut own: HashMap<&[u8; 3], u8> = HashMap::new();
+    for dot in pixels.as_chunks::<3>().0 {
+        if !own.contains_key(dot) {
+            if own.len() == 256 {
+                own.clear();
+                break;
+            }
+            own.insert(dot, own.len() as u8);
+        }
+    }
+    if !own.is_empty() {
+        let mut palette = vec![0; own.len() * 3];
+        for (dot, at) in &own {
+            palette[usize::from(*at) * 3..][..3].copy_from_slice(dot.as_slice());
+        }
+        return (
+            palette,
+            pixels
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|dot| own[dot])
+                .collect(),
+        );
+    }
+    /// How many dots, and their red, green and blue summed up.
+    type Sum = [u64; 4];
+    let mut shades: Vec<Sum> = vec![[0; 4]; 1 << 15];
+    for dot in pixels.as_chunks::<3>().0 {
+        let sum = &mut shades[shade(dot)];
+        sum[0] += 1;
+        for colour in 0..3 {
+            sum[colour + 1] += u64::from(dot[colour]);
+        }
+    }
+    let mean = |n: usize, colour: usize| shades[n][colour + 1] as f64 / shades[n][0] as f64;
+    // How far a part spreads in the colour it spreads most in, by the dots it has.
+    let spread = |part: &[usize]| -> (f64, usize) {
+        (0..3)
+            .map(|colour| {
+                let (mut dots, mut sum, mut squares) = (0.0, 0.0, 0.0);
+                for n in part {
+                    let (count, value) = (shades[*n][0] as f64, mean(*n, colour));
+                    dots += count;
+                    sum += count * value;
+                    squares += count * value * value;
+                }
+                (squares - sum * sum / dots, colour)
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap_or((0.0, 0))
+    };
+    let all: Vec<usize> = (0..shades.len()).filter(|n| shades[*n][0] > 0).collect();
+    if all.is_empty() {
+        return (vec![0; 3], Vec::new());
+    }
+    let mut parts = vec![(spread(&all), all)];
+    while parts.len() < 256 {
+        let Some(widest) = (0..parts.len())
+            .filter(|at| parts[*at].1.len() > 1)
+            .max_by(|a, b| parts[*a].0.0.total_cmp(&parts[*b].0.0))
+        else {
+            break;
+        };
+        let ((_, colour), mut part) = parts.swap_remove(widest);
+        part.sort_by(|a, b| mean(*a, colour).total_cmp(&mean(*b, colour)));
+        // Parted at its mean, with at least one shade on either side.
+        let dots: f64 = part.iter().map(|n| shades[*n][0] as f64).sum();
+        let sum: f64 = part
+            .iter()
+            .map(|n| shades[*n][0] as f64 * mean(*n, colour))
+            .sum();
+        let middle = part
+            .partition_point(|n| mean(*n, colour) < sum / dots)
+            .clamp(1, part.len() - 1);
+        let upper = part.split_off(middle);
+        parts.push((spread(&part), part));
+        parts.push((spread(&upper), upper));
+    }
+    let mut palette = Vec::with_capacity(parts.len() * 3);
+    let mut which = vec![0u8; shades.len()];
+    for (at, (_, part)) in parts.iter().enumerate() {
+        let dots: u64 = part.iter().map(|n| shades[*n][0]).sum();
+        for colour in 0..3 {
+            let sum: u64 = part.iter().map(|n| shades[*n][colour + 1]).sum();
+            palette.push(((sum + dots / 2) / dots) as u8);
+        }
+        for n in part {
+            which[*n] = at as u8;
+        }
+    }
+    let dots = pixels
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|dot| which[shade(dot)])
+        .collect();
+    (palette, dots)
 }
 
 fn escaped(text: &str) -> String {
@@ -677,6 +792,32 @@ mod tests {
         assert!(page.contains("href=\"%5BLINE%5D%20a_b%20_%26_%20screens/0001.png\""));
         assert!(!page.contains("<script") && !page.contains("http"));
         std::fs::remove_dir_all(&out).unwrap();
+    }
+
+    #[test]
+    fn a_picture_is_told_in_few_colours_that_are_near_its_own() {
+        // Every shade of two colours, over a plain field with writing.
+        let mut pixels = Vec::new();
+        for y in 0..64u8 {
+            for x in 0..64u8 {
+                pixels.extend([x * 4, y * 4, 128]);
+            }
+        }
+        for n in 0..4096 {
+            let ink = n % 7 == 0;
+            pixels.extend(if ink { [17; 3] } else { [250, 240, 230] });
+        }
+        let (palette, dots) = few_colours(&pixels);
+        assert!(palette.len() <= 256 * 3 && dots.len() * 3 == pixels.len());
+        let packed = Picture::decode(&pack(&pixels, 64, 128).unwrap()).unwrap();
+        let far = |from: usize, to: usize| {
+            (from..to)
+                .map(|n| pixels[n].abs_diff(packed.pixels[n]))
+                .max()
+                .unwrap()
+        };
+        assert!(far(0, 64 * 64 * 3) <= 24, "{}", far(0, 64 * 64 * 3));
+        assert_eq!(far(64 * 64 * 3, pixels.len()), 0);
     }
 
     #[test]
