@@ -33,7 +33,7 @@ LINE 自己「匯出聊天」的格式：第一行是標題，每一天前面有
 | `kind` | 聊天的種類（`friend`、`group`、`community`、`official`）。只有在 Windows 上加了 `--chat-kind` 才有，所以範例裡沒有 |
 | `lines` | 訊息，由舊到新 |
 | `lines[].date`、`time` | 日期與時間，照那台裝置上 LINE 顯示的。LINE 沒有顯示時間的那一行（通知，例如範例裡的「小安已收回訊息」）沒有 `time` |
-| `lines[].sender` | 傳送者。空字串 `""` 是你自己；通知沒有這個欄位 |
+| `lines[].sender` | 傳送者。空字串 `""` 是你自己；通知沒有這個欄位；`null` 是 LINE 沒有說這則訊息是誰的（例如 LINE for Mac 的通話紀錄），這種訊息有 `time` |
 | `lines[].text` | 文字。寫的永遠是畫面樹的字（只看截圖的讀法則是辨識出來的字） |
 | `lines[].seen` | 0 到 100：畫面樹說的這則訊息的字，有百分之幾在截圖裡也照順序看到了 |
 | `screens`、`lines[].screens` | 加了 `--keep-screens` 才有（範例裡沒有）：存畫面的資料夾名稱，以及看得到這則訊息的圖片檔名 |
@@ -56,7 +56,7 @@ LINE 自己「匯出聊天」的格式：第一行是標題，每一天前面有
 
 ## In English
 
-**TXT** is the format LINE's own "export chat" writes: a title line, a line with the date before each day, and each message as time, tab, sender, tab, text. Your own messages stand under the name given with `--me` (default `我`). A line with no sender is a notice (somebody joined, left, unsent a message), written as LINE's export writes it: time, tab, text. **Its time is not LINE's:** LINE exports the notice's real time but does not show it on the screen, so here it stands at the time of the message before it on that day, or at `00:00` if there is none; the JSON tells the two apart, since a notice has no `time` there. A message you unsent yourself is left out, as in LINE's export; the JSON has it. Further lines of one message begin with two tabs. `[貼圖]` (sticker) and `[照片]` (photo) are the words LINE writes in that place; the pictures themselves are not saved. Where the transcript is not whole, a line under the title says so (`不完整：… Incomplete: …`): back to which day it was read, why it stopped, and in how many places messages may be missing. LINE's own export has the day it was saved there. Without that line the beginning was reached and no gap was found.
+**TXT** is the format LINE's own "export chat" writes: a title line, a line with the date before each day, and each message as time, tab, sender, tab, text. Your own messages stand under the name given with `--me` (default `我`). A message LINE does not tell the sender of stands under `[LINE 沒有說是誰]` ("LINE does not say who"). A line with no sender is a notice (somebody joined, left, unsent a message), written as LINE's export writes it: time, tab, text. **Its time is not LINE's:** LINE exports the notice's real time but does not show it on the screen, so here it stands at the time of the message before it on that day, or at `00:00` if there is none; the JSON tells the two apart, since a notice has no `time` there. A message you unsent yourself is left out, as in LINE's export; the JSON has it. Further lines of one message begin with two tabs. `[貼圖]` (sticker) and `[照片]` (photo) are the words LINE writes in that place; the pictures themselves are not saved. Where the transcript is not whole, a line under the title says so (`不完整：… Incomplete: …`): back to which day it was read, why it stopped, and in how many places messages may be missing. LINE's own export has the day it was saved there. Without that line the beginning was reached and no gap was found.
 
 **JSON**
 
@@ -72,7 +72,7 @@ LINE 自己「匯出聊天」的格式：第一行是標題，每一天前面有
 | `kind` | `friend`, `group`, `community` or `official`; only with `--chat-kind` on Windows, so absent here |
 | `lines` | the messages, oldest first |
 | `lines[].date`, `time` | as LINE shows them on that device. A line LINE shows no time with (a notice, such as the unsent message in the example) has no `time` |
-| `lines[].sender` | the sender; `""` is you; a notice has no such field |
+| `lines[].sender` | the sender; `""` is you; a notice has no such field; `null` where LINE does not tell who a message is from (the record of a call in LINE for Mac, say): such a message has a `time` |
 | `lines[].text` | the text: always what the app told of its screen (with `--source picture`, what was recognised) |
 | `lines[].seen` | 0 to 100: of the characters the app told for this message, how many the picture showed too, in the same order |
 | `screens`, `lines[].screens` | only with `--keep-screens` (absent here): the folder of the kept screens, and the pictures this message is seen in |

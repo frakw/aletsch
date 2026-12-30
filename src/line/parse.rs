@@ -278,7 +278,9 @@ fn parse_reply(body: &str, own: bool) -> Option<(String, String)> {
         for (at, _) in head.match_indices(replied) {
             let sender = &head[..at];
             let quoted = &head[at + replied.len()..];
-            if sender.is_empty() != own || quoted.is_empty() {
+            // (The name of the quoted sender is left out both times where LINE no longer
+            // knows it.)
+            if sender.is_empty() != own {
                 continue;
             }
             let Some(after_name) = rest
@@ -290,6 +292,12 @@ fn parse_reply(body: &str, own: bool) -> Option<(String, String)> {
             let reply_at = after_name.rfind(answer)?;
             let reply = &after_name[reply_at + answer.len()..];
             let reply = reply.strip_suffix('。').unwrap_or(reply);
+            // An answer without words is a sticker or a photo.
+            let reply = if reply.is_empty() {
+                MEDIA_PLACEHOLDER
+            } else {
+                reply
+            };
             return Some((sender.to_string(), reply.to_string()));
         }
     }
@@ -448,6 +456,24 @@ mod tests {
             text: text.to_string(),
             time: time(h, m),
         }
+    }
+
+    #[test]
+    fn a_reply_to_somebody_line_no_longer_names_is_not_ones_own() {
+        assert_eq!(
+            parse_row(
+                "Alice回覆的訊息。的原始訊息：。回覆內容：see you。, 下午 7:33",
+                &[]
+            ),
+            message("Alice", "see you", 19, 33)
+        );
+        assert_eq!(
+            parse_row(
+                "Alice回覆Bob的訊息。Bob的原始訊息：hi。回覆內容：。, 下午 7:33",
+                &[]
+            ),
+            message("Alice", MEDIA_PLACEHOLDER, 19, 33)
+        );
     }
 
     #[test]

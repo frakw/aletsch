@@ -2055,7 +2055,8 @@ impl<'a> Reader<'a> {
             check.mark(&mut transcript.lines);
         }
         for line in &mut transcript.lines {
-            line.cut = line.time.is_some() && self.screen.cut_short(&line.text);
+            line.cut = line.time.is_some()
+                && (self.screen.cut_short(&line.text) || ends_at_the_limit(&line.text));
         }
         for (line, mark) in transcript.lines.iter_mut().zip(marks) {
             if line.seen.is_none() {
@@ -2064,6 +2065,11 @@ impl<'a> Reader<'a> {
         }
         if let (Some(keeper), Some((shots, rows))) = (&mut self.keeper, self.placed.take()) {
             keeper.name_in(&mut transcript, shots, &rows, self.options.since.is_some());
+        }
+        for line in &mut transcript.lines {
+            if line.text.contains('\u{fffc}') {
+                line.text = line.text.replace('\u{fffc}', SMALL_PICTURE);
+            }
         }
         Ok(transcript)
     }
@@ -2611,6 +2617,16 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Whether a text is as long as LINE on a computer tells one at most, and ends the way it cuts
+/// a longer one off.
+fn ends_at_the_limit(text: &str) -> bool {
+    text.ends_with("...") && text.chars().count() >= 990
+}
+
+/// Stands for a small picture in a text (one of LINE's own emoji), of which LINE tells screen
+/// readers only that something is there.
+const SMALL_PICTURE: &str = "(emoji)";
+
 /// What is written under a text LINE showed only the beginning of.
 pub const CUT: &str = "[LINE 只顯示了開頭，後面還有]";
 
@@ -2732,6 +2748,13 @@ mod tests {
         };
         assert_eq!(unnamed("Alice").as_deref(), Some("Alice"));
         assert_eq!(unnamed("Book club"), None);
+    }
+
+    #[test]
+    fn a_text_line_cuts_off_is_known_by_its_length_and_end() {
+        assert!(ends_at_the_limit(&("字".repeat(994) + "...")));
+        assert!(!ends_at_the_limit(&"字".repeat(997)));
+        assert!(!ends_at_the_limit("well..."));
     }
 
     #[test]

@@ -252,8 +252,9 @@ impl Reach {
     }
 
     /// The list went this far for the last turn. Where it stood, or hardly went (it came to
-    /// its end), or went further than it was asked to, that tells little or nothing: it is
-    /// never turned less than was asked for, nor more than three times as much.
+    /// its end), that tells nothing. It is turned no more than three times as much as was
+    /// asked for, and no less than half: in some chats LINE goes half as far again as it is
+    /// told, and too little of the look before would be left in view.
     fn went(&mut self, moved: f64) {
         let asked = std::mem::take(&mut self.asked);
         if asked.abs() < 50.0 || moved * asked <= 0.0 {
@@ -261,7 +262,7 @@ impl Reach {
         }
         let share = moved / asked;
         if share >= 0.3 {
-            self.factor = (self.factor / share).clamp(1.0, 3.0);
+            self.factor = (self.factor / share).clamp(0.5, 3.0);
         }
     }
 }
@@ -1383,6 +1384,11 @@ mod glass_tests {
         assert_eq!(reach.turn(300.0), 600.0);
         reach.went(0.0);
         assert_eq!(reach.turn(-300.0), -600.0);
+        // Half as far again as it is told: turned less.
+        let mut reach = Reach::default();
+        reach.turn(282.0);
+        reach.went(423.0);
+        assert_eq!(reach.turn(282.0), 188.0);
         // Older versions go as far as they are told.
         let mut reach = Reach::default();
         reach.turn(300.0);

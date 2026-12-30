@@ -164,8 +164,9 @@ Two files named after the chat:
   message (on a phone, a very long text with "show all" under it, or a note card ending in
   "…"), the message has `"cut": true` in the JSON, a line `[LINE 只顯示了開頭，後面還有]`
   ("LINE showed only the beginning, there is more") under it in the text file, and the report
-  at the end counts such messages; the page of `--keep-screens` says it too. The UI tree holds
-  the whole text, so it never has this mark.
+  at the end counts such messages; the page of `--keep-screens` says it too. The UI tree
+  usually holds the whole text; LINE for Mac cuts one of about a thousand characters or more off
+  with "...", and that has the mark too.
 * **`[未能讀出的內容]`** ("content that could not be read"): reading pictures alone, a
   message that was seen but could not be read is written as this line, with its sender and
   time, rather than left out silently.
@@ -694,9 +695,31 @@ minutes.
 * The messages missed were mostly photos, videos or stickers; most are written as content that could
   not be read.
 
-**Reading the tree (the default) has a known fault too**: LINE for Mac does not say who made a
-call ("取消", "未接來電", the length of a call), and aletsch writes them all as one's own. From
-pictures the side is seen.
+**Reading the tree (the default) was laid beside LINE's own export of the same chats**, taken on
+the phone of the same account. The readings are from before the corrections below, which were
+not run on LINE again:
+
+| Chat | What was compared | Messages | Found | Wrong sender | Wrong time | Out of order |
+|---|---|---|---|---|---|---|
+| a friend | all the Mac showed (about 3 minutes) | 448 | 448 | 0 | 0 | 0 |
+| a community | the latest 33 days (about 10 minutes) | 1373 | 1278 | 1 | 0 | 0 |
+
+* Of the 95 missing in the community 90 are photos sent several at once: one row in LINE, a line
+  each in the export. The rest are notices worded differently, and the kinds below.
+* Found by this and corrected: a message written twice because the list was read while it still
+  moved (three); somebody else's reply written as one's own where LINE no longer names whom it
+  answers (one); replies that are only a sticker written as empty (six); a text of about a
+  thousand characters cut off by LINE without a word about it (one).
+* Of LINE's own emoji in a text the tree says only that a small picture is there: it is written
+  as `(emoji)`. The export has its name.
+* In the chat with a friend the phone has three older messages (of 2024). What was read here
+  begins in 2025, and aletsch said it had reached the beginning; whether the Mac does not have
+  them or they were missed was not checked.
+
+**When the tree is read (the default), LINE for Mac does not say whose a call was** ("取消",
+"未接來電", the length of a call): the sender of such a message is written as `[LINE 沒有說是誰]`
+("LINE does not say who"), and `null` in the JSON, rather than guessed. From pictures the side is
+seen.
 
 * A chat with a picture behind it is refused: seen on three communities, after half a minute
   to two minutes.
