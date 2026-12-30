@@ -1696,7 +1696,9 @@ impl Layout {
                     let far = px(60.0);
                     let mut sign: Option<Rect> = None;
                     if frame.width().min(frame.height()) >= px(180.0) {
-                        let inset = px(12.0);
+                        // Well inside the round corners of the field, at any density: the
+                        // sign is far from every edge anyway.
+                        let inset = px(28.0);
                         for y in (frame.y0 + inset..frame.y1.saturating_sub(inset)).step_by(2) {
                             for x in (frame.x0 + inset..frame.x1.saturating_sub(inset)).step_by(2) {
                                 if !near(pixel(picture, x, y), fill, 24) {
@@ -5375,6 +5377,39 @@ mod tests {
         assert_eq!(parts.len(), 2, "{:#?}", layout.found);
         assert!(!parts[0].text && parts[0].solid >= 0.9 && !parts[0].loose);
         assert!(parts[1].text);
+    }
+
+    #[test]
+    fn a_photo_that_is_gone_has_round_corners() {
+        // The corners of the field are cut round, further in than a few dots (more so on
+        // a phone of a lower density), and the wallpaper shows there: that is no sign.
+        let mut canvas = Canvas::new();
+        canvas.fill(114, 500, 424, 810, WHITE);
+        for (x, y) in [(114, 500), (376, 500), (114, 762), (376, 762)] {
+            for dy in 0..48usize {
+                for dx in 0..48usize {
+                    let from_x = if x == 114 { 48 - dx } else { dx + 1 };
+                    let from_y = if y == 500 { 48 - dy } else { dy + 1 };
+                    if from_x * from_x + from_y * from_y > 48 * 48 {
+                        canvas.fill(x + dx, y + dy, x + dx + 1, y + dy + 1, WALL);
+                    }
+                }
+            }
+        }
+        canvas.fill(249, 635, 289, 675, BLACK);
+        canvas.fill(441, 774, 527, 794, BLACK);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        let photo = layout.found.iter().find_map(|one| match one {
+            Found::Message(message) if message.parts[0].frame.height() > 250 => {
+                Some(message.parts[0].clone())
+            }
+            _ => None,
+        });
+        assert!(
+            photo.is_some_and(|part| !part.text && !part.loose),
+            "{:?}",
+            layout.found
+        );
     }
 
     #[test]
