@@ -1152,6 +1152,10 @@ impl Layout {
             }
         }
 
+        if m.foot.is_none() {
+            bottom = under_a_shade(picture, wall, strip, bottom, u).unwrap_or(bottom);
+        }
+
         let model = wallpaper.filter(|model| model.fits(width, top, bottom));
         // What lies over the top of the list (an announcement, an advertisement) reaches
         // across it, all but a narrow margin; the list itself draws nothing left of the
@@ -2640,6 +2644,38 @@ impl Layout {
     }
 }
 
+/// Where a shade begins that LINE may lay over the last rows of the list, from one edge of
+/// the screen to the other: the wallpaper shows through it, much darker. What stands under
+/// it is not of the colours of the chat, and is read when the list has moved on.
+fn under_a_shade(
+    picture: &Picture,
+    wall: Colour,
+    strip: usize,
+    bottom: usize,
+    u: f64,
+) -> Option<usize> {
+    let px = |units: f64| (units * u).round() as usize;
+    let width = picture.width as usize;
+    if bottom < px(400.0) || wall.iter().all(|part| *part < 60) {
+        return None;
+    }
+    // Neither edge is ever drawn on by a message.
+    let edges = |y: usize, colour: Colour| {
+        [(0, strip), (width - strip, width)]
+            .iter()
+            .all(|(x0, x1)| (*x0..*x1).all(|x| near(pixel(picture, x, y), colour, 6)))
+    };
+    let shade = pixel(picture, strip / 2, bottom - px(10.0));
+    if (0..3).any(|i| u16::from(shade[i]) * 2 > u16::from(wall[i])) {
+        return None;
+    }
+    // (The last rows may be of the line over the field a message is written in.)
+    let last = bottom - px(6.0);
+    let begins = (0..last).rev().find(|y| !edges(*y, shade))? + 1;
+    ((px(40.0)..=px(200.0)).contains(&(bottom - begins)) && edges(begins - 1, wall))
+        .then_some(begins)
+}
+
 /// Whether a field ends in the foot of a card, under a thin line from edge to edge.
 fn ends_as_a_card(picture: &Picture, frame: Rect, fill: Colour, u: f64) -> bool {
     line_over_a_foot(picture, frame, fill, u).is_some()
@@ -3844,8 +3880,13 @@ impl<G: Glass> Sight<G> {
         let step = self.step(&metrics);
         let from = layout.free_from.max(layout.top);
         // What the edge of the list cuts off is not whole: it is read when it is.
+        // (An announcement over the top of the list ends in round corners: it is told at the
+        // edge of the screen, and reaches further down in the middle, where the messages
+        // are. A bubble that begins right there goes on under it.)
         let under = if self.early {
             px(metrics.floats)
+        } else if layout.free_from > layout.top {
+            px(16.0)
         } else {
             px(6.0)
         };
@@ -6299,6 +6340,35 @@ mod tests {
             marks(&canvas.0, &layout, false)
         };
         assert_eq!(moved_by(&look(0), &look(307)), Some(307.0));
+    }
+
+    #[test]
+    fn a_shade_over_the_last_rows_of_the_list_ends_it() {
+        let look = |shade: bool| {
+            let mut canvas = Canvas::new();
+            // A text that goes on under the foot of the list.
+            canvas.fill(114, 1500, 700, 2203, [42, 42, 42]);
+            for line in 0..11 {
+                canvas.fill(150, 1524 + line * 56, 600, 1564 + line * 56, WHITE);
+            }
+            if shade {
+                for y in 2096..2203 {
+                    for x in 0..1080 {
+                        let was = pixel(&canvas.0, x, y);
+                        canvas.fill(x, y, x + 1, y + 1, was.map(|part| part / 7));
+                    }
+                }
+            }
+            Layout::of(&canvas.0, METRICS, None)
+        };
+        let (plain, shaded) = (look(false), look(true));
+        assert_eq!(plain.bottom, 2203);
+        assert_eq!(shaded.bottom, 2096);
+        let Some(Found::Message(message)) = shaded.found.last() else {
+            panic!("a message: {:#?}", shaded.found)
+        };
+        assert_eq!(message.parts.len(), 1, "{message:#?}");
+        assert_eq!(message.frame.y1, 2096);
     }
 
     #[test]
