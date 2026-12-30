@@ -53,6 +53,189 @@ final class Transcript {
     int gaps;
     final List<Line> lines = new ArrayList<Line>();
 
+    /** The first day that is here as a whole, where the chat is not whole; null where it is. */
+    LocalDate readBackTo() {
+        return ended == Ended.BEGINNING || lines.isEmpty() ? null : lines.get(0).date;
+    }
+
+    /**
+     * Two readings of one chat as one: `newer` as far as it goes back, before it what `older` has.
+     * They are put together at a day `newer` has as a whole, and only where `older` was read from
+     * that day or a later one, so that nothing can be missing between them; null where they do
+     * not meet, or `older` adds nothing.
+     */
+    static Transcript join(Transcript newer, Transcript older) {
+        LocalDate seam = newer.readBackTo();
+        if (seam == null || older.lines.isEmpty() || !newer.title.equals(older.title)
+                || older.lines.get(older.lines.size() - 1).date.isBefore(seam) || !older.lines.get(0).date.isBefore(seam)) {
+            return null;
+        }
+        // Two chats may have one title: the messages the day begins with have to be the same.
+        int first = 0;
+        while (older.lines.get(first).date.isBefore(seam)) {
+            first += 1;
+        }
+        boolean meet = false;
+        for (int a = 0; a < Math.min(5, newer.lines.size()); a++) {
+            for (int b = first; b < Math.min(first + 5, older.lines.size()); b++) {
+                Line one = newer.lines.get(a);
+                Line two = older.lines.get(b);
+                meet |= one.date.equals(two.date) && one.text.equals(two.text)
+                        && (one.time == null ? two.time == null : one.time.equals(two.time));
+            }
+        }
+        if (!meet) {
+            return null;
+        }
+        Transcript whole = new Transcript();
+        whole.title = newer.title;
+        whole.fromHere = newer.fromHere;
+        whole.ended = older.ended;
+        whole.reachedStart = older.reachedStart;
+        // Which of its gaps are in what is left out of `older` is not known: all are told.
+        whole.gaps = newer.gaps + older.gaps;
+        for (Line line : older.lines) {
+            if (line.date.isBefore(seam)) {
+                whole.lines.add(line);
+            }
+        }
+        whole.lines.addAll(newer.lines);
+        return whole;
+    }
+
+    /**
+     * What is to be kept of a reading and the one saved before: the two joined, whichever of
+     * them is the newer. The new one alone where it is whole or nothing was saved; null where
+     * the two do not meet, and the new one has to be kept beside the other.
+     */
+    static Transcript kept(Transcript now, Transcript saved) {
+        if (saved == null || saved.lines.isEmpty() || now.ended == Ended.BEGINNING && !now.fromHere) {
+            return now;
+        }
+        Transcript joined = now.fromHere ? join(saved, now) : join(now, saved);
+        if (joined != null) {
+            return joined;
+        }
+        // One that goes as far back and as far on as the saved one takes its place.
+        boolean covers = !now.lines.isEmpty() && !now.fromHere && !now.lines.get(0).date.isAfter(saved.lines.get(0).date);
+        return covers ? now : null;
+    }
+
+    /** What `json` wrote, read back; null where the text is not that. */
+    static Transcript fromJson(String text) {
+        try {
+            java.util.Map<?, ?> all = (java.util.Map<?, ?>) new Json(text).value();
+            if (!FORMAT.equals(all.get("format"))) {
+                return null;
+            }
+            Transcript back = new Transcript();
+            back.title = (String) all.get("title");
+            back.reachedStart = Boolean.TRUE.equals(all.get("reached_start"));
+            back.gaps = Integer.parseInt((String) all.get("gaps").toString());
+            back.fromHere = all.containsKey("read_from");
+            for (Ended end : Ended.values()) {
+                if (end.name.equals(all.get("ended"))) {
+                    back.ended = end;
+                }
+            }
+            for (Object one : (List<?>) all.get("lines")) {
+                java.util.Map<?, ?> told = (java.util.Map<?, ?>) one;
+                Line line = new Line();
+                line.date = LocalDate.parse((String) told.get("date"));
+                line.time = (String) told.get("time");
+                line.sender = (String) told.get("sender");
+                line.text = (String) told.get("text");
+                back.lines.add(line);
+            }
+            return back;
+        } catch (RuntimeException broken) {
+            return null;
+        }
+    }
+
+    /** As much of JSON as `json` writes: numbers are given back as their letters. */
+    private static final class Json {
+        private final String text;
+        private int at;
+
+        Json(String text) {
+            this.text = text;
+        }
+
+        private char next() {
+            while (Character.isWhitespace(text.charAt(at))) {
+                at += 1;
+            }
+            return text.charAt(at);
+        }
+
+        private void pass(char wanted) {
+            if (next() != wanted) {
+                throw new IllegalArgumentException();
+            }
+            at += 1;
+        }
+
+        Object value() {
+            char first = next();
+            if (first == '{') {
+                java.util.Map<String, Object> all = new java.util.HashMap<String, Object>();
+                pass('{');
+                while (next() != '}') {
+                    if (!all.isEmpty()) {
+                        pass(',');
+                    }
+                    String name = word();
+                    pass(':');
+                    all.put(name, value());
+                }
+                pass('}');
+                return all;
+            } else if (first == '[') {
+                List<Object> all = new ArrayList<Object>();
+                pass('[');
+                while (next() != ']') {
+                    if (!all.isEmpty()) {
+                        pass(',');
+                    }
+                    all.add(value());
+                }
+                pass(']');
+                return all;
+            } else if (first == '"') {
+                return word();
+            }
+            int from = at;
+            while (at < text.length() && ",]} \n".indexOf(text.charAt(at)) < 0) {
+                at += 1;
+            }
+            String bare = text.substring(from, at);
+            return bare.equals("null") ? null : bare.equals("true") ? Boolean.TRUE : bare.equals("false") ? Boolean.FALSE : bare;
+        }
+
+        private String word() {
+            pass('"');
+            StringBuilder out = new StringBuilder();
+            while (text.charAt(at) != '"') {
+                char letter = text.charAt(at++);
+                if (letter != '\\') {
+                    out.append(letter);
+                    continue;
+                }
+                char which = text.charAt(at++);
+                if (which == 'u') {
+                    out.append((char) Integer.parseInt(text.substring(at, at + 4), 16));
+                    at += 4;
+                } else {
+                    int known = "nrtbf".indexOf(which);
+                    out.append(known >= 0 ? "\n\r\t\b\f".charAt(known) : which);
+                }
+            }
+            at += 1;
+            return out.toString();
+        }
+    }
+
     /** How many messages stand before the first day divider: they have no date. */
     static int undated(List<Item> items) {
         int count = 0;
@@ -160,7 +343,7 @@ final class Transcript {
         out.append(",\n  \"reached_start\": ").append(reachedStart);
         out.append(",\n  \"ended\": ");
         quoted(ended.name, out);
-        if (ended != Ended.BEGINNING && !lines.isEmpty()) {
+        if (readBackTo() != null) {
             out.append(",\n  \"read_back_to\": ");
             quoted(lines.get(0).date.toString(), out);
         }

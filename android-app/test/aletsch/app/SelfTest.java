@@ -307,6 +307,35 @@ public final class SelfTest {
         check("from here says so", older.export("我").split("\n", 3)[1], "不完整：從 " + newest
                 + " 的一則訊息開始往回讀，比它新的不在這裡。Incomplete: read back from a message of " + newest + ", nothing newer is here.");
         check("and its JSON", older.json().contains("\"ended\": \"beginning\",\n  \"read_from\": \"" + newest + "\""), true);
+        // The part joined to the one before it is the whole chat, also when read back from its file.
+        Transcript newer = Transcript.fromJson(some.json());
+        check("read back", newer.json(), some.json());
+        check("read back from here", Transcript.fromJson(older.json()).json(), older.json());
+        LocalDate seam = newer.readBackTo();
+        Transcript below = new Transcript();
+        below.title = older.title;
+        below.fromHere = true;
+        below.ended = Transcript.Ended.BEGINNING;
+        below.reachedStart = true;
+        for (Transcript.Line line : whole.truth) {
+            if (line.date.isBefore(seam) || line.date.equals(seam) && below.lines.size() % 2 == 0) {
+                below.lines.add(line);
+            }
+        }
+        Transcript joined = Transcript.kept(below, newer);
+        List<String> together = new ArrayList<String>();
+        for (Transcript.Line line : joined.lines) {
+            together.add(key(line));
+        }
+        check("joined", together.equals(truth) + " " + joined.note() + " " + joined.reachedStart, "true null true");
+        check("the newest again, joined to the whole", Transcript.kept(newer, joined).lines.size(), truth.size());
+        while (!below.lines.get(below.lines.size() - 1).date.isBefore(seam)) {
+            below.lines.remove(below.lines.size() - 1);
+        }
+        check("parts that do not meet", Transcript.kept(below, newer), null);
+        newer.title = "another";
+        check("another chat", Transcript.join(newer, joined), null);
+        check("not ours", Transcript.fromJson("{\"format\": \"x\"}") + " " + Transcript.fromJson("[LINE]"), "null null");
         FakeChat breaks = new FakeChat(7, 200, true, false);
         breaks.breaksAt = whole.looks / 2;
         reader = new Reader(breaks, LocalDate.of(2026, 12, 27), 0);

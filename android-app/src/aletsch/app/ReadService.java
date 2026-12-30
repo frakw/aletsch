@@ -51,6 +51,8 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
     private boolean narrow = true;
     /** Whether a row is asked for with all under it at once (`single=1` in `tune.txt`: not). */
     private boolean together = true;
+    /** Whether a reading is joined to the one saved before (`join=0` in `tune.txt`: not). */
+    private boolean join = true;
     /** Whether `looks.txt` is written: one line a look, numbers only (`trace=1`). */
     private boolean traced;
     /** Whether `rows.txt` is written: every look with its rows, words and all (`trace=2`). */
@@ -220,6 +222,22 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         }
         String name = "[LINE] " + transcript.fileName();
         long writing = SystemClock.uptimeMillis();
+        int read = transcript.lines.size();
+        String beside = "";
+        if (join && LINE.equals(target) && !transcript.lines.isEmpty()) {
+            Transcript kept = Transcript.kept(transcript, saved(new File(folder, name + ".json")));
+            if (kept == null) {
+                // It does not meet what was saved before: neither may take the other's place.
+                name += Words.of("（", " (") + transcript.lines.get(0).date + Words.of(" 到 ", " to ")
+                        + transcript.lines.get(read - 1).date + Words.of("）", ")");
+                beside = Words.of("\n和先前存的那一份接不起來（中間可能有缺），所以另外存一份。", "\nIt does not meet what was saved before (something may be missing between), so it is kept beside it.");
+            } else if (kept != transcript) {
+                beside = Words.of("\n這次讀到 ", "\nRead this time: ") + read + Words.of(" 行，已和先前存的那一份接起來。", " lines, joined to what was saved before.");
+                Transcript part = transcript;
+                transcript = kept;
+                forget(part);
+            }
+        }
         File text = new File(folder, name + ".txt");
         File json = new File(folder, name + ".json");
         write(text, transcript.export(Words.of("我", "Me")));
@@ -229,10 +247,10 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         handOn();
         forget(transcript);
         if (LINE.equals(target)) {
-            hold(Math.max(held, 0) + transcript.lines.size());
+            hold(Math.max(held, 0) + read);
         }
         // Numbers only: how long the run took and where the time went.
-        write(new File(folder, "timing.txt"), "lines=" + transcript.lines.size()
+        write(new File(folder, "timing.txt"), "lines=" + read + " lines_kept=" + transcript.lines.size()
                 + " reached_start=" + transcript.reachedStart + " ended=" + transcript.ended.name + " gaps=" + transcript.gaps
                 + " ms_reading=" + reader.millisReading + " ms_going_down=" + reader.millisGoingDown
                 + " looks=" + reader.looks + " looks_going_down=" + reader.looksGoingDown
@@ -249,6 +267,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         String ended = (reader.failed != null ? Words.of("中途出錯，只留下讀到的部分（", "It failed on the way, what was read is kept (") + reader.failed + Words.of("）：", "): ") : Words.of("讀完了：", "Done: ")) + transcript.lines.size() + Words.of(" 行", " lines")
                 + (transcript.note() == null ? Words.of("，已讀到開頭，沒有發現缺漏", ", read to the beginning, no gap found")
                         : "\n" + transcript.note())
+                + beside
                 + (transcript.ended == Transcript.Ended.LINES ? "\n" + FULL : "")
                 + "\n" + text.getPath();
         if (expected != null) {
@@ -317,6 +336,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         together = true;
         traced = false;
         kept = false;
+        join = true;
         most = Reader.LINES_PER_START;
         try {
             for (String line : new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).split("\n")) {
@@ -335,6 +355,8 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
                     kept = pair[1].equals("2");
                 } else if (pair[0].equals("lines")) {
                     most = Integer.parseInt(pair[1]);
+                } else if (pair[0].equals("join")) {
+                    join = !pair[1].equals("0");
                 } else if (pair[0].equals("single")) {
                     together = !pair[1].equals("1");
                 } else if (pair[0].equals("whole")) {
@@ -387,6 +409,15 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         if (reader.kept != null) {
             put(new File(folder, "rows.txt"), reader.kept.toString(), true);
             reader.kept.setLength(0);
+        }
+    }
+
+    /** A reading saved before; null where there is none, or none of this kind. */
+    private static Transcript saved(File json) {
+        try {
+            return Transcript.fromJson(new String(java.nio.file.Files.readAllBytes(json.toPath()), StandardCharsets.UTF_8));
+        } catch (Exception none) {
+            return null;
         }
     }
 
