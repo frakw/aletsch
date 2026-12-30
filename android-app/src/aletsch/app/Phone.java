@@ -99,7 +99,41 @@ final class Phone {
         return words.isEmpty() ? Parse.MEDIA_PLACEHOLDER : words;
     }
 
-    private static Found message(Node node, double screenWidth) {
+    private static Node first(List<Node> all, String id) {
+        for (Node part : all) {
+            if (part.id.equals(id)) {
+                return part;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether a message without a name is somebody else's. The user's own stand on the right,
+     * their time on the left of them. Told by the parts of the row alone: on a tablet the chat
+     * takes only a part of the screen, beside the list of chats, so where a bubble is on the
+     * screen says nothing.
+     */
+    private static boolean fromLeft(Node row, List<Node> all) {
+        if (first(all, "chat_ui_row_thumbnail") != null) {
+            return true;
+        }
+        Node bubble = first(all, "chat_ui_row_message_layout");
+        if (bubble == null) {
+            return false;
+        }
+        Node time = first(all, "chat_ui_row_timestamp");
+        if (time != null && time.x + time.width <= bubble.x) {
+            return false;
+        }
+        if (time != null && time.x >= bubble.x + bubble.width) {
+            return true;
+        }
+        // The time is under the message or out of view: then by the side it stands nearer to.
+        return bubble.x - row.x < row.x + row.width - (bubble.x + bubble.width);
+    }
+
+    private static Found message(Node node) {
         List<Node> all = node.walk();
         Found found = new Found();
         found.y = node.y;
@@ -111,27 +145,14 @@ final class Phone {
         }
         String stamp = valueOf(all, "chat_ui_row_timestamp");
         LocalTime time = stamp == null ? null : Parse.clock(stamp);
-        // Who sent it, as far as the row shows: the user's own stand on the right, without a picture.
+        // Who sent it, as far as the row shows.
         int sender;
         String name = valueOf(all, "chat_ui_row_sender");
         boolean ofAMessage = false;
         if (name != null) {
             sender = Item.NAMED;
         } else {
-            boolean fromLeft = false;
-            for (Node part : all) {
-                if (part.id.equals("chat_ui_row_thumbnail")) {
-                    fromLeft = true;
-                }
-            }
-            if (!fromLeft) {
-                for (Node part : all) {
-                    if (part.id.equals("chat_ui_row_message_layout")) {
-                        fromLeft = part.x < screenWidth * 0.2;
-                        break;
-                    }
-                }
-            }
+            boolean fromLeft = fromLeft(node, all);
             sender = fromLeft ? Item.UNNAMED : Item.ME;
         }
         // A row with the picture of its sender or a bubble is a message, whether its time is in
@@ -206,7 +227,7 @@ final class Phone {
     }
 
     /** Take one row of the message list apart. A row may hold a day divider and a message. */
-    static List<Found> entries(Node row, LocalDate today, double screenWidth) {
+    static List<Found> entries(Node row, LocalDate today) {
         List<Found> found = new ArrayList<Found>();
         for (Node node : row.walk()) {
             if (node.id.equals("chat_ui_row_date_indicator")) {
@@ -226,7 +247,7 @@ final class Phone {
                     found.add(day);
                 }
             } else if (node.id.equals("chat_ui_row_swipeable_framelayout")) {
-                Found one = message(node, screenWidth);
+                Found one = message(node);
                 if (one != null) {
                     found.add(one);
                 }

@@ -48,7 +48,7 @@ public final class Replay {
                         continue;
                     }
                     chats += 1;
-                    List<Strip.Seen> seen = Strip.seen(list.children, list.y, list.y + list.height, root.width, today, false, false);
+                    List<Strip.Seen> seen = Strip.seen(list.children, list.y, list.y + list.height, today, false, false);
                     for (Strip.Seen one : seen) {
                         rows += 1;
                         if (one.piece != null) {

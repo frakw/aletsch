@@ -58,7 +58,6 @@ final class Reader {
     private double listY;
     private double listWidth;
     private double listHeight;
-    private double screenWidth;
     /** The day or time of the last look that is not understood; null if there is none. */
     private String strange;
     /** Whether the chat left the screen while it was read. */
@@ -138,7 +137,7 @@ final class Reader {
                     strange = Phone.strangeWords(row, today);
                 }
             }
-            return Strip.seen(list.children, listY, listY + listHeight, screenWidth, today, top, bottom);
+            return Strip.seen(list.children, listY, listY + listHeight, today, top, bottom);
         } finally {
             nanosParsing += System.nanoTime() - began;
         }
@@ -203,7 +202,6 @@ final class Reader {
         listY = list.y;
         listWidth = list.width;
         listHeight = list.height;
-        screenWidth = root.width;
         Node header = root.named(Phone.CHAT_TITLE);
         Transcript transcript = new Transcript();
         transcript.title = header == null ? "" : header.text;

@@ -158,7 +158,6 @@ struct Edges {
 #[derive(Clone, Copy)]
 struct View {
     list: Frame,
-    screen_width: f64,
     today: NaiveDate,
     /// Whether the rows are read from pictures: then a row in view as a whole shows all
     /// there is to see of it, and a message without a time is one whose time was not found.
@@ -168,7 +167,7 @@ struct View {
 fn seen(rows: &[Node], view: View, edges: Edges) -> Vec<Seen> {
     let mut all = Vec::new();
     for row in rows {
-        let found = phone::entries(row, view.today, view.screen_width);
+        let found = phone::entries(row, view.today);
         if found.is_empty() {
             // Of a phone's row too little may be in view to tell what it is (the count of
             // its reactions alone): that is no sentence about a row.
@@ -1790,7 +1789,6 @@ pub struct Reader<'a> {
     /// Lets the run be ended from outside and tells how far it is.
     control: Arc<Control>,
     today: NaiveDate,
-    screen_width: f64,
     /// The picture of the screen laid against what the app tells, where that is wanted.
     check: Option<crate::check::Check>,
     progress: Box<dyn FnMut(Progress) + 'a>,
@@ -1819,7 +1817,6 @@ impl<'a> Reader<'a> {
             options,
             control,
             today: chrono::Local::now().date_naive(),
-            screen_width: 0.0,
             check: None,
             progress: Box::new(|_| {}),
             told: Progress::default(),
@@ -2005,7 +2002,6 @@ impl<'a> Reader<'a> {
             sleep(SETTLE * 2);
             root = self.screen.read()?;
         }
-        self.screen_width = root.frame.width;
         let window = Window::of(&root);
         let list = window
             .message_list
@@ -2082,7 +2078,6 @@ impl<'a> Reader<'a> {
 
         let view = View {
             list,
-            screen_width: self.screen_width,
             today: self.today,
             pictures: self.screen.reads_pictures(),
         };

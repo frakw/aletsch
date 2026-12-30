@@ -86,11 +86,11 @@ final class Strip {
      * cut off by the edge of the list may lack its sender or its time, and its place is not its
      * real one. `top` and `bottom` say whether the rows at those edges are known to be whole.
      */
-    static List<Seen> seen(List<Node> rows, double listY, double listBottom, double screenWidth,
+    static List<Seen> seen(List<Node> rows, double listY, double listBottom,
             LocalDate today, boolean top, boolean bottom) {
         List<Seen> all = new ArrayList<Seen>();
         for (Node row : rows) {
-            List<Phone.Found> found = Phone.entries(row, today, screenWidth);
+            List<Phone.Found> found = Phone.entries(row, today);
             if (found.isEmpty()) {
                 // Of a row too little may be in view to tell what it is: that is no line.
                 if (Phone.isRow(row)) {

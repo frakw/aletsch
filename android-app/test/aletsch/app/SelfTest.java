@@ -421,7 +421,7 @@ public final class SelfTest {
         check("title", root.named(Phone.CHAT_TITLE).text, "Book club");
         StringBuilder got = new StringBuilder();
         for (Node row : root.named(Phone.MESSAGE_LIST).children) {
-            for (Phone.Found found : Phone.entries(row, LocalDate.of(2026, 12, 27), 1080.0)) {
+            for (Phone.Found found : Phone.entries(row, LocalDate.of(2026, 12, 27))) {
                 got.append(found.item.key()).append('|');
             }
         }
