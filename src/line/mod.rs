@@ -1256,6 +1256,39 @@ fn undated(entries: &[Entry]) -> usize {
         .count()
 }
 
+/// Where the divider of a day was probably not made out: the times of a day run back there and
+/// do not come back within the next messages. (Where they do, a message or two arrived late:
+/// LINE puts those where they arrived, with the time they were sent at.)
+fn missed_days(entries: &[Entry]) -> Vec<usize> {
+    const LATE: usize = 3;
+    let mut missed = Vec::new();
+    let mut begins = 0;
+    for day in entries.split_inclusive(|entry| {
+        matches!(
+            entry,
+            Entry::Item(Item::Date(_) | Item::DayWithoutYear { .. })
+        )
+    }) {
+        let times: Vec<_> = day
+            .iter()
+            .enumerate()
+            .filter_map(|(at, entry)| match entry {
+                Entry::Item(Item::Message { time, .. }) => Some((begins + at, *time)),
+                _ => None,
+            })
+            .collect();
+        for (n, two) in times.windows(2).enumerate() {
+            let (before, (at, time)) = (two[0].1, two[1]);
+            let mut next = times[n + 2..].iter().take(LATE);
+            if time < before && !next.any(|(_, later)| *later >= before) {
+                missed.push(at);
+            }
+        }
+        begins += day.len();
+    }
+    missed
+}
+
 /// A place on the screen as a place among the rows, the first of them from 0 to 1: how the
 /// rows of a list that tells all of them are counted.
 fn by_rows(rows: &[(f64, f64)], at: f64) -> f64 {
@@ -2015,7 +2048,7 @@ impl<'a> Reader<'a> {
         let mut gaps = strip.gaps + self.screen.lost();
         let read = strip.rows.len();
         let shots = std::mem::take(&mut strip.shots);
-        let (entries, rooms, loose) = strip.oldest_first_placed();
+        let (mut entries, mut rooms, loose) = strip.oldest_first_placed();
         // A message of which only a part could be read is a place where the chat is not whole.
         gaps += loose.len();
         if trace && !loose.is_empty() {
@@ -2041,6 +2074,20 @@ impl<'a> Reader<'a> {
             gaps += 1;
             if trace {
                 eprintln!("{undated} messages stand over the first day and are left out");
+            }
+        }
+        // A divider that was not made out in the pictures puts what stands under it under the
+        // day before. Where the times tell that, it is said: in the place itself, and as one
+        // where the chat is not whole.
+        if self.screen.reads_pictures() {
+            for at in missed_days(&entries).into_iter().rev() {
+                gaps += 1;
+                if trace {
+                    eprintln!("the times run back at row {at}: a day was probably not made out");
+                }
+                let unread = Item::Notice(crate::sight::UNREAD.to_string());
+                entries.insert(at, Entry::Item(unread));
+                rooms.insert(at, rooms[at]);
             }
         }
         let (lines, from) = to_lines_from(entries, self.options.since, self.today, &title);
@@ -2147,6 +2194,33 @@ fn says_own_unsent(notice: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn times_that_run_back_for_good_tell_of_a_day_that_was_missed() {
+        let day = |d| Entry::Item(Item::Date(NaiveDate::from_ymd_opt(2026, 3, d).unwrap()));
+        let at = |hour, minute| {
+            Entry::Item(Item::Message {
+                sender: Sender::Me,
+                text: "x".into(),
+                time: chrono::NaiveTime::from_hms_opt(hour, minute, 0).unwrap(),
+            })
+        };
+        // The divider between 23:07 and 11:43 is missing.
+        let missing = [day(1), at(9, 0), at(23, 7), at(11, 43), at(15, 55), day(3)];
+        assert_eq!(missed_days(&missing), [3]);
+        // With it nothing is wrong, nor where a message or two arrived late.
+        let whole = [day(1), at(9, 0), at(23, 7), day(2), at(11, 43), at(15, 55)];
+        assert!(missed_days(&whole).is_empty());
+        let late = [
+            day(1),
+            at(13, 7),
+            at(13, 4),
+            at(13, 4),
+            at(13, 13),
+            at(14, 0),
+        ];
+        assert!(missed_days(&late).is_empty());
+    }
 
     #[test]
     fn a_text_shown_only_in_part_is_said_to_be_that_in_both_files() {

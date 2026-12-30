@@ -4482,16 +4482,18 @@ impl<G: Glass> Sight<G> {
                     if text.is_empty() {
                         continue;
                     }
-                    // What is left of a divider under the floating day: read as it is, it
-                    // would pass for a notice and stand where the divider belongs. The whole
-                    // of it comes into view lower down.
-                    if (layout.free_from > layout.top || metrics.day_floats)
-                        && self.moved != Some(0.0)
-                        && half_covered(frame, from, px(metrics.floats), px(LABEL))
+                    // The floating day may lie over a part of a divider: what is left of that,
+                    // or the two read as one, would pass for a notice and stand where the
+                    // divider belongs. Whatever stands there comes into view lower down.
+                    let day = parse::parse_day(&text, today).is_some();
+                    let floats = px(metrics.floats);
+                    if self.moved != Some(0.0)
+                        && (half_covered(frame, from, floats, px(LABEL))
+                            || (!day && frame.y0 <= from + floats))
                     {
                         continue;
                     }
-                    let row = if parse::parse_day(&text, today).is_some() {
+                    let row = if day {
                         // The day LINE lets float under the top of the list while it moves
                         // is the day of what stands at the very top. Where something lies
                         // over the top (an announcement), the divider of the first message
