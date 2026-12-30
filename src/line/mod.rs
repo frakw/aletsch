@@ -1043,9 +1043,9 @@ impl Strip {
     }
 
     /// As [`Strip::oldest_first`], and where in the chat each of them is, from its upper to
-    /// its lower edge. Last, how many parts of messages an app told could not be kept,
-    /// their other end not seen, that no whole row explains: something is missing there.
-    fn oldest_first_placed(mut self) -> (Vec<Entry>, Vec<(f64, f64)>, usize) {
+    /// its lower edge. Last, before which of them parts of messages an app told could not be
+    /// kept, their other end not seen, that no whole row explains: something is missing there.
+    fn oldest_first_placed(mut self) -> (Vec<Entry>, Vec<(f64, f64)>, Vec<usize>) {
         self.rows.sort_by(|a, b| a.at.total_cmp(&b.at));
         // Where rows were seen as a whole: a part that lies in one of them is that row again.
         // A part that begins where a whole row ends is the row after it.
@@ -1071,7 +1071,8 @@ impl Strip {
                 near(part.at, end, bottom - top) && part_of(entry, &part.entry)
             })
         };
-        let mut loose = 0;
+        // Each by how many entries stand before it.
+        let mut loose: Vec<usize> = Vec::new();
         let mut entries = Vec::new();
         let mut rooms: Vec<(f64, f64)> = Vec::new();
         let mut upper: Option<(phone::Piece, f64)> = None;
@@ -1081,7 +1082,7 @@ impl Strip {
             match row.entry {
                 Entry::Piece { .. } if inside(&row) => {}
                 Entry::Piece { upper: true, piece } => {
-                    loose += usize::from(upper.is_some());
+                    loose.extend(upper.is_some().then_some(entries.len()));
                     upper = Some((piece, row.at));
                 }
                 Entry::Piece {
@@ -1098,10 +1099,10 @@ impl Strip {
                                 (Some(above), Some(below)) => above == below,
                                 _ => true,
                             });
-                    loose += usize::from(had && above.is_none());
+                    loose.extend((had && above.is_none()).then_some(entries.len()));
                     // Without its time a message cannot be kept; the lower part has it.
                     let Some(time) = piece.time else {
-                        loose += 1;
+                        loose.push(entries.len());
                         continue;
                     };
                     // (A lower part is placed by its lower end: see `Strip::add`.)
@@ -1119,13 +1120,13 @@ impl Strip {
                     entries.push(Entry::Item(Item::Message { sender, text, time }));
                 }
                 entry => {
-                    loose += usize::from(upper.take().is_some());
+                    loose.extend(upper.take().is_some().then_some(entries.len()));
                     rooms.push((row.at, row.at + row.height));
                     entries.push(entry);
                 }
             }
         }
-        loose += usize::from(upper.is_some());
+        loose.extend(upper.is_some().then_some(entries.len()));
         // A part put a little off its place may be of a row that was seen whole as well:
         // that message is there already, right next to it. It has to be that very message:
         // people say the same thing twice, and photos all read alike.
@@ -1167,7 +1168,13 @@ impl Strip {
             at += 1;
             !twice.contains(&(at - 1))
         });
-        (entries, rooms, if read { 0 } else { loose })
+        for place in &mut loose {
+            *place -= twice.iter().filter(|at| *at < place).count();
+        }
+        if read {
+            loose.clear();
+        }
+        (entries, rooms, loose)
     }
 }
 
@@ -1227,16 +1234,19 @@ fn reads_on(dated: bool, read_for: Duration, limit: Option<Duration>) -> bool {
     !dated && limit.is_some_and(|limit| read_for <= limit * 2)
 }
 
+/// Whether an entry is a day divider, which is no line of its own.
+fn is_day(entry: &Entry) -> bool {
+    matches!(
+        entry,
+        Entry::Item(Item::Date(_) | Item::DayWithoutYear { .. })
+    )
+}
+
 /// How many messages stand before the first day divider: they have no date.
 fn undated(entries: &[Entry]) -> usize {
     entries
         .iter()
-        .take_while(|entry| {
-            !matches!(
-                entry,
-                Entry::Item(Item::Date(_) | Item::DayWithoutYear { .. })
-            )
-        })
+        .take_while(|entry| !is_day(entry))
         .filter(|entry| {
             matches!(
                 entry,
@@ -2007,9 +2017,20 @@ impl<'a> Reader<'a> {
         let shots = std::mem::take(&mut strip.shots);
         let (entries, rooms, loose) = strip.oldest_first_placed();
         // A message of which only a part could be read is a place where the chat is not whole.
-        gaps += loose;
-        if trace && loose > 0 {
-            eprintln!("{loose} parts of messages could not be kept");
+        gaps += loose.len();
+        if trace && !loose.is_empty() {
+            // Told by how many messages and notices are newer.
+            let newer = |place: &usize| {
+                entries[*place..]
+                    .iter()
+                    .filter(|entry| !is_day(entry))
+                    .count()
+            };
+            let newer: Vec<usize> = loose.iter().map(newer).collect();
+            eprintln!(
+                "{} parts of messages could not be kept, with so many newer: {newer:?}",
+                loose.len()
+            );
         }
         // A chat begins with the divider of its first day. Where it was read to its
         // beginning and messages stand over the first divider that was seen (it may lie
@@ -2863,7 +2884,7 @@ mod tests {
         now.extend(look(350.0, &["end"]));
         strip.add(now, 0.0);
         let (entries, _, loose) = strip.oldest_first_placed();
-        assert_eq!((entries.len(), loose), (1, 1));
+        assert_eq!((entries.len(), loose.len()), (1, 1));
     }
 
     /// Reads made-up chats off a list that does what LINE's was seen to do: rows change their
@@ -2982,7 +3003,7 @@ mod tests {
             let mut gaps = strip.gaps;
             sums.0 += wanted.len();
             let (entries, _, loose) = strip.oldest_first_placed();
-            gaps += loose;
+            gaps += loose.len();
             for entry in entries {
                 match wanted.iter().position(|one| *one == entry) {
                     Some(at) => {
