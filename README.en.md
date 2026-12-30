@@ -42,7 +42,7 @@ on a computer at hand.
 | LINE for Windows | the same Windows 10/11 computer | nothing to install; a recognition service for pictures alone | usable | **experimental**. Measured on a real LINE, four chats on plain backgrounds (57 to 268 messages): 98 to 99 % of messages can be followed, 0 or 1 missed in each (details below) |
 | LINE for Mac | the same Mac (Apple silicon) | Accessibility and Screen Recording allowed | usable | **experimental**. On one Mac, four chats on plain backgrounds: 96 to 99 % of messages can be followed, 0.5 to 1.4 % missed (details below) |
 | LINE on an Android phone | a computer the phone is plugged into | `adb`, USB debugging on the phone; **no root**; a recognition service for pictures alone | usable | **experimental**. On one phone, six of ten chats on plain backgrounds reached 95 % of messages that can be followed; on an emulator four of the five with 20 messages or more |
-| LINE on an Android phone | the phone itself (the Android app) | Android 8 or later; you build and install the APK and switch on its accessibility service | **experimental**. Run against a real LINE on an emulator only | none |
+| LINE on an Android phone | the phone itself (the Android app) | Android 8 or later; you build and install the APK and switch on its accessibility service | **experimental**. Run against a real LINE on an emulator and on one real phone | none |
 
 "Can be followed" is counted by a program, not judged by people: a message counts when at
 least 85 % of the characters read are those the UI tree told (small differences such as
@@ -107,12 +107,33 @@ Switch USB debugging off again when you are done.
 No computer needed. No built APK is published yet: you build it yourself, see "The Android
 app" at the end.
 
-**Not proven to be complete, and not meant for very long chats.** On messages LINE loads for the
-first time the app is not proven yet: on a real phone that part had messages missing and doubled,
-and the fix has only been checked on the looks kept from that run. LINE also keeps in memory
-every message that was scrolled past, and with too many it crashes, so the app stops after 3,000
-lines at most and the files say which day it read back to. For a very long chat, use LINE's own
-text export of the chat history.
+**A very long chat is read in parts.** LINE keeps in memory every message that was scrolled past,
+and with too many it crashes, so the app stops after a number of lines (set by the memory the
+phone gives an app; 3,600 lines where that is 512 MB, the only size it was measured on), and the
+files say which day it read back to. To read on: close LINE completely and open it again, and
+press *I restarted LINE* in the app; in the same chat press the search at the top right, then the
+calendar, and choose the day the file names; press *Read on from here* in the app and go back to
+LINE. The parts of a chat are joined into one by themselves; where they do not meet, the new part
+is saved as a file of its own with its days in the name.
+
+**Checked against LINE's own export.** On a real phone a chat whose export has 15,890 lines was
+read in five parts to its very beginning (some 400 to 700 lines a minute) and compared message by
+message:
+
+* The last time, with everything mended: no gap, and no message too many, with the wrong sender,
+  the wrong time or in the wrong order. Of 15 messages made only of LINE's own small pictures the
+  names could not be read, and one text differs. The numbers of lines differ by how things are
+  written: the export has a line for each of several photos sent at once, where this has one for
+  the message; and LINE shows no time on the notices of the first day.
+* But LINE on that phone had loaded those messages before. **When they were loaded for the first
+  time** an earlier version read them: among 15,363 lines a few places were wrong (one long text
+  with the wrong time, one video missing, a text and a photo doubled, two messages in the wrong
+  order), 10 gaps were told, and one of the wrong places was not. The causes found are mended and
+  were tried on the looks kept from that reading, but not yet proven on another long chat loaded
+  for the first time.
+
+This is one phone and one chat, not a promise: of what matters, keep LINE's own export of the chat
+history as well.
 
 ### Options used most
 
@@ -172,7 +193,8 @@ Two files named after the chat:
 * **Very long chats**: LINE keeps in its own memory every message that was scrolled past, and
   with too many it crashes (this happened on an Android phone, after some 7,000 lines). While
   reading Android, LINE's memory is looked at now and then, and at seven tenths of its limit
-  reading stops and is saved. Going on from there later is not possible yet.
+  reading stops and is saved. The command line cannot go on from there later; the Android app
+  reads such a chat in parts, see above.
 * **`cut`**: where pictures alone are read and LINE itself showed only the beginning of a
   message (on a phone, a very long text with "show all" under it, or a note card ending in
   "…"), the message has `"cut": true` in the JSON, a line `[LINE 只顯示了開頭，後面還有]`
@@ -815,8 +837,10 @@ on Windows from five chats:
 | the Android app | about 332 |
 | LINE for Windows, the UI tree (default) | about 170 to 460 |
 
+On one real phone the Android app read another, very long chat at some 400 to 700 lines a minute.
+
 On Windows a reading gets slower the longer it goes on, for LINE keeps every message that was
-scrolled past in its list. The Mac and a real phone were not timed. Checking against pictures is slower (one
+scrolled past in its list. The Mac was not timed. Checking against pictures is slower (one
 more picture and one more recognition per screen); by how much was not measured. Expect a
 long chat to take long; `--since` and `--minutes` cut it into parts.
 
@@ -856,7 +880,7 @@ long chat to take long; `--since` and `--minutes` cut it into parts.
 | | Environment | What was run |
 |---|---|---|
 | Windows | Windows 10 (19044), LINE 26.6.0, Traditional Chinese, dark theme, display at 100 % | UI tree; pictures alone; setting a background; kinds of chats |
-| Android phone | Android 17, LINE 26.20.0, Traditional Chinese, dark theme | UI tree; pictures alone; setting a background (one chat) |
+| Android phone | Android 17, LINE 26.20.0, Traditional Chinese, dark theme | UI tree; pictures alone; setting a background (one chat); the Android app |
 | Android emulator | Android 14, 1080x2400, LINE in English, light theme (LINE's version was not written down) | UI tree; pictures alone; setting a background; the Android app |
 | macOS | Apple silicon, LINE for Mac 26.7.0, macOS 27.2, Traditional Chinese, dark theme | UI tree; pictures alone; setting a background (one chat); kinds of chats |
 
@@ -928,20 +952,27 @@ reads the one chat that is open in LINE into a text file by itself.
   service read it from end to beginning and lays the result against what it showed. It needs
   no LINE.
 
-**How far it was really run.** Against a real LINE on an emulator (Android 14): of the 676
-lines it read of one chat, 671 are the same, line for line, as what the way through `adb`
-read; about 332 lines a minute. Another chat of about 2460 lines was read whole, to its very
-beginning, in about 4 minutes; read five times in a row it did not crash, and used at most
-33 MB of memory, with no growth from one time to the next. **But the five readings gave
-different numbers of lines (2452 to 2468), four of them with `gaps` at 0**: of two that were
-compared, about a dozen lines stand in only one, so `gaps` at 0 does not promise that no line
-is missing. That was the version of the morning of 2026-12-30; what was mended since has not
-been run again this way. **The Stop button and
-saving a copy were not pressed in a real run (ending by leaving the chat was, and it
-saves).** Take it as an experiment.
+**How far it was really run.**
+
+* **A real phone** (Android 17, LINE 26.20.0, Traditional Chinese, dark theme): a very long chat
+  was read in parts to its beginning and laid against LINE's export; what came of it stands
+  above, under "The Android app". Another chat of 889 lines was read three times, LINE closed
+  and opened before each: alike in every field, no gap.
+* **An emulator** (Android 14): of the 676 lines it read of one chat, 671 are the same, line for
+  line, as what the way through `adb` read. Another chat of about 2460 lines was read five times
+  in a row without a crash, the app using at most 33 MB; but the five gave different numbers of
+  lines (2452 to 2468), four of them with `gaps` at 0. That was the version of the morning of
+  2026-12-30; what was mended since has not been run again this way on the emulator.
+* **Not confirmed yet:** phones of other makers; phones that give an app another limit of memory
+  than 512 MB (the number of lines is worked out for those, not measured); the Stop button and
+  saving a copy, which were not pressed in a real run (ending by leaving the chat was, and it
+  saves). `gaps` at 0 does not promise that no line is missing.
 
 Other limits: tree mode only (no checking against pictures, no `seen`); one chat per run;
-photos, stickers and files are noted as marks such as `[照片]` and not saved; Android 8 or
+photos, stickers and files are noted as marks such as `[照片]` and not saved; several photos sent
+at once are one message in LINE and one line `[照片（多張）]` here (LINE's export has a line for
+each); of some messages made only of LINE's own small pictures the names cannot be read, and they
+are noted as `[照片、貼圖或檔案]`; Android 8 or
 later. No built APK is published yet.
 
 It builds without Android's SDK and without Gradle: a JDK (17 or later), Python 3 with
