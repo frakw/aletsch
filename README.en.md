@@ -222,6 +222,8 @@ the text file and the JSON:
 
 What to know:
 
+* **It is slower**: on Windows the same chat of 329 lines took about a minute without the screens
+  and about two and a half with them.
 * **These pictures are readable chat content**: names, faces and photos are in them, and they
   are not encrypted.
 * **How large they get**: measured on kept screens, about 0.16–0.20 MB a picture on a phone and
@@ -661,10 +663,11 @@ on the phone of the same account:
 
 The same option and the same command as on Android (above), without `--android`.
 
-**Experimental.** Run on a real LINE for Windows (Chinese, dark theme) on three chats only: by what LINE's windows tell, a chat with one friend was given a colour; by pictures,
+**Experimental.** Run on a real LINE for Windows (Chinese, dark theme) on four chats only: by what LINE's windows tell, a chat with one friend was given a colour; by pictures,
 an OpenChat was given one through its settings; and in a run with `--plain-background` a
-chat that was refused was given a colour and judged again. No chat with a picture behind
-it was at hand, so a run that sets a colour and then reads the chat was not seen.
+chat that was refused was given a colour and judged again. On 2026-12-31 the whole of it ran
+once on a chat with a picture behind it: found not to be of one colour, given the eighth
+colour, judged again, and read back until the time was up.
 
 A chat on a background with a picture or a gradient is refused. With `--plain-background`,
 aletsch sets the background itself once it has found it not to be of one colour, through
