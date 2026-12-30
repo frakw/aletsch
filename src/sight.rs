@@ -1789,7 +1789,15 @@ impl Layout {
                 {
                     rest.clear(around(&frame));
                 }
-                _ if middle.abs_diff(width / 2) * 25 < width && frame.x0 * 100 > width * 12 => {
+                // A notice of many words may reach almost from edge to edge: it stands evenly
+                // about the middle, as no bubble does, and is no higher than a few lines.
+                _ if middle.abs_diff(width / 2) * 25 < width
+                    && (frame.x0 * 100 > width * 12
+                        || (ground == Ground::Field
+                            && middle.abs_diff(width / 2) * 100 < width
+                            && frame.width() * 100 >= width * 70
+                            && frame.height() <= px(220.0))) =>
+                {
                     rest.clear(around(&frame));
                     found.push(Found::Label {
                         frame,
@@ -5479,6 +5487,42 @@ mod tests {
         assert_eq!(*ground, Ground::Bare);
         assert!(frame.x0 <= 470 && frame.x1 >= 610 && frame.y0 <= 318 && frame.y1 >= 348);
         assert_eq!(lines_of(&canvas.0, *frame, dark, 56.0).len(), 1);
+    }
+
+    #[test]
+    fn a_notice_nearly_as_wide_as_the_screen_is_a_label() {
+        // A notice of two lines whose field reaches almost from edge to edge, with a narrower
+        // one under it, as LINE draws "… invited … to the group" over "… joined the group".
+        let mut canvas = Canvas::new();
+        let pill = [118, 146, 186];
+        canvas.fill(56, 528, 1024, 636, pill);
+        canvas.fill(480, 544, 600, 570, [240, 240, 240]);
+        canvas.fill(90, 590, 990, 620, [240, 240, 240]);
+        canvas.fill(360, 658, 720, 766, pill);
+        canvas.fill(480, 674, 600, 700, [240, 240, 240]);
+        canvas.fill(390, 720, 690, 750, [240, 240, 240]);
+        canvas.bubble(114, 900, 600, 1, WHITE);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        assert_eq!(layout.found.len(), 3, "{:#?}", layout.found);
+        let Found::Label { frame, ground, .. } = &layout.found[0] else {
+            panic!("a label, not {:#?}", layout.found[0])
+        };
+        assert_eq!(*ground, Ground::Field);
+        assert!(frame.x0 <= 60 && frame.x1 >= 1020 && frame.y0 <= 530 && frame.y1 >= 634);
+        assert!(matches!(layout.found[1], Found::Label { .. }));
+        // A card as wide as the screen is higher than any notice and stays what it was.
+        let mut canvas = Canvas::new();
+        canvas.fill(56, 528, 1024, 1328, pill);
+        canvas.fill(90, 590, 990, 620, [240, 240, 240]);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        assert!(
+            layout
+                .found
+                .iter()
+                .all(|one| !matches!(one, Found::Label { .. })),
+            "{:#?}",
+            layout.found
+        );
     }
 
     #[test]
