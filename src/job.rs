@@ -119,7 +119,9 @@ fn file_name(title: &str) -> String {
 /// of their names, the newest end of the chat first. `ALETSCH_REPLAY_KIND` says what they
 /// are of: `desk` or `desk:1.25` (LINE's window on a computer, and how much larger than at
 /// 100 % it is drawn) or `phone:420:128` (dots to the inch, and the height of the bar at the
-/// top); `ALETSCH_REPLAY_TODAY` the day they were taken on.
+/// top); `ALETSCH_REPLAY_TODAY` the day they were taken on. `ALETSCH_REPLAY_ORDER=taken` says
+/// that they are every look of one reading in the order it took them, the looks after a move
+/// back among them: see [`crate::sight::Replay::in_the_order_taken`].
 pub fn kept_pictures() -> Result<Option<crate::sight::Replay>> {
     let Some(folder) = std::env::var_os("ALETSCH_REPLAY") else {
         return Ok(None);
@@ -135,11 +137,13 @@ pub fn kept_pictures() -> Result<Option<crate::sight::Replay>> {
         Ok(day) => day.trim().parse()?,
         Err(_) => chrono::Local::now().date_naive(),
     };
-    Ok(Some(crate::sight::Replay::new(
-        files,
-        kind_of(&kind)?,
-        today,
-    )))
+    let replay = crate::sight::Replay::new(files, kind_of(&kind)?, today);
+    let taken = std::env::var("ALETSCH_REPLAY_ORDER").is_ok_and(|order| order.trim() == "taken");
+    Ok(Some(if taken {
+        replay.in_the_order_taken()
+    } else {
+        replay
+    }))
 }
 
 /// What kept pictures are of, as it is written (see [`kept_pictures`]).

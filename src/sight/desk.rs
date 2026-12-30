@@ -104,6 +104,8 @@ pub struct Replay {
     today: NaiveDate,
     desk: Option<Desk>,
     shows: bool,
+    /// Whether the pictures are every look of one reading, in the order they were taken.
+    taken: bool,
 }
 
 impl Replay {
@@ -116,7 +118,18 @@ impl Replay {
             today,
             desk: None,
             shows: true,
+            taken: false,
         }
+    }
+
+    /// The pictures are every look one reading took, in the order it took them, with the
+    /// looks it took after moving the list back towards the newer messages among them
+    /// (what `ALETSCH_SIGHT_KEEP` keeps): then every move of the list, whichever way,
+    /// brings the next picture, since that is what was seen after it. How far the list had
+    /// gone is told by the pictures themselves.
+    pub fn in_the_order_taken(mut self) -> Self {
+        self.taken = true;
+        self
     }
 }
 
@@ -178,7 +191,7 @@ impl Glass for Replay {
     }
 
     fn scroll(&mut self, _list: Frame, distance: f64) -> Result<bool> {
-        if distance > 0.0 {
+        if distance > 0.0 || self.taken {
             self.at = (self.at + 1).min(self.files.len().saturating_sub(1));
         } else {
             self.at = self.at.saturating_sub(1);
@@ -273,6 +286,32 @@ mod tests {
             height: h as u32,
             pixels,
         }
+    }
+
+    #[test]
+    fn kept_looks_come_in_the_order_they_were_taken_whichever_way_the_list_is_moved() {
+        let list = Frame {
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+        };
+        let files: Vec<PathBuf> = (0..4).map(|n| PathBuf::from(n.to_string())).collect();
+        let today = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        // As a list: back is the look before.
+        let mut replay = Replay::new(files.clone(), Kind::Desk(1.0), today);
+        for distance in [5.0, 5.0, -3.0] {
+            replay.scroll(list, distance).unwrap();
+        }
+        assert_eq!(replay.at, 1);
+        // As what one reading saw: the look after a move back is the next one kept.
+        let mut replay = Replay::new(files, Kind::Desk(1.0), today).in_the_order_taken();
+        for distance in [5.0, 5.0, -3.0] {
+            replay.scroll(list, distance).unwrap();
+        }
+        assert_eq!(replay.at, 3);
+        replay.scroll(list, 5.0).unwrap();
+        assert_eq!(replay.at, 3);
     }
 
     #[test]
