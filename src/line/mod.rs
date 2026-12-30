@@ -117,6 +117,15 @@ impl Seen {
         !matches!(self.entry, Entry::Piece { .. })
     }
 
+    /// What a message or a notice says, whole or in part.
+    fn words(&self) -> Option<&str> {
+        match &self.entry {
+            Entry::Item(Item::Message { text, .. } | Item::Notice(text)) => Some(text),
+            Entry::Piece { piece, .. } => Some(piece.said.as_ref().unwrap_or(&piece.text)),
+            _ => None,
+        }
+    }
+
     /// The end of the row that is where it seems to be.
     fn anchor(&self) -> f64 {
         match self.entry {
@@ -754,10 +763,17 @@ impl Strip {
                 self.agreed(now, expected)
             }
         };
+        let pushed = || self.pushed(now, expected);
         self.movement(now, expected)
             .or_else(agreed)
+            .or_else(pushed)
             .or_else(among)
             .or_else(|| {
+                // A row says that the told distance cannot be: better to go back a little and
+                // look again.
+                if self.disagrees(now, expected) {
+                    return None;
+                }
                 // In the middle of a message higher than the list no row is in view as a whole,
                 // and nothing can be found again: the list then went as far as the finger did.
                 // And where the device itself tells how far the list went, its word holds
@@ -793,6 +809,62 @@ impl Strip {
                     >= 2
             })
             .or_else(|| ways.first().copied().filter(|_| self.sure))
+    }
+
+    /// What the two looks have in common that stands once in each, by its words.
+    fn known_again<'s>(&'s self, now: &'s [Seen]) -> impl Iterator<Item = (&'s Seen, &'s Seen)> {
+        let once = |rows: &[Seen], words: &str| {
+            rows.iter().filter(|row| row.words() == Some(words)).count() == 1
+        };
+        self.last.iter().filter_map(move |old| {
+            let words = old.words()?;
+            let new = now.iter().find(|new| new.words() == Some(words))?;
+            (once(&self.last, words) && once(now, words)).then_some((old, new))
+        })
+    }
+
+    /// How far the list went where rows were pushed down besides: LINE lays out an older
+    /// message and puts something under it a moment later (the card of a link, some 430 to
+    /// 560 points high on a phone), and every row below goes down by that, which Android does
+    /// not tell as scrolling. Asked only where no row went as far as the device told. One
+    /// message that stands once in both looks is enough if it is text; two must agree if they
+    /// are notices or marks such as `[照片]`, for those read alike.
+    fn pushed(&self, now: &[Seen], expected: f64) -> Option<f64> {
+        if self.read || !self.sure || expected <= 0.0 {
+            return None;
+        }
+        let ways: Vec<(f64, usize)> = self
+            .known_again(now)
+            .filter_map(|(old, new)| {
+                let way = way(old, new).filter(|way| *way > expected + SAME_PLACE)?;
+                let mark = old.words().is_some_and(|words| words.starts_with('['))
+                    || matches!(old.entry, Entry::Item(Item::Notice(_)));
+                Some((way, if mark { 1 } else { 2 }))
+            })
+            .collect();
+        ways.iter()
+            .map(|(way, _)| *way)
+            .find(|way| {
+                let agree = ways
+                    .iter()
+                    .filter(|(other, _)| (other - way).abs() < SAME_PLACE);
+                agree.map(|(_, says)| says).sum::<usize>() >= 2
+            })
+    }
+
+    /// Whether a row that stands once in both looks cannot be where the told distance puts it,
+    /// and nothing says where it is: or its lower end was seen, and now its upper end below.
+    fn disagrees(&self, now: &[Seen], expected: f64) -> bool {
+        !self.read
+            && self.sure
+            && expected > 0.0
+            && self.known_again(now).any(|(old, new)| {
+                way(old, new).is_some_and(|way| way > expected + SHIFT)
+                    || matches!(
+                        (&old.entry, &new.entry),
+                        (Entry::Piece { upper: false, .. }, Entry::Piece { upper: true, .. })
+                    ) && old.top + old.height + expected < new.top
+            })
     }
 
     /// Where rows of the two looks went differently far: finds the rows of the last look
@@ -3185,6 +3257,49 @@ mod tests {
             height,
             entry: Entry::Item(item),
         }
+    }
+
+    /// The card of a link comes under an older message and pushes all below it down, which no
+    /// scrolling tells.
+    #[test]
+    fn rows_that_a_card_pushed_down_are_followed() {
+        let row = |top: f64, height: f64, words: &str, minute| {
+            message(top, height, Sender::Named("甲".to_string()), words, minute)
+        };
+        let begun = |rows: Vec<Seen>| {
+            let mut strip = Strip::default();
+            strip.add(rows, 0.0);
+            strip.sure = true;
+            strip
+        };
+        let mut strip = begun(vec![
+            row(271.0, 61.0, "one", 5),
+            row(350.0, 377.0, "two", 6),
+            row(745.0, 274.0, "three", 7),
+        ]);
+        let now = vec![
+            row(280.0, 1200.0, "with a card", 3),
+            row(1498.0, 61.0, "one", 5),
+            row(1577.0, 377.0, "two", 6),
+        ];
+        assert_eq!(strip.add(now, 700.0), (Some(1227.0), 1));
+        assert_eq!(strip.gaps, 0);
+        let (entries, _, loose) = strip.oldest_first_placed();
+        let words = |entry: &Entry| match entry {
+            Entry::Item(Item::Message { text, .. }) => text.clone(),
+            other => format!("{other:?}"),
+        };
+        let words: Vec<String> = entries.iter().map(words).collect();
+        assert_eq!(words, ["with a card", "one", "two", "three"]);
+        assert!(loose.is_empty());
+        // One text is enough, one mark that reads like others is not: then nothing is joined.
+        let now = |words: &str| vec![row(280.0, 1400.0, "a", 3), row(1700.0, 319.0, words, 5)];
+        let strip = begun(vec![row(300.0, 319.0, "one", 5)]);
+        assert_eq!(strip.joins(&now("one"), 900.0), Some(1400.0));
+        let strip = begun(vec![row(300.0, 319.0, "[照片]", 5)]);
+        assert_eq!(strip.joins(&now("[照片]"), 900.0), None);
+        // What the device told holds where nothing speaks against it.
+        assert_eq!(strip.joins(&now("other"), 900.0), Some(900.0));
     }
 
     fn said(sender: &str, text: &str, minute: u32) -> Entry {

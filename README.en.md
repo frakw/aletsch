@@ -102,6 +102,13 @@ Switch USB debugging off again when you are done.
 No computer needed. No built APK is published yet: you build it yourself, see "The Android
 app" at the end.
 
+**Not proven to be complete, and not meant for very long chats.** On messages LINE loads for the
+first time the app is not proven yet: on a real phone that part had messages missing and doubled,
+and the fix has only been checked on the looks kept from that run. LINE also keeps in memory
+every message that was scrolled past, and with too many it crashes, so the app stops after 3,000
+lines at most and the files say which day it read back to. For a very long chat, use LINE's own
+text export of the chat history.
+
 ### Options used most
 
 ```
