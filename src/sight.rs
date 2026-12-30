@@ -3041,6 +3041,8 @@ struct Partial {
     time: Option<String>,
     /// What it says, from a look that showed all of that.
     said: Option<String>,
+    /// Where the words begin that are taken for that.
+    said_from: Option<f64>,
     kind: Option<&'static str>,
     /// Whether every look showed it as one bubble of text, with nothing but what may hang
     /// under a text (the card of what lies behind an address in it).
@@ -4288,6 +4290,7 @@ impl<G: Glass> Sight<G> {
                             sender: None,
                             time: None,
                             said: None,
+                            said_from: None,
                             kind: None,
                             plain: true,
                             text_to: None,
@@ -4316,6 +4319,7 @@ impl<G: Glass> Sight<G> {
                     if part.top.is_some_and(|top| seen.0 < top - step / 2.0) {
                         part.top = None;
                         part.said = None;
+                        part.said_from = None;
                         part.kind = None;
                         part.sender = None;
                         part.avatar = false;
@@ -4335,9 +4339,38 @@ impl<G: Glass> Sight<G> {
                         .iter()
                         .filter(|p| !said.iter().any(|text| std::ptr::eq(*text, *p)))
                         .collect();
-                    part.plain &= said.len() <= 1 && !filed && rest.iter().all(|p| hangs(p));
+                    // A picture and words under it, and the edge of the list over them: a card
+                    // (a poll), whose words are what the message says, or what hangs under a
+                    // text further up. The looks that show more tell.
+                    let below =
+                        !top && !filed
+                            && said.len() == 1
+                            && message.parts.first().is_some_and(|first| {
+                                !std::ptr::eq(first, said[0]) && !hangs(first)
+                            });
+                    part.plain &=
+                        below || (said.len() <= 1 && !filed && rest.iter().all(|p| hangs(p)));
                     if let (Some(text), false) = (said.first(), rest.is_empty()) {
-                        part.text_to = Some(place(text.frame.y1));
+                        let to = place(text.frame.y1);
+                        part.text_to = Some(part.text_to.map_or(to, |known| known.min(to)));
+                    }
+                    if let Some(text) = said.first() {
+                        let begins = place(text.frame.y0);
+                        if part
+                            .said_from
+                            .is_some_and(|from| begins < from - step / 2.0)
+                        {
+                            part.said = None;
+                            part.said_from = None;
+                        }
+                    }
+                    if below
+                        && part.said.is_none()
+                        && said[0].frame.y1 + px(20.0) < layout.bottom
+                        && !text.is_empty()
+                    {
+                        part.said = Some(text.clone());
+                        part.said_from = Some(place(said[0].frame.y0));
                     }
                     part.read.push((
                         if top {
@@ -4383,6 +4416,7 @@ impl<G: Glass> Sight<G> {
                             && !text.is_empty()
                         {
                             part.said = Some(text);
+                            part.said_from = said.first().map(|p| place(p.frame.y0));
                         }
                     }
                     if bottom {
@@ -5580,6 +5614,7 @@ mod tests {
             sender: None,
             time: None,
             said: None,
+            said_from: None,
             kind: None,
             plain: true,
             text_to: None,
