@@ -1393,7 +1393,22 @@ impl Layout {
             // the last rows of it may be found a little short), cut like one the top of the
             // list cuts.
             let begin = if model.is_none() && free_from > top {
-                (free_from + px(4.0)).min(bottom)
+                // What lies over the list may end in round corners: at its sides it has
+                // ended, and in the middle its last rows still reach across. A bubble
+                // under it would be one field with those rows, too wide to be a bubble.
+                let mut begin = (free_from + px(4.0)).min(bottom);
+                let cover = pixel(picture, width / 2, free_from.saturating_sub(2).max(top));
+                let across = |y: usize| {
+                    let same = (0..width)
+                        .filter(|x| near(pixel(picture, *x, y), cover, 6))
+                        .count();
+                    same * 10 >= width * 9
+                };
+                let most = (free_from + px(28.0)).min(bottom);
+                while begin < most && across(begin) {
+                    begin += 1;
+                }
+                begin
             } else {
                 top
             };
@@ -4918,6 +4933,25 @@ mod tests {
         // It begins where the announcement ends: so it is known to be cut, and no part of
         // it is taken for a message of its own.
         assert!(message.frame.y0 <= 426, "{:?}", message.frame);
+        assert_eq!((message.frame.x0, message.frame.y1), (114, foot));
+        assert!(message.parts[0].text, "{:?}", message.parts);
+    }
+
+    #[test]
+    fn a_bubble_under_an_announcement_with_round_corners_is_found() {
+        // The announcement has ended at its sides and its last rows still reach across in
+        // the middle; the bubble under it has its colour.
+        let mut canvas = Canvas::new();
+        let foot = canvas.bubble(114, 380, 600, 3, WHITE);
+        canvas.fill(0, 270, 1080, 420, WHITE);
+        canvas.fill(24, 420, 1056, 432, WHITE);
+        let layout = Layout::of(&canvas.0, METRICS, None);
+        assert_eq!(layout.free_from, 420);
+        let message = layout.found.iter().find_map(|one| match one {
+            Found::Message(message) => Some(message),
+            _ => None,
+        });
+        let message = message.unwrap_or_else(|| panic!("a message: {:#?}", layout.found));
         assert_eq!((message.frame.x0, message.frame.y1), (114, foot));
         assert!(message.parts[0].text, "{:?}", message.parts);
     }
