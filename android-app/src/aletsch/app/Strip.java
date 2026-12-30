@@ -27,6 +27,8 @@ final class Strip {
         /** The part of a message, where the row was cut off; `upper` says which end. */
         Piece piece;
         boolean upper;
+        /** Where it was put. */
+        Placed place;
 
         boolean whole() {
             return piece == null;
@@ -228,6 +230,93 @@ final class Strip {
             }
         }
         return ways.isEmpty() || !sure ? null : ways.get(0);
+    }
+
+    /** How far a row of the last look went, if this may be the same one; null if it is not. */
+    private static Double way(Seen old, Seen fresh) {
+        if (old.whole() && fresh.whole()) {
+            return old.text.equals(fresh.text) ? Double.valueOf(fresh.top - old.top) : null;
+        }
+        if (same(old, fresh)) {
+            return fresh.anchor() - old.anchor();
+        }
+        if (partOf(old, fresh)) {
+            return fresh.anchor() - end(old, fresh);
+        }
+        return partOf(fresh, old) ? Double.valueOf(end(fresh, old) - old.anchor()) : null;
+    }
+
+    /**
+     * Where rows of the two looks went differently far (one changed its height, or went away):
+     * finds the rows of the last look again in this one, each at most once and in their order,
+     * and moves the places of all that is known so that they are true for this look. Gives how
+     * far the row nearest to the end the list was moved to went, or null if none is found.
+     */
+    private Double settle(List<Seen> now, double moved) {
+        int n = last.size();
+        int m = now.size();
+        // The most pairs, and of as many those that went most nearly as far as `moved`.
+        double[][] best = new double[n + 1][m + 1];
+        for (int i = n - 1; i >= 0; i--) {
+            for (int j = m - 1; j >= 0; j--) {
+                best[i][j] = Math.max(best[i + 1][j], best[i][j + 1]);
+                double worth = worth(last.get(i), now.get(j), moved);
+                if (worth > 0.0) {
+                    best[i][j] = Math.max(best[i][j], worth + best[i + 1][j + 1]);
+                }
+            }
+        }
+        List<Seen[]> pairs = new ArrayList<Seen[]>();
+        for (int i = 0, j = 0; i < n && j < m;) {
+            double worth = worth(last.get(i), now.get(j), moved);
+            if (worth > 0.0 && best[i][j] == worth + best[i + 1][j + 1]) {
+                pairs.add(new Seen[] {last.get(i), now.get(j)});
+                i += 1;
+                j += 1;
+            } else if (best[i][j] == best[i + 1][j]) {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+        if (pairs.isEmpty()) {
+            return null;
+        }
+        // The place of the look is `offset - by`: the row at the end the list goes to stays
+        // where it was put, and all others are moved to agree with it.
+        double by = way(pairs.get(0)[0], pairs.get(0)[1]);
+        List<double[]> shifts = new ArrayList<double[]>();
+        for (Seen[] pair : pairs) {
+            shifts.add(new double[] {pair[0].place.at, way(pair[0], pair[1]) - by});
+        }
+        Collections.sort(shifts, new Comparator<double[]>() {
+            @Override
+            public int compare(double[] a, double[] b) {
+                return Double.compare(a[0], b[0]);
+            }
+        });
+        for (Placed row : rows) {
+            double shift = shifts.get(0)[1];
+            for (double[] one : shifts) {
+                if (one[0] <= row.at + 0.01) {
+                    shift = one[1];
+                }
+            }
+            row.at += shift;
+        }
+        return by;
+    }
+
+    /** What it is worth to take the two for the same row: 0 if they cannot be. */
+    private static double worth(Seen old, Seen fresh, double moved) {
+        Double way = old.place == null ? null : way(old, fresh);
+        if (way == null) {
+            return 0.0;
+        }
+        // Two rows that read alike stand at least the height of one apart.
+        double off = Math.abs(way - moved);
+        double most = old.whole() && fresh.whole() ? Math.min(200.0, Math.min(old.height, fresh.height) * 0.95) : 200.0;
+        return off < most ? 1.0 - off / 100000.0 : 0.0;
     }
 
     /** Whether a row of the last look ought to stand in this one after such a move, and does not. */
@@ -455,9 +544,15 @@ final class Strip {
         boolean unlike = begun && found == null;
         if (unlike) {
             found = agreed(now, expected);
-            unlike = found != null;
         }
         Double moved = joins(now, expected);
+        if (unlike && moved != null) {
+            Double by = settle(now, moved);
+            if (by != null) {
+                found = by;
+                moved = by;
+            }
+        }
         begun = true;
         gained = 0;
         // Where the way the list went was only taken from the finger, the place may be off by a
@@ -493,28 +588,7 @@ final class Strip {
                 offset = lowest + 10000.0 - now.get(0).top;
             }
         }
-        // Where rows went differently far, one that stood in the last look too is known,
-        // wherever it stands now: a row that changed its height moved those beyond it.
-        java.util.Map<String, Seen> before = unlike ? once(last) : new java.util.HashMap<String, Seen>();
-        java.util.Map<String, Seen> single = once(now);
         for (Seen row : now) {
-            if (single.get(row.text) == row && before.containsKey(row.text)
-                    && Math.abs(row.top - before.get(row.text).top - moved) < 400.0) {
-                continue;
-            }
-            if (unlike && row.whole()) {
-                // A part of it that the last look showed at the edge stands where the row no
-                // longer does: the whole row takes its place.
-                for (Seen part : last) {
-                    if (partOf(row, part) && Math.abs(end(row, part) - part.anchor() - moved) < 400.0) {
-                        for (int i = rows.size() - 1; i >= 0; i--) {
-                            if (rows.get(i).row == part) {
-                                rows.remove(i);
-                            }
-                        }
-                    }
-                }
-            }
             // A lower part is put just above its lower end: after everything above the row and
             // before everything below it, wherever the row begins.
             double at = (row.piece != null && !row.upper ? row.top + row.height - 2.0 * SAME_PLACE : row.top) + offset;
@@ -527,19 +601,11 @@ final class Strip {
                     }
                 }
             }
-            // Two rows with the same words stand at least a row's height apart: one that lies
-            // over the other is that row again, seen after something near it changed its height.
-            for (int i = 0; known < 0 && row.whole() && i < rows.size(); i++) {
-                Placed other = rows.get(i);
-                if (other.row.whole() && other.row.text.equals(row.text)
-                        && Math.abs(other.at - at) < Math.min(other.height, row.height) * 0.75) {
-                    known = i;
-                }
-            }
             Placed placed = new Placed();
             placed.at = at;
             placed.height = row.height;
             placed.row = row;
+            row.place = placed;
             if (known < 0) {
                 rows.add(placed);
                 gained += 1;
@@ -549,13 +615,30 @@ final class Strip {
                 clashes += 1;
                 rows.add(placed);
                 gained += 1;
-            } else if (row.whole() && !rows.get(known).row.whole()) {
-                // The whole row is worth more than a part of it seen before.
-                rows.set(known, placed);
+            } else {
+                row.place = rows.get(known);
+                if (row.whole()) {
+                    // The whole row is worth more than a part of it seen before, and its height
+                    // now more than the one it had.
+                    row.place.at = at;
+                    row.place.height = row.height;
+                    row.place.row = row;
+                }
             }
         }
         last = now;
         return moved;
+    }
+
+    private static boolean sameMessage(Item whole, Item pieced) {
+        return whole.text.equals(pieced.text) && whole.time != null && whole.time.equals(pieced.time)
+                && (pieced.sender == Item.UNNAMED
+                        || pieced.sender == whole.sender && pieced.name.equals(whole.name));
+    }
+
+    /** Whether the lower part of a row ends where the whole row does. */
+    private static boolean sameEnd(Placed whole, Placed lower) {
+        return Math.abs(whole.at + whole.height - 2.0 * SAME_PLACE - lower.at) < Math.min(200.0, whole.height * 0.95);
     }
 
     /**
@@ -572,12 +655,14 @@ final class Strip {
         List<Item> entries = new ArrayList<Item>();
         // Which of the entries were put together from parts.
         List<Integer> pieced = new ArrayList<Integer>();
+        List<Placed> places = new ArrayList<Placed>();
         Piece upper = null;
         for (Placed placed : rows) {
             Seen row = placed.row;
             if (row.piece == null) {
                 upper = null;
                 entries.add(row.item);
+                places.add(placed);
                 continue;
             }
             // Where rows were seen as a whole: a part that lies in one of them is that row again.
@@ -617,9 +702,11 @@ final class Strip {
             }
             pieced.add(entries.size());
             entries.add(message);
+            places.add(placed);
         }
         // A part put a little off its place may be of a row that was seen whole as well: that
-        // message is there already, right next to it, and with the right time.
+        // message is there already, right next to it. It has to be that very message: people
+        // say the same thing twice, and photos all read alike.
         List<Item> kept = new ArrayList<Item>();
         for (int at = 0; at < entries.size(); at++) {
             boolean twice = false;
@@ -629,7 +716,8 @@ final class Strip {
                 for (int other = from; other < to; other++) {
                     if (other != at && !pieced.contains(other)
                             && entries.get(other).kind == Item.MESSAGE
-                            && entries.get(other).text.equals(entries.get(at).text)) {
+                            && sameMessage(entries.get(other), entries.get(at))
+                            && sameEnd(places.get(other), places.get(at))) {
                         twice = true;
                     }
                 }

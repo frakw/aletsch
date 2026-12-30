@@ -283,9 +283,18 @@ public final class SelfTest {
         double went;
         int looks;
 
-        FakeChat(long seed, int messages, boolean tells) {
+        /**
+         * Whether the list does what LINE's was seen to do on a phone: rows change their height
+         * while others come into view, the distance it tells is off by the height of a sign that
+         * went, and people say the same thing twice within a minute.
+         */
+        final boolean lively;
+
+        FakeChat(long seed, int messages, boolean tells, boolean lively) {
             random = new Random(seed);
             this.tells = tells;
+            this.lively = lively;
+            String lastText = "";
             LocalDate day = LocalDate.of(2026, 3, 1);
             int minute = 8 * 60;
             for (int at = 0; at < messages; at++) {
@@ -295,7 +304,8 @@ public final class SelfTest {
                     add(80, node("chat_ui_row_date_indicator", "FrameLayout", "", "[0,%d][1080,%d]",
                             node("chat_ui_date_indicator_text", "TextView", day.getMonthValue() + "月" + day.getDayOfMonth() + "日(一)", "[400,%d][700,%d]", "")));
                 }
-                minute += random.nextInt(3);
+                boolean again = lively && at % 17 > 1 && random.nextInt(8) == 0;
+                minute += again ? 0 : random.nextInt(3);
                 String time = (minute / 60 >= 12 ? "下午 " : "上午 ") + ((minute / 60 + 11) % 12 + 1) + ":" + String.format("%02d", minute % 60);
                 Transcript.Line line = new Transcript.Line();
                 line.date = day;
@@ -311,7 +321,8 @@ public final class SelfTest {
                     body = node("chat_ui_row_message_layout", "FrameLayout", "", own ? "[420,%d][1060,%d]" : "[114,%d][800,%d]",
                             node("chat_ui_row_image", "ImageView", "", "[114,%d][800,%d]", ""));
                 } else {
-                    line.text = "message " + at + (kind == 9 ? " that goes on and on" : "");
+                    line.text = again && !lastText.isEmpty() ? lastText : "message " + at + (kind == 9 ? " that goes on and on" : "");
+                    lastText = line.text;
                     body = node("chat_ui_row_message_layout", "FrameLayout", "", own ? "[420,%d][1060,%d]" : "[114,%d][800,%d]",
                             node("chat_ui_message_text", "TextView", line.text, "[114,%d][800,%d]", ""));
                 }
@@ -382,6 +393,33 @@ public final class SelfTest {
             double before = position;
             position = Math.max(0, Math.min(Math.max(0, total - HEIGHT), position - Math.round(asked)));
             went = before - position;
+            if (!lively || went == 0.0) {
+                return;
+            }
+            if (random.nextInt(25) == 0) {
+                went += 136;
+            }
+            if (random.nextInt(7) == 0) {
+                // One of the rows in view changes its height, and those over it or those under
+                // it make room.
+                double at = 0;
+                List<Integer> inView = new ArrayList<Integer>();
+                for (int i = 0; i < rows.size(); i++) {
+                    if (at + heights.get(i) > position && at < position + HEIGHT && heights.get(i) == 600.0) {
+                        inView.add(i);
+                    }
+                    at += heights.get(i);
+                }
+                if (!inView.isEmpty()) {
+                    int row = inView.get(random.nextInt(inView.size()));
+                    double by = new double[] {-35, -31, 35, 77}[random.nextInt(4)];
+                    heights.set(row, heights.get(row) + by);
+                    total += by;
+                    if (random.nextBoolean()) {
+                        position = Math.max(0, position + by);
+                    }
+                }
+            }
         }
 
         @Override
@@ -404,11 +442,59 @@ public final class SelfTest {
     /** Chats read without the device's word that came out a line or two off. */
     private static int inexact;
 
+    private static String key(Transcript.Line line) {
+        return line.date + " " + line.time + " " + line.sender + " " + line.text;
+    }
+
+    /** Lively chats: what is lost and what is written twice, over all of them. */
+    private static void lively() throws Exception {
+        int lines = 0;
+        int lost = 0;
+        int twice = 0;
+        int gaps = 0;
+        int begun = 0;
+        int disordered = 0;
+        int chats = Integer.getInteger("lively", 150);
+        for (int seed = 1; seed <= chats; seed++) {
+            FakeChat chat = new FakeChat(1000 + seed, 250, true, true);
+            Transcript read = new Reader(chat, LocalDate.of(2026, 12, 27), 0).read();
+            List<String> wanted = new ArrayList<String>();
+            for (Transcript.Line line : chat.truth) {
+                wanted.add(key(line));
+            }
+            lines += wanted.size();
+            List<String> left = new ArrayList<String>(wanted);
+            List<String> got = new ArrayList<String>();
+            for (Transcript.Line line : read.lines) {
+                got.add(key(line));
+                if (!left.remove(key(line))) {
+                    twice += 1;
+                }
+            }
+            lost += left.size();
+            if (Boolean.getBoolean("show")) {
+                for (String one : left) {
+                    System.out.println("  lively " + seed + " lost <" + one + "> which the chat has "
+                            + java.util.Collections.frequency(wanted, one) + " times");
+                }
+            }
+            disordered += left.isEmpty() && got.size() == wanted.size() && !got.equals(wanted) ? 1 : 0;
+            gaps += read.gaps;
+            begun += read.reachedStart ? 1 : 0;
+        }
+        System.out.println("lively chats: " + chats + ", lines " + lines + ", lost " + lost + ", too many " + twice
+                + ", whole but out of order " + disordered + ", gaps " + gaps + ", read to the beginning " + begun);
+        check("lively chats: nothing lost", lost, 0);
+        check("lively chats: hardly a line twice", twice * 500 <= lines, true);
+        check("lively chats: in order", disordered, 0);
+        check("lively chats: read to the beginning", begun, chats);
+    }
+
     private static void chats() throws Exception {
         int chats = Integer.getInteger("chats", 40);
         for (int seed = 1; seed <= chats; seed++) {
             for (int tells = 0; tells < 2; tells++) {
-                FakeChat chat = new FakeChat(seed, 60 + seed * 7, tells == 1);
+                FakeChat chat = new FakeChat(seed, 60 + seed * 7, tells == 1, false);
                 Transcript read = new Reader(chat, LocalDate.of(2026, 12, 27), 0).read();
                 String what = "made-up chat " + seed + (tells == 1 ? " (device tells)" : " (rows tell)");
                 StringBuilder got = new StringBuilder();
@@ -449,6 +535,7 @@ public final class SelfTest {
         lines();
         phone();
         chats();
+        lively();
         System.out.println("made-up chats not read line for line where the device does not tell: " + inexact);
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) {
