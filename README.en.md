@@ -34,7 +34,7 @@ into LINE. To move your chats to a new phone, use LINE's own backup.
 
 | LINE is on | aletsch runs on | needs | reading the UI tree (default) | pictures alone (`--source picture`) |
 |---|---|---|---|---|
-| LINE for Windows | the same Windows 10/11 computer | nothing to install; a recognition service for pictures alone | usable | **experimental**. Measured on a real LINE: two chats, each read twice, 98 % of messages can be followed, 0 to 2 missed, every time right |
+| LINE for Windows | the same Windows 10/11 computer | nothing to install; a recognition service for pictures alone | usable | **experimental**. Measured on a real LINE, four chats on plain backgrounds (57 to 268 messages): 98 to 99 % of messages can be followed, 0 or 1 missed in each (details below) |
 | LINE for Mac | the same Mac (Apple silicon) | Accessibility and Screen Recording allowed | usable | **experimental**. On one Mac, four chats on plain backgrounds: 96 to 99 % of messages can be followed, 0.5 to 1.4 % missed (details below) |
 | LINE on an Android phone | a computer the phone is plugged into | `adb`, USB debugging on the phone; **no root**; a recognition service for pictures alone | usable | **experimental**. On one phone, six of ten chats on plain backgrounds reached 95 % of messages that can be followed; on an emulator four of the five with 20 messages or more |
 | LINE on an Android phone | the phone itself (the Android app) | Android 8 or later; you build and install the APK and switch on its accessibility service | **experimental**. Run against a real LINE on an emulator only | none |
@@ -42,9 +42,9 @@ into LINE. To move your chats to a new phone, use LINE's own backup.
 "Can be followed" is counted by a program, not judged by people: a message counts when at
 least 85 % of the characters read are those the UI tree told (small differences such as
 spaces set aside first). How each number was measured is told in the sections on each
-platform below; where the table has no number, none was measured. For the reading of the UI
-tree itself there is no second, independent source to compare with, so no accuracy is given
-for it.
+platform below; where the table has no number, none was measured. The reading of the UI tree
+was compared with the text LINE itself exports on the phone: see the tables in the sections
+on Windows and the Mac.
 
 LINE on an iPhone, an iPad or in a browser is not supported.
 
@@ -597,6 +597,39 @@ What differs from Android:
 * A notice (somebody joined) shows no time on the screen: see [Limits](#limits).
 * A light theme and other scalings were not measured.
 
+Run again on 2026-12-31 with LINE 26.6.0, each chat first from pictures alone and then from
+the tree, 5 to 10 minutes each:
+
+| Chat on a plain background | Messages compared | Can be followed | Missed | Time right |
+|---|---|---|---|---|
+| A | 268 | 98.1 % | 0 | 267 of 267 |
+| B | 137 | 99.3 % | 1 | 136 of 136 |
+| C | 123 | 99.2 % | 1 | 120 of 121 |
+| D | 57 | 98.2 % | 1 | 56 of 56 |
+
+A fifth chat has over two hundred messages a day; five minutes did not reach the divider of
+the day before, so only 7 could be compared (all right). Emoji and unusual signs in a name
+are often misread or lost. In the same five minutes the tree gave 870 to 1,140 lines,
+pictures alone some 10 to 140.
+
+**Reading the tree (the default) was laid beside LINE's own export of the same chats**, taken
+on the phone of the same account:
+
+| Chat | What was compared | Messages in the export | Found | Wrong sender | Wrong time | Out of order |
+|---|---|---|---|---|---|---|
+| a friend | all the computer has (about 2 minutes) | 451 | 328 | 0 | 0 | 0 |
+| a community | the latest month (about 10 minutes) | 1311 | 1222 | 0 | 0 | 0 |
+
+* The 123 absent in the chat with a friend were not missed: LINE for Windows does not have
+  them (moved to the top by the wheel and left there for a minute, its list holds the same
+  345 rows). See `reached_start` above.
+* Of the 89 absent in the community 85 are photos sent several at once: one row in LINE, a
+  line each in the export. The rest are notices worded differently and one text with LINE's
+  own emoji.
+* What differs in the texts: line breaks become spaces; LINE's own emoji are written another
+  way; of a text of about a thousand characters or more LINE for Windows tells the
+  beginning only, which is marked.
+
 #### Letting aletsch give a chat a plain background on Windows (`--plain-background`, off by default; experimental)
 
 The same option and the same command as on Android (above), without `--android`.
@@ -768,14 +801,17 @@ seen.
 
 ## Speed
 
-Only these were measured, both on an Android emulator and on the same chat:
+Only these were measured. The two on Android are from an emulator and the same chat, the one
+on Windows from five chats:
 
 | Way of reading | lines a minute |
 |---|---|
 | through a computer and `adb`, the UI tree alone (`--android --ocr off`) | about 134 |
 | the Android app | about 332 |
+| LINE for Windows, the UI tree (default) | about 170 to 460 |
 
-Windows, the Mac and a real phone were not timed. Checking against pictures is slower (one
+On Windows a reading gets slower the longer it goes on, for LINE keeps every message that was
+scrolled past in its list. The Mac and a real phone were not timed. Checking against pictures is slower (one
 more picture and one more recognition per screen); by how much was not measured. Expect a
 long chat to take long; `--since` and `--minutes` cut it into parts.
 
@@ -814,7 +850,7 @@ long chat to take long; `--since` and `--minutes` cut it into parts.
 
 | | Environment | What was run |
 |---|---|---|
-| Windows | LINE for Windows, Traditional Chinese, dark theme, display at 100 % (the version numbers of LINE and Windows were not written down) | UI tree; pictures alone; setting a background; kinds of chats |
+| Windows | Windows 10 (19044), LINE 26.6.0, Traditional Chinese, dark theme, display at 100 % | UI tree; pictures alone; setting a background; kinds of chats |
 | Android phone | Android 17, LINE 26.20.0, Traditional Chinese, dark theme | UI tree; pictures alone; setting a background (one chat) |
 | Android emulator | Android 14, 1080x2400, LINE in English, light theme (LINE's version was not written down) | UI tree; pictures alone; setting a background; the Android app |
 | macOS | Apple silicon, LINE for Mac 26.7.0, macOS 27.2, Traditional Chinese, dark theme | UI tree; pictures alone; setting a background (one chat); kinds of chats |
