@@ -280,6 +280,59 @@ impl Placed {
     }
 }
 
+/// The first and the last row that `known` and `now` have in common, each as its place in
+/// `now` and in `known`, when most rows stand `ahead` places further on in `now`. The rows are
+/// paired in their order, as many as can be and rather side by side than with others between.
+fn ends_in_common(
+    known: &[Seen],
+    now: &[Seen],
+    ahead: isize,
+) -> Option<((usize, usize), (usize, usize))> {
+    // So many rows at most have come or gone from one look to the next.
+    const APART: isize = 32;
+    const WIDE: usize = 2 * APART as usize + 1;
+    // For each row of `now` and each row of `known` near where it should be: what the best
+    // pairing up to there is worth with the pair it begins and ends with, and the same if the
+    // two rows are a pair themselves.
+    type Best = (u32, Option<((usize, usize), (usize, usize))>);
+    let mut above: Vec<(Best, Best)> = vec![Default::default(); WIDE];
+    let mut best: Best = (0, None);
+    for (at, row) in now.iter().enumerate() {
+        let mut here: Vec<(Best, Best)> = vec![Default::default(); WIDE];
+        for place in 0..WIDE {
+            let other = at as isize - ahead + place as isize - APART;
+            // The same row of `known` stands one place further on in the line above, and the
+            // row before it in the same place.
+            let mut most = above.get(place + 1).map_or((0, None), |cell| cell.0);
+            if place > 0 && here[place - 1].0.0 > most.0 {
+                most = here[place - 1].0;
+            }
+            let mut pair: Best = (0, None);
+            if let Some(was) = usize::try_from(other).ok().and_then(|at| known.get(at))
+                && (was.text == row.text || was.entry == row.entry)
+            {
+                let (up_to, beside) = above[place];
+                let from = if beside.0 > 0 && beside.0 + 1 >= up_to.0 {
+                    (beside.0 + 1, beside.1)
+                } else {
+                    up_to
+                };
+                let this = (at, other as usize);
+                pair = (from.0 + 2, Some((from.1.map_or(this, |ends| ends.0), this)));
+                if pair.0 > most.0 {
+                    most = pair;
+                }
+            }
+            here[place] = (most, pair);
+            if most.0 > best.0 {
+                best = most;
+            }
+        }
+        above = here;
+    }
+    best.1
+}
+
 /// Lay what a list tells now over what it told before, both in the order of the chat: the
 /// rows the two have in common are found by what they read as. Whether they had any in common;
 /// if not, `now` is taken to be older, since the list is only ever moved towards its beginning.
@@ -320,22 +373,21 @@ fn laid_over(known: Vec<Seen>, now: Vec<Seen>) -> (Vec<Seen>, bool, (usize, usiz
     if let Some((ahead, count)) = best
         && (count >= 3 || count == known.len().min(now.len()))
     {
-        return if ahead >= 0 {
-            // `now` begins `ahead` rows before `known`: it is taken as it is, and what
-            // `known` holds beyond its end is kept.
-            let have = now.len() - (ahead as usize).min(now.len());
-            let mut all = now;
-            all.extend(known.into_iter().skip(have));
-            (all, true, (ahead as usize, 0))
-        } else {
-            // `now` begins later: what `known` holds before it is kept.
-            let before = ((-ahead) as usize).min(known.len());
-            let end = before + now.len();
-            let mut all: Vec<Seen> = known.iter().take(before).cloned().collect();
+        // Rows may have gone or come in between since, so one end of `now` need not stand as
+        // many rows from `known`'s as the other: each end is found by the rows that are there.
+        if let Some((first, last)) = ends_in_common(&known, &now, ahead) {
+            // What `known` holds beyond the end of `now` is kept, for LINE lets go of rows
+            // far from what is shown. Where `now` goes on as far itself, what it tells holds.
+            let (over, beyond) = (now.len() - 1 - last.0, known.len() - 1 - last.1);
+            let tail = known.len() - if beyond > over { beyond } else { 0 };
+            // And so is what `known` holds before the beginning of `now`.
+            let before = if ahead < 0 { first.1 } else { 0 };
+            let firsts = (first.0.saturating_sub(first.1), before);
+            let mut all: Vec<Seen> = known[..before].to_vec();
             all.extend(now);
-            all.extend(known.into_iter().skip(end));
-            (all, true, (0, before))
-        };
+            all.extend(known.into_iter().skip(tail));
+            return (all, true, if before > 0 { (0, before) } else { firsts });
+        }
     }
     let first = now.len();
     let mut all = now;
@@ -2244,6 +2296,133 @@ mod tests {
         strip.add(first, 0.0);
         strip.add(look(80.0, &["a", "b"]), -20.0);
         assert_eq!(texts(strip), ["a", "b"]);
+    }
+
+    /// Made-up chats read from a list that tells all the rows it holds: older ones come in at
+    /// its beginning, and what else `with` says happens. `d`: rows go from its newest end once
+    /// it holds many. `n`: new messages come in there. `g`: a row in it goes. `c`: one comes in
+    /// between. `r`: a row reads differently from one look to the next. Of the rows that stood
+    /// in the chat from the first look to the last: how many there were, how many were lost,
+    /// how many of those where no gap was told, how many are there more than once, and the
+    /// gaps; and how many new messages that were told are not there.
+    fn fetched(chats: u64, with: &str) -> (usize, usize, usize, usize, usize, usize) {
+        let mut sums = (0, 0, 0, 0, 0, 0);
+        for chat in 1..=chats {
+            let mut state = chat.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut random = move |below: u64| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 11) % below
+            };
+            // Each row: what it reads as, and who it is. Every third is a photo, and photos of
+            // one sender and minute read the same.
+            let mut made = 0usize;
+            let mut row = |random: &mut dyn FnMut(u64) -> u64, new: bool| {
+                made += 1;
+                let text = if random(3) == 0 {
+                    format!("[photo] {} {}", random(2), made / 6)
+                } else {
+                    format!("message {made}")
+                };
+                (text, made, new)
+            };
+            let mut rows: Vec<(String, usize, bool)> =
+                (0..400).map(|_| row(&mut random, false)).collect();
+            let stood: Vec<usize> = rows.iter().map(|row| row.1).collect();
+            let mut gone: Vec<usize> = Vec::new();
+            let mut told_new: Vec<usize> = Vec::new();
+            // What the list holds: from its oldest row to the one after its newest.
+            let (mut from, mut to) = (rows.len() - 40, rows.len());
+            let mut all: Vec<Seen> = Vec::new();
+            let mut gaps = 0;
+            let mut last = false;
+            loop {
+                let now: Vec<Seen> = rows[from..to]
+                    .iter()
+                    .map(|(text, id, _)| Seen {
+                        // How many have read it is a part of what a row reads as.
+                        text: if with.contains('r') && random(12) == 0 {
+                            format!("{text} read {}", random(50))
+                        } else {
+                            text.clone()
+                        },
+                        top: 0.0,
+                        height: 50.0,
+                        entry: Entry::Sentence(id.to_string()),
+                    })
+                    .collect();
+                told_new.extend(rows[from..to].iter().filter(|row| row.2).map(|row| row.1));
+                let joined;
+                (all, joined, _) = laid_over(all, now);
+                gaps += usize::from(!joined);
+                if last {
+                    break;
+                }
+                from = from.saturating_sub(5 + random(26) as usize);
+                last = from == 0;
+                if with.contains('n') && random(4) == 0 {
+                    let whole = to == rows.len();
+                    for _ in 0..=random(3) {
+                        rows.push(row(&mut random, true));
+                    }
+                    to = if whole { rows.len() } else { to };
+                }
+                if with.contains('g') && random(4) == 0 {
+                    let at = from + random((to - from) as u64) as usize;
+                    gone.push(rows.remove(at).1);
+                    to -= 1;
+                }
+                if with.contains('c') && random(4) == 0 {
+                    let at = from + random((to - from) as u64) as usize;
+                    let comes = row(&mut random, false);
+                    rows.insert(at, comes);
+                    to += 1;
+                }
+                if with.contains('d') && to - from > 100 {
+                    to = from + 60 + random(40) as usize;
+                }
+            }
+            let mut times: std::collections::HashMap<usize, usize> =
+                std::collections::HashMap::new();
+            for row in &all {
+                if let Entry::Sentence(id) = &row.entry {
+                    *times.entry(id.parse().unwrap()).or_default() += 1;
+                }
+            }
+            let stood = stood.iter().filter(|id| !gone.contains(id));
+            let lost = stood.clone().filter(|id| !times.contains_key(id)).count();
+            told_new.sort_unstable();
+            told_new.dedup();
+            told_new.retain(|id| !gone.contains(id) && !times.contains_key(id));
+            sums.0 += stood.clone().count();
+            sums.1 += lost;
+            sums.2 += if gaps == 0 { lost } else { 0 };
+            sums.3 += stood
+                .filter(|id| times.get(id).is_some_and(|n| *n > 1))
+                .count();
+            sums.4 += gaps;
+            sums.5 += told_new.len();
+        }
+        sums
+    }
+
+    #[test]
+    fn nothing_is_lost_in_silence_on_a_list_that_tells_all_its_rows() {
+        for with in ["", "r", "n", "g", "c", "d", "dn", "dr", "dg", "dc", "dngcr"] {
+            let (rows, lost, silent, twice, gaps, new) = fetched(150, with);
+            let told = format!(
+                "with '{with}': rows {rows}, lost {lost} (in silence {silent}), twice {twice}, gaps {gaps}, new ones lost {new}"
+            );
+            // Rows that read alike at the very end of what the list holds cannot be told
+            // apart; nothing else may be lost or doubled, and that only where rows change.
+            let changes = with.contains(['g', 'c']);
+            let few = if changes { rows / 10_000 } else { 0 };
+            assert!(
+                lost <= few && silent <= few && twice <= few && new == 0,
+                "{told}"
+            );
+        }
     }
 
     #[test]
