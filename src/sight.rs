@@ -3087,8 +3087,11 @@ impl Partial {
         let mut kept: Vec<(Rect, String)> = Vec::new();
         for (line, text) in lines {
             let middle = (line.y0 + line.y1) as f64 / 2.0;
-            // The words of the foot, from a look that did not show it was one.
-            if self.cut_at.is_some_and(|at| middle > at + DEEP) {
+            // The words of the foot, from a look that did not show it was one, and those of
+            // what hangs under the text, from a look that did not show the text over it.
+            if self.cut_at.is_some_and(|at| middle > at + DEEP)
+                || self.text_to.is_some_and(|to| middle > to + DEEP)
+            {
                 continue;
             }
             if kept
@@ -4308,6 +4311,17 @@ impl<G: Glass> Sight<G> {
                     );
                     let told = times[at].replace(['：', '.', ';'], ":");
                     let part = &mut self.partials[known];
+                    // What was taken for its top was the top of what hangs under its text, or
+                    // of a part of it: this look shows that it begins further up.
+                    if part.top.is_some_and(|top| seen.0 < top - step / 2.0) {
+                        part.top = None;
+                        part.said = None;
+                        part.kind = None;
+                        part.sender = None;
+                        part.avatar = false;
+                    }
+                    // And the other way round: what it is known to begin over is no top.
+                    let top = top && part.seen.0 > seen.0 - step / 2.0;
                     part.seen = (part.seen.0.min(seen.0), part.seen.1.max(seen.1));
                     part.x = (part.x.0.min(frame.x0), part.x.1.max(frame.x1));
                     // Under a text may hang the card of what lies behind an address in
@@ -5605,6 +5619,10 @@ mod tests {
         part.lines.retain(|(line, _)| line.y1 < 1125);
         assert_eq!(part.pieced(56.0, 700), None);
         part.text_to = Some(1125.0);
+        assert_eq!(part.pieced(56.0, 700).as_deref(), Some("one\ntwo"));
+        // The words of that card, from a look that showed no text over it, are not its.
+        part.lines.push(line(1244, "what lies behind it"));
+        part.text_to = Some(1125.0 - DEEP);
         assert_eq!(part.pieced(56.0, 700).as_deref(), Some("one\ntwo"));
         // And a message of somebody else is not all there before its name was looked for.
         part.side = Side::Left;
