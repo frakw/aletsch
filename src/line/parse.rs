@@ -271,6 +271,16 @@ pub fn parse_row(value: &str, known_senders: &[String]) -> Item {
             time,
         };
     }
+    // The card of an album one filled oneself begins with what LINE writes on it.
+    static RE_OWN_ALBUM: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\d+個項目已新增至相簿。(?:, |$)").unwrap());
+    if RE_OWN_ALBUM.is_match(body) {
+        return Item::Message {
+            sender: Sender::Me,
+            text: body.to_string(),
+            time,
+        };
+    }
     // The longest known name that starts the row wins.
     let known = known_senders
         .iter()
@@ -346,6 +356,19 @@ mod tests {
             text: text.to_string(),
             time: time(h, m),
         }
+    }
+
+    #[test]
+    fn the_card_of_an_album_of_ones_own_has_no_name() {
+        let card = "2個項目已新增至相簿。, 顯示相簿";
+        assert_eq!(
+            parse_row(&format!("{card}, 下午 1:43"), &[]),
+            message("", card, 13, 43)
+        );
+        assert_eq!(
+            parse_row(&format!("Alice, {card}, 下午 1:43"), &[]),
+            message("Alice", card, 13, 43)
+        );
     }
 
     #[test]

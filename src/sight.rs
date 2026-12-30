@@ -3754,6 +3754,15 @@ impl<G: Glass> Sight<G> {
             height: high,
         };
         let mut inside = Vec::new();
+        if part.side == Side::Right {
+            inside.push(self.node_at(
+                Role::Other,
+                crate::line::phone::OWN,
+                String::new(),
+                bubble,
+                vec![],
+            ));
+        }
         if part.avatar {
             let face = Frame {
                 x: 21.0 * u,
@@ -4601,6 +4610,15 @@ impl<G: Glass> Sight<G> {
                     // the name may be past the edge: who sent it is not to be told yet.
                     let named = !senders[at].is_empty();
                     let mut inside = Vec::new();
+                    if message.side == Side::Right {
+                        inside.push(self.node(
+                            Role::Other,
+                            crate::line::phone::OWN,
+                            String::new(),
+                            message.frame,
+                            vec![],
+                        ));
+                    }
                     if message.avatar {
                         let face = Rect {
                             x0: px(metrics.face[0] - 4.0),

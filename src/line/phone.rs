@@ -84,6 +84,11 @@ fn kind_of(all: &[&Node]) -> Option<&'static str> {
     }
 }
 
+/// Stands in a row whose reader saw which side the message is on (the one that reads
+/// pictures), where it is the user's own: in the wide window of a computer a long message
+/// of one's own begins as far to the left as one of somebody else.
+pub const OWN: &str = "own_message";
+
 /// Ids whose text is about the message, not part of it.
 fn about_the_message(id: &str) -> bool {
     matches!(
@@ -102,6 +107,7 @@ fn about_the_message(id: &str) -> bool {
 /// Who sent the message of a row, as far as the row shows it.
 fn sender_of(all: &[&Node], screen_width: f64) -> Sender {
     match value_of(all, "chat_ui_row_sender") {
+        _ if all.iter().any(|n| n.id() == OWN) => Sender::Me,
         Some(name) => Sender::Named(name.to_string()),
         None => {
             // The user's own messages stand on the right, without a picture.
@@ -406,5 +412,35 @@ mod tests {
                 Item::Notice("Bob joined the chat.".into()),
             ]
         );
+    }
+
+    #[test]
+    fn a_wide_message_of_ones_own_is_not_somebody_elses() {
+        use crate::ui::{Frame, Role};
+        let at = |id: &str, value: &str| Node {
+            role: Role::Other,
+            native_role: format!("View#{id}"),
+            label: String::new(),
+            value: value.to_string(),
+            frame: Frame {
+                x: 168.0,
+                y: 500.0,
+                width: 1130.0,
+                height: 64.0,
+            },
+            handle: 0,
+            children: Vec::new(),
+        };
+        // In a window 1328 wide it begins at the left; the reader saw its colour.
+        let mut inside = vec![
+            at("chat_ui_row_message_layout", ""),
+            at("chat_ui_message_text", "a long one"),
+            at("chat_ui_row_timestamp", "12:18"),
+        ];
+        let sender = |inside: &[Node]| sender_of(&inside.iter().collect::<Vec<_>>(), 1328.0);
+        assert_eq!(sender(&inside), Sender::Unnamed);
+        inside.push(at(OWN, ""));
+        assert_eq!(sender(&inside), Sender::Me);
+        assert_eq!(text_of(&inside.iter().collect::<Vec<_>>()), "a long one");
     }
 }
