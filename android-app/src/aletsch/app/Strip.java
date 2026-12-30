@@ -207,7 +207,8 @@ final class Strip {
      * where the device told of such a distance too.
      */
     private Double agreed(List<Seen> now, double expected) {
-        double near = Math.abs(expected) * 0.25 + 160.0;
+        // (136 points were seen on LINE: the height of its sign.)
+        double near = 200.0;
         java.util.Map<String, Seen> before = once(last);
         java.util.Map<String, Seen> known = once(now);
         List<Double> ways = new ArrayList<Double>();
@@ -349,6 +350,10 @@ final class Strip {
                     return one[0];
                 }
             }
+        }
+        // And one far from what it told is that of two rows that only read alike.
+        if (sure && best != null && Math.abs(best - expected) > near + 120.0) {
+            best = null;
         }
         if (best == null || byPart == null) {
             return best != null ? best : byPart;
@@ -497,6 +502,19 @@ final class Strip {
                     && Math.abs(row.top - before.get(row.text).top - moved) < 400.0) {
                 continue;
             }
+            if (unlike && row.whole()) {
+                // A part of it that the last look showed at the edge stands where the row no
+                // longer does: the whole row takes its place.
+                for (Seen part : last) {
+                    if (partOf(row, part) && Math.abs(end(row, part) - part.anchor() - moved) < 400.0) {
+                        for (int i = rows.size() - 1; i >= 0; i--) {
+                            if (rows.get(i).row == part) {
+                                rows.remove(i);
+                            }
+                        }
+                    }
+                }
+            }
             // A lower part is put just above its lower end: after everything above the row and
             // before everything below it, wherever the row begins.
             double at = (row.piece != null && !row.upper ? row.top + row.height - 2.0 * SAME_PLACE : row.top) + offset;
@@ -507,6 +525,15 @@ final class Strip {
                     if (!unlike(rows.get(i).row, row)) {
                         break;
                     }
+                }
+            }
+            // Two rows with the same words stand at least a row's height apart: one that lies
+            // over the other is that row again, seen after something near it changed its height.
+            for (int i = 0; known < 0 && row.whole() && i < rows.size(); i++) {
+                Placed other = rows.get(i);
+                if (other.row.whole() && other.row.text.equals(row.text)
+                        && Math.abs(other.at - at) < Math.min(other.height, row.height) * 0.75) {
+                    known = i;
                 }
             }
             Placed placed = new Placed();

@@ -40,6 +40,15 @@ public final class SelfTest {
     }
 
     /** A message of which only one end is in view. */
+    private static Strip.Seen message(double top, String text) {
+        Strip.Seen row = new Strip.Seen();
+        row.item = Item.message(Item.NAMED, "甲", text, LocalTime.of(9, 5));
+        row.text = "message " + text;
+        row.top = top;
+        row.height = 50.0;
+        return row;
+    }
+
     private static Strip.Seen part(double top, double height, boolean upper, String text) {
         Strip.Seen row = new Strip.Seen();
         row.text = "part of " + text;
@@ -101,6 +110,35 @@ public final class SelfTest {
         check("a row went away", added(strip, look(100.0, "b", "c", "d", "e"), 150.0), "50.0 2");
         check("in order", String.valueOf(texts(strip)).replace("sign, ", ""), "[b, c, d, e, f]");
         check("no gap", strip.gaps, 0);
+
+        // The same, with the message over the vanished row cut by the edge in the first look:
+        // seen whole later, it stands where it is then, not where its part was.
+        strip = new Strip();
+        List<Strip.Seen> cut = new ArrayList<Strip.Seen>();
+        cut.add(part(100.0, 20.0, false, "c"));
+        cut.addAll(look(120.0, "sign", "d", "e", "f"));
+        strip.add(cut, 0.0);
+        strip.sure = true;
+        List<Strip.Seen> later = look(100.0, "a", "b");
+        later.add(message(200.0, "c"));
+        later.addAll(look(250.0, "d", "e"));
+        added(strip, later, 130.0);
+        check("whole where it is", String.valueOf(texts(strip)).replace("sign, ", ""), "[a, b, 甲:c@09:05, d, e, f]");
+
+        // Two rows that read alike, one in each look, say nothing against the device's word.
+        strip = new Strip();
+        strip.add(look(100.0, "ok", "z"), 0.0);
+        strip.sure = true;
+        List<Strip.Seen> alike = look(700.0, "ok");
+        check("only alike", added(strip, alike, 1000.0), "1000.0 1");
+        check("both kept", texts(strip), "[ok, ok, z]");
+
+        // A row put a little off is not written twice; two that read alike are kept as two.
+        strip = new Strip();
+        strip.add(look(100.0, "x", "same", "same", "y"), 0.0);
+        strip.sure = true;
+        added(strip, look(500.0, "w", "x", "same"), 380.0);
+        check("not twice", texts(strip), "[w, x, same, same, y]");
 
         // A row grows between two looks (its picture came): new rows go over the row above it,
         // and those under it are not taken for others.
