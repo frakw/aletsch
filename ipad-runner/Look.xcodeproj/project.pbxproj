@@ -1,0 +1,20 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+		A10000000000000000000001 = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2700; }; buildConfigurationList = A10000000000000000000006; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = A10000000000000000000002; minimizedProjectReferenceProxies = 1; preferredProjectObjectVersion = 77; productRefGroup = A10000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (A10000000000000000000005); };
+		A10000000000000000000002 = {isa = PBXGroup; children = (A10000000000000000000004, A10000000000000000000003); sourceTree = "<group>"; };
+		A10000000000000000000003 = {isa = PBXGroup; children = (A1000000000000000000000B); name = Products; sourceTree = "<group>"; };
+		A10000000000000000000004 = {isa = PBXFileSystemSynchronizedRootGroup; path = Look; sourceTree = "<group>"; };
+		A10000000000000000000005 = {isa = PBXNativeTarget; buildConfigurationList = A10000000000000000000008; buildPhases = (A1000000000000000000000A); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (A10000000000000000000004); name = Look; productName = Look; productReference = A1000000000000000000000B; productType = "com.apple.product-type.bundle.ui-testing"; };
+		A1000000000000000000000A = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A1000000000000000000000B = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = Look.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000006 = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000007); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+		A10000000000000000000007 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; ONLY_ACTIVE_ARCH = YES; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 18.0; SWIFT_VERSION = 5.0; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; ENABLE_TESTABILITY = YES; }; };
+		A10000000000000000000008 = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000009); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+		A10000000000000000000009 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = "aletsch.ipad.look"; PRODUCT_NAME = "$(TARGET_NAME)"; TARGETED_DEVICE_FAMILY = 2; }; };
+	};
+	rootObject = A10000000000000000000001;
+}
