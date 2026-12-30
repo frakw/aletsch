@@ -265,6 +265,27 @@ public final class SelfTest {
         strip.add(new ArrayList<Strip.Seen>(Arrays.asList(said("[照片]", 5, 300, 319), said("[照片]", 7, 640, 377))), 0.0);
         strip.sure = true;
         check("a photo known by its minute", String.valueOf(strip.joins(new ArrayList<Strip.Seen>(Arrays.asList(said("long", 5, 280, 1100), said("[照片]", 5, 1700, 319))), 900.0)), "null");
+        // Two photos of a minute, and where the last of them ought to be stands a text.
+        strip = new Strip();
+        strip.add(new ArrayList<Strip.Seen>(Arrays.asList(said("[照片]", 55, 699, 319), said("[照片]", 55, 1036, 269), said("short", 56, 1323, 138))), 0.0);
+        strip.sure = true;
+        Strip.Seen photo = part(true, null, null, 1859, 210);
+        photo.piece.text = "[照片]";
+        photo.piece.sender = Item.NAMED;
+        photo.piece.name = "somebody else";
+        check("a text where a photo ought to be", String.valueOf(strip.joins(new ArrayList<Strip.Seen>(Arrays.asList(said("long", 54, 271, 1071), said("[照片]", 55, 1360, 319), said("words", 55, 1697, 144), photo)), 1028.0)), "null");
+        // Two photos not loaded yet, each at the lower edge of its look, move nothing that is placed.
+        strip = new Strip();
+        strip.add(new ArrayList<Strip.Seen>(Arrays.asList(said("four", 53, 400, 354), said("[照片]", 53, 772, 269), said("[照片]", 54, 1059, 120), said("newest", 55, 1200, 88))), 0.0);
+        strip.sure = true;
+        Strip.Seen seen = part(false, null, null, 271, 268);
+        seen.piece.text = "[照片]";
+        seen.piece.time = LocalTime.of(9, 27);
+        strip.add(new ArrayList<Strip.Seen>(Arrays.asList(seen, said("one", 33, 557, 319), said("two", 33, 894, 88), said("three", 52, 1000, 382),
+                said("four", 53, 1400, 354), said("[照片]", 53, 1772, 269), part(true, null, null, 2059, 10))), 1000.0);
+        double before = strip.rows.get(3).at - strip.rows.get(0).at;
+        strip.add(new ArrayList<Strip.Seen>(Arrays.asList(said("zero", 4, 989, 205), said("[照片]", 27, 1212, 319), said("one", 33, 1549, 319), said("two", 33, 1886, 88), part(true, null, null, 1992, 77))), 82.0);
+        check("ends that show nothing move no row", String.valueOf(strip.rows.get(3).at - strip.rows.get(0).at - before), "0.0");
         // The upper end of a video and the lower end of a text are no message; whose the text is nobody knows.
         strip = new Strip();
         strip.add(new ArrayList<Strip.Seen>(Arrays.asList(said("one", 1, 300, 60), said("two", 2, 400, 60), video)), 0.0);

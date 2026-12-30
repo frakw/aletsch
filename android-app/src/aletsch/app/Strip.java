@@ -358,6 +358,9 @@ final class Strip {
                 }
             }
         }
+        if (photoGone(now, expected)) {
+            return true;
+        }
         // Photos read alike, but not one that is the only one of its minute in both looks. Those
         // sent in one minute may be mistaken for each other: so it is looked at once more, and
         // nothing is moved by it.
@@ -385,6 +388,35 @@ final class Strip {
                         && old.top + old.height + expected < fresh.top) {
                     return true;
                 }
+            }
+        }
+        return false;
+    }
+
+    /** Whether a photo (or the like) that ought to stand in this look has none of its minute near its place. */
+    private boolean photoGone(List<Seen> now, double expected) {
+        if (now.isEmpty()) {
+            return false;
+        }
+        Seen end = now.get(now.size() - 1);
+        double from = now.get(0).top + 60.0;
+        double to = end.top + end.height - 60.0;
+        for (Seen old : last) {
+            double top = old.top + expected;
+            double low = top + old.height;
+            if (!old.whole() || timed(old) == null || top < from || top > to) {
+                continue;
+            }
+            // The row at the lower edge may be it, unless it shows another's name.
+            boolean there = end.piece != null && end.upper && end.piece.said == null && Math.abs(end.top - top) < 200.0
+                    && (end.piece.sender != Item.NAMED || old.item.sender != Item.NAMED || end.piece.name.equals(old.item.name));
+            for (Seen fresh : now) {
+                java.time.LocalTime time = timed(fresh) == null ? null : fresh.whole() ? fresh.item.time : fresh.piece.time;
+                there = there || old.item.time.equals(time)
+                        && (Math.abs(fresh.top + fresh.height - low) < 200.0 || Math.abs(fresh.top - top) < 200.0);
+            }
+            if (!there) {
+                return true;
             }
         }
         return false;
@@ -528,6 +560,11 @@ final class Strip {
         return false;
     }
 
+    /** Whether this is the upper end of a message that does not show what it says. */
+    private static boolean wordless(Seen row) {
+        return !row.whole() && row.upper && row.piece.said == null;
+    }
+
     /** What it is worth to take the two for the same row: 0 if they cannot be. */
     private static double worth(Seen old, Seen fresh, double moved, double told,
             java.util.Map<String, Seen> before, java.util.Map<String, Seen> after) {
@@ -538,7 +575,11 @@ final class Strip {
         // Where a row came in between them, those over it went as far as `moved`, those under it
         // as far as the device told. Two rows that read alike stand at least the height of
         // one apart.
-        double off = Math.min(Math.abs(way - moved), Math.abs(way - told));
+        // An upper end that shows no words yet may be of any row: it goes with the others.
+        double off = Math.abs(way - moved);
+        if (!wordless(old) && !wordless(fresh)) {
+            off = Math.min(off, Math.abs(way - told));
+        }
         boolean alone = before.get(old.text) == old && after.get(fresh.text) == fresh;
         double most = old.whole() && fresh.whole() && !alone ? Math.min(200.0, Math.min(old.height, fresh.height) * 0.95) : 200.0;
         return off < most ? 1.0 - off / 100000.0 : 0.0;

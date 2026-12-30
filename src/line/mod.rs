@@ -140,6 +140,11 @@ impl Seen {
         .filter(|(text, _)| text.starts_with('['))
     }
 
+    /// Whether this is the upper end of a message that does not show what it says.
+    fn wordless(&self) -> bool {
+        matches!(&self.entry, Entry::Piece { upper: true, piece } if piece.said.is_none())
+    }
+
     /// The end of the row that is where it seems to be.
     fn anchor(&self) -> f64 {
         match self.entry {
@@ -932,7 +937,7 @@ impl Strip {
                 .zip(only(now, mark))
                 .is_some_and(|(old, new)| new > old + expected + SHIFT)
         });
-        gone || below || self
+        gone || below || self.photo_gone(now, expected) || self
             .known_again(now)
             .any(|(old, new)| {
                 way(old, new).is_some_and(|way| way > expected + SHIFT)
@@ -941,6 +946,36 @@ impl Strip {
                         (Entry::Piece { upper: false, .. }, Entry::Piece { upper: true, .. })
                     ) && old.top + old.height + expected < new.top
             })
+    }
+
+    /// Whether a photo (or the like) that ought to stand in this look has none of its minute
+    /// near its place.
+    fn photo_gone(&self, now: &[Seen], expected: f64) -> bool {
+        let Some((first, last)) = now.first().zip(now.last()) else {
+            return false;
+        };
+        let view = first.top + 60.0..=last.top + last.height - 60.0;
+        self.last.iter().filter(|old| old.whole()).any(|old| {
+            let Some((_, time)) = old.timed_mark() else {
+                return false;
+            };
+            let (top, low) = (old.top + expected, old.top + old.height + expected);
+            // The row at the lower edge may be it, unless it shows another's name.
+            let other = match (&old.entry, &last.entry) {
+                (Entry::Item(Item::Message { sender: Sender::Named(old), .. }), Entry::Piece { piece, .. }) => {
+                    matches!(&piece.sender, Sender::Named(new) if new != old)
+                }
+                _ => false,
+            };
+            let cut = last.wordless() && (last.top - top).abs() < SHIFT && !other;
+            view.contains(&top)
+                && !cut
+                && !now.iter().any(|new| {
+                    new.timed_mark().is_some_and(|(_, at)| at == time)
+                        && ((new.top + new.height - low).abs() < SHIFT
+                            || (new.top - top).abs() < SHIFT)
+                })
+        })
     }
 
     /// Whether a row whose words stand once in each of the two looks went a little less or
@@ -983,7 +1018,11 @@ impl Strip {
         let worth = |i: usize, j: usize| -> f64 {
             let (old, new) = (&self.last[i], &now[j]);
             let Some(way) = way(old, new) else { return 0.0 };
-            let off = (way - moved).abs().min((way - told).abs());
+            let mut off = (way - moved).abs();
+            // An upper end that shows no words yet may be of any row: it goes with the others.
+            if !old.wordless() && !new.wordless() {
+                off = off.min((way - told).abs());
+            }
             let most = if old.whole() && new.whole() && !(last_once[i] && now_once[j]) {
                 SHIFT.min(old.height.min(new.height) * 0.95)
             } else {
@@ -3602,8 +3641,10 @@ mod tests {
         assert_eq!(strip.joins(&now("one"), 900.0), Some(1400.0));
         let strip = begun(vec![row(300.0, 319.0, "[照片]", 5)]);
         assert_eq!(strip.joins(&now("[照片]"), 900.0), None);
-        // What the device told holds where nothing speaks against it.
-        assert_eq!(strip.joins(&now("other"), 900.0), Some(900.0));
+        // What the device told holds where nothing speaks against it; a photo that ought to be
+        // in view and is not there does.
+        assert_eq!(strip.joins(&now("other"), 1900.0), Some(1900.0));
+        assert_eq!(strip.joins(&now("other"), 900.0), None);
         // A text that ought to be well in view and is nowhere was pushed out of it.
         let strip = begun(vec![row(300.0, 319.0, "one", 5)]);
         assert_eq!(strip.joins(&now("other"), 900.0), None);
@@ -3660,6 +3701,93 @@ mod tests {
             row(1760.0, 269.0, "[照片]", 50),
         ];
         assert_eq!(strip.joins(&now, 1082.0), None);
+        // Three photos of a minute, and where the last of them ought to be stands a text.
+        let by = |name: &str, top: f64, height: f64, words: &str, minute| {
+            message(top, height, Sender::Named(name.into()), words, minute)
+        };
+        let strip = begun(vec![
+            by("乙", 304.0, 377.0, "[照片]", 55),
+            by("甲", 699.0, 319.0, "[照片]", 55),
+            by("甲", 1036.0, 269.0, "[照片]", 55),
+            by("甲", 1323.0, 138.0, "short", 56),
+        ]);
+        let now = |name: &str| {
+            vec![
+                part(false, 271.0, 1071.0, Sender::Unnamed, Some("long"), "long", Some(54)),
+                by("甲", 1360.0, 319.0, "[照片]", 55),
+                by("甲", 1697.0, 144.0, "words", 55),
+                part(true, 1859.0, 210.0, Sender::Named(name.into()), None, "[照片]", None),
+            ]
+        };
+        assert_eq!(strip.joins(&now("乙"), 1028.0), None);
+        assert_eq!(strip.joins(&now("甲"), 1028.0), Some(1028.0));
+    }
+
+    /// Two photos not loaded yet, each at the lower edge of its look, are not the same one:
+    /// nothing that is placed is moved by them.
+    #[test]
+    fn ends_that_show_nothing_move_no_row() {
+        let part = |upper, top: f64, height: f64, text: &str, minute: Option<u32>| Seen {
+            top,
+            height,
+            text: format!("part of {text}"),
+            entry: Entry::Piece {
+                upper,
+                piece: phone::Piece {
+                    sender: Sender::Unnamed,
+                    said: None,
+                    text: text.into(),
+                    time: minute.map(|m| chrono::NaiveTime::from_hms_opt(4, m, 0).unwrap()),
+                },
+            },
+        };
+        let row = |top: f64, height: f64, words: &str, minute| {
+            message(top, height, Sender::Unnamed, words, minute)
+        };
+        let mut strip = Strip::default();
+        strip.add(
+            vec![
+                row(400.0, 354.0, "four", 53),
+                row(772.0, 269.0, "[照片]", 53),
+                row(1059.0, 120.0, "[照片]", 54),
+                row(1200.0, 88.0, "newest", 55),
+            ],
+            0.0,
+        );
+        strip.sure = true;
+        strip.add(
+            vec![
+                part(false, 271.0, 268.0, "[照片]", Some(27)),
+                row(557.0, 319.0, "one", 33),
+                row(894.0, 88.0, "two", 33),
+                row(1000.0, 382.0, "three", 52),
+                row(1400.0, 354.0, "four", 53),
+                row(1772.0, 269.0, "[照片]", 53),
+                part(true, 2059.0, 10.0, parse::MEDIA_PLACEHOLDER, None),
+            ],
+            1000.0,
+        );
+        // How far the newest message is under one of the last look.
+        let under = |strip: &Strip| {
+            let at = |words: &str| {
+                let found = strip.rows.iter().find(|row| {
+                    matches!(&row.entry, Entry::Item(Item::Message { text, .. }) if text == words)
+                });
+                found.unwrap().at
+            };
+            at("newest") - at("four")
+        };
+        let before = under(&strip);
+        // A card came in: the device tells of 82, and the rows went 992.
+        let now = vec![
+            row(989.0, 205.0, "zero", 4),
+            row(1212.0, 319.0, "[照片]", 27),
+            row(1549.0, 319.0, "one", 33),
+            row(1886.0, 88.0, "two", 33),
+            part(true, 1992.0, 77.0, parse::MEDIA_PLACEHOLDER, None),
+        ];
+        strip.add(now, 82.0);
+        assert_eq!(under(&strip), before);
     }
 
     /// The upper end of a video and the lower end of a text are no message, and whose text it
