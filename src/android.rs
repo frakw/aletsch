@@ -262,6 +262,12 @@ impl AndroidLine {
             .next_back()
     }
 
+    /// How large letters are set to be on the device: 1.0 is what it comes with.
+    pub fn font_scale(&self) -> Option<f64> {
+        let told = self.shell("settings get system font_scale").ok()?;
+        told.trim().parse().ok()
+    }
+
     /// How high the bar at the top of the screen is, in pixels.
     pub fn status_bar(&self) -> Option<usize> {
         let told = self
