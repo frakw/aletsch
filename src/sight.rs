@@ -873,6 +873,9 @@ pub struct Measures {
     /// Whether a chat on a wallpaper with a picture in it is read, the picture learned from
     /// the list moving over it. Where not, such a chat is not read at all.
     pub pictures: bool,
+    /// Whether the rows only ever go the way the list was turned. On a phone they also go the
+    /// other way: a card or a photo that is laid out late moves what is beside it.
+    pub one_way: bool,
 }
 
 impl Measures {
@@ -917,6 +920,7 @@ impl Measures {
             pill: false,
             lighter: 30,
             pictures: true,
+            one_way: false,
         }
     }
 
@@ -967,6 +971,7 @@ impl Measures {
             pill: true,
             lighter: 18,
             pictures: false,
+            one_way: true,
         }
     }
 }
@@ -4985,9 +4990,10 @@ impl<G: Glass> Screen for Sight<G> {
         let now = marks(&picture, &layout, wallpaper.is_some());
         let asked = self.asked.take();
         // A few rows alike at the edges of two looks far apart can say that the list went
-        // the other way than it was turned: it never does, so nothing is told then.
+        // the other way than it was turned: a computer's never does, so nothing is told then.
+        let one_way = self.measures(&picture).one_way;
         self.moved = moved_near(&self.marks, &now, asked)
-            .filter(|moved| !the_other_way(*moved, asked));
+            .filter(|moved| !(one_way && the_other_way(*moved, asked)));
         if std::env::var_os("ALETSCH_TRACE").is_some() {
             eprintln!("sight: the list went {:?}", self.moved);
         }
@@ -5574,6 +5580,21 @@ mod tests {
         density: 420.0,
         status_bar: 128,
     };
+
+    #[test]
+    fn only_a_computers_list_never_goes_the_other_way() {
+        assert!(the_other_way(-300.0, Some(500.0)));
+        assert!(!the_other_way(-60.0, Some(500.0)), "a row laid out anew");
+        assert!(!the_other_way(300.0, Some(500.0)) && !the_other_way(-300.0, None));
+        // On a phone it does: a card laid out late moves the rows beside it.
+        assert!(!Measures::phone(Metrics::default()).one_way);
+        let window = Desk {
+            left: 60,
+            line: 100,
+            bottom: 900,
+        };
+        assert!(Measures::desk(&window, 1.0).one_way);
+    }
 
     #[test]
     fn bubbles_times_and_names_are_found_by_where_they_stand() {
