@@ -462,8 +462,14 @@ limits below:
   large it is, as `--source tree` writes it (the name is recognised and may be misread). On the
   collected screens of plain chats 29 of 32 cards in full view are told, and nothing else is
   taken for one; a card that is not told is still read as the words on it.
-* With a font size in LINE other than the default, how far lines are apart is measured on
-  the screen, but times and names are still looked for where the default size puts them.
+* With a font size other than the default, how far lines are apart is measured on the
+  picture, but times and names are still looked for where the default size has them. Above
+  1.15 times the first digit of a time is cut off (`12:08 PM` becomes `2:08 PM`), so with the
+  system's font size set larger than that aletsch stops at the start and says so. It does the
+  same on a screen so wide that LINE shows the list of chats beside the chat (a tablet, a
+  phone on its side). Only the system's font size can be asked for; one set in LINE itself
+  cannot, so leave that at its default. What was tried: [With a phone set up
+  differently](#with-a-phone-set-up-differently-tried-on-an-emulator-only).
 * Photos, stickers, videos and files are told apart by their shape only, and not well; some
   are taken for text.
 * A message higher than the screen is not read.
@@ -813,8 +819,33 @@ long chat to take long; `--since` and `--minutes` cut it into parts.
 | Android emulator | Android 14, 1080x2400, LINE in English, light theme (LINE's version was not written down) | UI tree; pictures alone; setting a background; the Android app |
 | macOS | Apple silicon, LINE for Mac 26.7.0, macOS 27.2, Traditional Chinese, dark theme | UI tree; pictures alone; setting a background (one chat); kinds of chats |
 
-* Not measured: Windows in the light theme or at other display scales, LINE in Japanese,
-  tablets, phones of other makers.
+* Not measured: Windows in the light theme or at other display scales, real tablets,
+  phones of other makers.
+
+### With a phone set up differently (tried on an emulator only)
+
+One Android emulator (Android 14, LINE 26.20.0); one setting changed at a time, the same chats
+read again and compared, message by message, with what the UI tree gave as it was set up
+before. From the UI tree four or five chats each (12 to 133 messages), from pictures one (74):
+
+| Setting | UI tree (the default) | Pictures alone (experimental) |
+|---|---|---|
+| As it was: 1080x2400, 420 dpi, font size 1.0, light, English | what the others are compared with | 73 of 74 understood, every time and sender right |
+| Font size 0.85 | the same to the letter | 73 of 74, every time and sender right; one photo was taken apart into several lines |
+| Font size 1.15 | the same to the letter | 73 of 74, every time and sender right |
+| Font size 1.3, 2.0 | the same to the letter | **refused with the reason** (the first digit of a time would be cut off) |
+| Font size 1.5 | the same to the letter | not tried; refused as well |
+| Display size 540 dpi | the same to the letter | 73 of 74, every time and sender right |
+| Display size 340 dpi | the same to the letter | not tried |
+| Screen 720x1600 | the same to the letter | 73 of 74, every time and sender right |
+| Screen 1080x1920, 1440x3200 | the same to the letter | not tried |
+| The size of a tablet, 1600x2560 (the list of chats beside the chat) | the same to the letter | **refused with the reason** |
+| Dark theme | the same to the letter | 73 of 74, every time and sender right |
+| Traditional Chinese, Japanese | only LINE's own words differ (calls, unsent messages, notices) | 73 of 74, every sender and every time that was read right |
+| Thai | only LINE's own words differ | not tried |
+
+This is one emulator with its settings changed, **not other phones**: no phone of another
+maker (with its own fonts and its own system) was tried. And it is only these few chats.
 
 ## Build
 
