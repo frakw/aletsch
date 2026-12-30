@@ -900,6 +900,8 @@ pub struct MacGlass {
     /// share rows.
     turn: i32,
     stride: Stride,
+    /// Whether a picture was seen to stay behind the messages at the last turn.
+    behind: bool,
     /// The place of the screen the wheel was last turned over.
     at: Option<Pair>,
     /// The app that was in front before LINE was brought forward, to put it back.
@@ -915,6 +917,9 @@ pub struct MacGlass {
 impl MacGlass {
     /// How far the list is asked to go by a whole turn, in units of the screen.
     const NOTCH: f64 = 60.0;
+    /// How many rows of the picture LINE 26 goes for a 120th of it, on a screen with two
+    /// points for a unit: see [`Stride`].
+    const USUAL: f64 = 0.5;
 
     /// Find the running LINE app and its window.
     pub fn connect() -> Result<Self> {
@@ -937,6 +942,7 @@ impl MacGlass {
             desk: None,
             turn: 360,
             stride: Stride::default(),
+            behind: false,
             at: None,
             was_in_front: None,
             plain: None,
@@ -1016,6 +1022,34 @@ impl MacGlass {
     }
 }
 
+/// Whether something behind the messages stayed where it was between two pictures though the
+/// list moved: of what is not of the commonest colour, at least so many of a hundred points
+/// show the same in the same place, and some do not.
+fn stays_behind(
+    was: &crate::vlm::Picture,
+    is: &crate::vlm::Picture,
+    layout: &crate::sight::Layout,
+    least: usize,
+) -> bool {
+    if (was.width, was.height) != (is.width, is.height) {
+        return false;
+    }
+    let (width, height) = (is.width as usize, is.height as usize);
+    let (mut drawn, mut same) = (0usize, 0usize);
+    let from = layout.free_from.max(layout.top);
+    for y in (from..layout.bottom.min(height)).step_by(3) {
+        for x in (0..width.saturating_sub(layout.strip)).step_by(3) {
+            let at = (y * width + x) * 3;
+            let (one, other) = (&was.pixels[at..at + 3], &is.pixels[at..at + 3]);
+            if one.iter().zip(layout.wall).any(|(a, b)| a.abs_diff(b) > 12) {
+                drawn += 1;
+                same += usize::from(one == other);
+            }
+        }
+    }
+    drawn > 500 && same * 100 >= drawn * least && (drawn - same) * 100 >= drawn * 3
+}
+
 /// How many rows of the picture LINE's list goes for a 120th of a turn of the wheel: the
 /// most it was ever seen to go. A list seen before it came to rest, or at its end, went
 /// less than that, and a turn worked out from such a look would go too far.
@@ -1029,8 +1063,12 @@ impl Stride {
         }
     }
 
+    fn unknown(self) -> bool {
+        self.0 <= 0.05
+    }
+
     fn turn_for(self, want: f64) -> Option<i32> {
-        (self.0 > 0.05).then(|| (want / self.0).round() as i32)
+        (!self.unknown()).then(|| (want / self.0).round() as i32)
     }
 
     fn falls_short(self, turned: i32, by: f64) -> bool {
@@ -1140,6 +1178,28 @@ impl crate::sight::Glass for MacGlass {
             .turn_for(want)
             .unwrap_or(self.turn)
             .clamp(30, 7200);
+        // A picture behind the chat stays where it is while the chat moves, so no row tells
+        // how far that was. Such a chat is only judged, never read as it is: one turn of
+        // about the right size does. Asked until a list was once followed.
+        if self.stride.unknown() {
+            let turn = ((want / Self::USUAL).round() as i32).clamp(30, 7200);
+            let turn = if distance < 0.0 { -turn } else { turn };
+            let rest = std::time::Duration::from_millis(500);
+            let was = self.picture()?;
+            self.wheel(at, turn)?;
+            std::thread::sleep(rest);
+            let is = self.picture()?;
+            let measures = self.measures(&is);
+            let layout = crate::sight::Layout::by(&is, &measures, None);
+            // Seen once, less of it has to be in view to be known again.
+            let least = if self.behind { 12 } else { 40 };
+            self.behind = stays_behind(&was, &is, &layout, least);
+            if self.behind {
+                return Ok(true);
+            }
+            self.wheel(at, -turn)?;
+            std::thread::sleep(rest);
+        }
         let glass = std::cell::RefCell::new(&mut *self);
         let last = std::cell::RefCell::new((Vec::<u64>::new(), 0i32));
         let (gone, turn) = crate::sight::turn_wheel(
@@ -1165,7 +1225,14 @@ impl crate::sight::Glass for MacGlass {
                         std::thread::sleep(std::time::Duration::from_millis(250));
                         now = glass.marks()?;
                     }
-                    if let Some(by) = crate::sight::moved_by(&last.0, &now) {
+                    let by = crate::sight::moved_by(&last.0, &now);
+                    if std::env::var_os("ALETSCH_TRACE").is_some() {
+                        eprintln!(
+                            "wheel: turned {turned}, went {by:?}, {} rows tell",
+                            now.iter().filter(|mark| **mark != 0).count()
+                        );
+                    }
+                    if let Some(by) = by {
                         glass.stride.went(turned, by);
                     }
                 }
@@ -1292,6 +1359,46 @@ mod glass_tests {
         reach.turn(300.0);
         reach.went(300.0);
         assert_eq!(reach.turn(300.0), 300.0);
+    }
+
+    /// A picture of a chat 300 by 400: a background, and a bubble whose top is at `y`.
+    fn chat(y: usize, pictured: bool) -> crate::vlm::Picture {
+        let mut pixels = Vec::new();
+        for row in 0..400usize {
+            for x in 0..300usize {
+                let bubble = (60..200).contains(&x) && (y..y + 80).contains(&row);
+                pixels.extend_from_slice(&match (bubble, pictured) {
+                    (true, _) => [240, 240, (row - y) as u8],
+                    (false, true) => [(x % 200) as u8, (row % 200) as u8, 90],
+                    (false, false) => [40, 40, 40],
+                });
+            }
+        }
+        crate::vlm::Picture {
+            width: 300,
+            height: 400,
+            pixels,
+        }
+    }
+
+    #[test]
+    fn a_picture_behind_the_messages_is_known_by_staying_when_they_move() {
+        let measures = crate::sight::Measures::desk(
+            &crate::sight::Desk {
+                left: 0,
+                line: 0,
+                bottom: 400,
+            },
+            1.0,
+        );
+        let tell = |was: &crate::vlm::Picture, is: &crate::vlm::Picture| {
+            let layout = crate::sight::Layout::by(is, &measures, None);
+            stays_behind(was, is, &layout, 40)
+        };
+        assert!(tell(&chat(150, true), &chat(250, true)));
+        assert!(!tell(&chat(150, false), &chat(250, false)));
+        // The list did not move: nothing is told of what is behind it.
+        assert!(!tell(&chat(150, true), &chat(150, true)));
     }
 
     #[test]
