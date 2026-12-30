@@ -81,7 +81,9 @@ struct Cli {
     /// Also keep the screens the chat was read from, as pictures in a folder beside the
     /// transcript, with a page (HTML) that shows for every message the screen it was seen
     /// in. Off by default: these pictures are readable chat content, with names and photos,
-    /// and are not encrypted. To be rid of them delete the folder
+    /// and are not encrypted. About 0.2 MB a picture on a phone (6 to 7 MB for a hundred
+    /// messages, more with many photos), much less in a window. Reading LINE for Windows by its tree becomes
+    /// slower, since every screen is gone to. To be rid of them delete the folder
     /// `[LINE] <name> screens` and the page `[LINE] <name>.html`
     #[arg(global = true, long)]
     keep_screens: bool,

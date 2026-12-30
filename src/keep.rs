@@ -795,6 +795,25 @@ mod tests {
     }
 
     #[test]
+    fn pictures_of_days_that_were_not_wanted_are_not_kept() {
+        let out = folder("since");
+        let mut keeper = Keeper::new(&out);
+        keeper.open("chat");
+        let mut shots = Shots::default();
+        for (n, from) in [20.0, 10.0, 0.0].into_iter().enumerate() {
+            let id = keep(&mut keeper, 40 * n as u8);
+            shots.add(id, from, from + 10.0, 0, vec![(from, from + 10.0)]);
+        }
+        let mut read = transcript(vec![line("new")]);
+        keeper.name_in(&mut read, shots, &[(20.0, 30.0)], true);
+        let done = keeper.finish(&read, "me").unwrap();
+        assert_eq!(names(&done.folder), ["0001.png"]);
+        assert_eq!(read.lines[0].screens, ["0001.png"]);
+        assert!(!keeper.part.exists());
+        std::fs::remove_dir_all(&out).unwrap();
+    }
+
+    #[test]
     fn a_picture_is_told_in_few_colours_that_are_near_its_own() {
         // Every shade of two colours, over a plain field with writing.
         let mut pixels = Vec::new();

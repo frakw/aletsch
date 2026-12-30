@@ -113,6 +113,7 @@ aletsch --me Ann             # the name your own messages stand under in the tex
 aletsch --ocr off            # the UI tree only, no pictures
 aletsch --ocr http://host:port   # pictures read by a recognition service
 aletsch --source picture --ocr http://host:port   # pictures alone (experimental; with --android for a phone)
+aletsch --keep-screens       # also keep the screens that were read, to look back at (see below)
 aletsch gui                  # a small window: Start, Stop, how far, what it came to
 ```
 
@@ -151,9 +152,46 @@ Two files named after the chat:
   message that was seen but could not be read is written as this line, with its sender and
   time, rather than left out silently.
 
+### Keeping the screens to look back at (`--keep-screens`)
+
+Off by default. With this option (in the window: tick "Also keep the screens") there are, beside
+the text file and the JSON:
+
+* `[LINE] <title> screens/`: the screens that were read, `0001.png`, `0002.png`…, oldest first.
+  Only the list of messages is in them, not the rest of the window or the desktop. A screen
+  that shows nothing its neighbours do not show is left out.
+* `[LINE] <title>.html`: open it in a browser. The text is on the left; the numbers beside a
+  message show, on the right, the screen it was seen in. The page uses no network and holds no
+  script.
+* In the JSON, `screens` (the name of the folder) and, for each message, `screens` (the pictures
+  it is seen in). The TXT is unchanged.
+
+What to know:
+
+* **These pictures are readable chat content**: names, faces and photos are in them, and they
+  are not encrypted.
+* **How large they get**: measured on kept screens, about 0.16–0.20 MB a picture on a phone and
+  about 0.02 MB in a window on Windows; that is 6–7 MB for a hundred messages of an ordinary chat
+  on a phone (one that was nearly all photos came to 28 MB) and under 1 MB on Windows. Not measured on a Mac.
+* **How to delete them**: delete the folder `[LINE] <title> screens` and the page
+  `[LINE] <title>.html` together. The text file and the JSON do not need them. Reading the same
+  chat again with the option on replaces the old pictures.
+* **When a run ends early**: Stop or Ctrl-C finishes everything as usual. After a crash or an
+  error the pictures saved so far stay in `[LINE] <title> screens (unfinished)`, their names in
+  the order of the chat. The program does not touch that folder again; delete it yourself.
+* **Speed**: `--source picture` keeps the pictures it takes anyway. Reading by the UI tree takes
+  one more picture only where new messages come into view (on Android the one taken for
+  checking, if there is one). **On Windows, reading by the UI tree becomes clearly slower**: it
+  usually skips four screens at a time, and to keep the screens it has to scroll through each.
+  How much slower has not been measured on LINE yet.
+* The Android app (the one that needs no computer) does not have this option.
+* The option has not been run from end to end on a real LINE yet; it was tested on kept screens
+  and on a made-up chat.
+
 ## Privacy and security
 
-* **Where the data goes**: into the two files in the folder you name, and nowhere else.
+* **Where the data goes**: into the two files in the folder you name (with `--keep-screens`,
+  also the folder of screens and the page beside them), and nowhere else.
   aletsch does not read LINE's database or any file LINE keeps on disk; it only looks at the
   screen.
 * **No telemetry**: the program reports nothing and does not look for updates. The only
@@ -164,9 +202,12 @@ Two files named after the chat:
   Keep the service on the same computer or on a network you trust; on somebody else's
   machine it hands them your chat. The default on a Mac and on Windows (`--ocr system`) is
   the recognition built into the system and sends nothing.
-* **Whether pictures stay on disk**: they do not. On a Mac a picture passes through a
+* **Whether pictures stay on disk**: not unless you give `--keep-screens`. Then the screens of
+  the chat are saved beside the text as pictures that are not encrypted, readable to anybody
+  who can open that folder; for their size and how to delete them see "Keeping the screens"
+  above. Without it: on a Mac a picture passes through a
   temporary file in the system's temporary folder and is deleted once read; on Windows and
-  Android pictures are held in memory only. The one exception is the debugging switch
+  Android pictures are held in memory only. The other exception is the debugging switch
   `ALETSCH_SIGHT_KEEP=<folder>`, which you would have to set yourself: then every look is
   saved into that folder.
 * **What it does in LINE**: it scrolls the chat you opened. It types nothing, sends nothing

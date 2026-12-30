@@ -176,8 +176,8 @@ impl Render for Backup {
                 )
             ))
             .child(div().text_xs().text_color(rgb(0x9aa0a8)).child(self.words(
-                "畫面是看得懂的聊天內容（沒有加密），和文字存在同一個資料夾；不要了請自行刪除",
-                "Screens are readable chat content (not encrypted), saved beside the text; delete them when you no longer want them",
+                "畫面是看得懂的聊天內容（沒有加密），存在文字檔旁邊；手機聊天每一百則約 6–7 MB，照片多的更大。不要了就刪除名稱結尾是 screens 的資料夾和同名的 .html",
+                "Screens are readable chat content (not encrypted), saved beside the text: 6–7 MB for a hundred messages of a phone, more with many photos. To be rid of them delete the folder ending in “screens” and the .html of the same name",
             )));
         let keep = if running {
             keep.opacity(0.5)
