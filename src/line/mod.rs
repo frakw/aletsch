@@ -1309,8 +1309,9 @@ impl<'a> Reader<'a> {
                 }
                 told = Some(by);
             }
-            // Moved back and not gone anywhere, twice: the list stands at its newest end.
-            stood = if lost > 0 && went == Some(0.0) {
+            // Moved back and not gone anywhere, twice, with nothing on the screen that says
+            // newer messages lie below: the list stands at its newest end.
+            stood = if lost > 0 && went == Some(0.0) && !self.screen.newer_below() {
                 stood + 1
             } else {
                 0

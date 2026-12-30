@@ -4624,7 +4624,7 @@ impl<G: Glass> Screen for Sight<G> {
                 if std::env::var_os("ALETSCH_TRACE").is_some() {
                     eprintln!(
                         "sight: an earlier look shows where the list stands: stretch {stretch}, \
-                         {:.0} on from the look before",
+                         {:.0} on from the last look whose place was known",
                         travel - self.travel
                     );
                 }
@@ -4738,6 +4738,12 @@ impl<G: Glass> Screen for Sight<G> {
         self.drifting
             .is_none()
             .then_some((self.stretch, self.travel))
+    }
+
+    fn newer_below(&self) -> bool {
+        self.seen
+            .as_ref()
+            .is_some_and(|layout| layout.to_newest.is_some())
     }
 
     fn waits_for_rest(&self) -> bool {

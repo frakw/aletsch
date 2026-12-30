@@ -168,6 +168,13 @@ pub trait Screen {
         None
     }
 
+    /// Whether the screen, when it was last looked at, showed that newer messages lie
+    /// below what is in view (LINE's button that goes to the newest one): then the list
+    /// does not stand at its newest end, whatever else says so.
+    fn newer_below(&self) -> bool {
+        false
+    }
+
     /// Whether the rows are read from pictures of the screen: then a row may be read
     /// differently from one look to the next, and a look that cannot be joined to the one
     /// before may be a misreading rather than a jump of the list.
