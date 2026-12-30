@@ -543,6 +543,19 @@ impl Screen for WinLine {
         crate::winocr::picture_of(self.hwnd)?.part(part).map(Some)
     }
 
+    /// The window's own picture in its own size: nothing of other windows is in it.
+    fn shown(&mut self, list: Frame) -> Result<Option<crate::keep::Shown>> {
+        let picture = crate::winocr::picture_at(self.hwnd, 1)?.part(list)?;
+        let (left, top) = (picture.left, picture.top);
+        Ok(Some(crate::keep::Shown::of(
+            crate::keep::Dots::Png(picture.png),
+            list,
+            left,
+            top,
+            picture.scale,
+        )))
+    }
+
     fn describe(&self) -> String {
         "LINE for Windows".to_string()
     }

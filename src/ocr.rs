@@ -290,6 +290,8 @@ pub struct HybridPhone {
     /// How many elements lay under something else when they were looked at, and kept what
     /// the app told of them.
     covered: usize,
+    /// The picture the latest look at the rows was laid against, if it took one.
+    picture: Option<Vec<u8>>,
 }
 
 impl HybridPhone {
@@ -299,6 +301,7 @@ impl HybridPhone {
             recognizer,
             seen: std::collections::HashMap::new(),
             covered: 0,
+            picture: None,
         }
     }
 
@@ -385,6 +388,7 @@ impl HybridPhone {
             let of = measure(said.len(), shown.len(), found);
             self.seen.insert(node.value.clone(), (of, found));
         }
+        self.picture = Some(png);
         Ok(())
     }
 }
@@ -414,6 +418,7 @@ impl Screen for HybridPhone {
     }
 
     fn rows_in_view(&mut self, list: Frame) -> Result<Vec<Node>> {
+        self.picture = None;
         let mut rows = self.phone.rows_in_view(list)?;
         // The rows of the list of chats are found by, not kept: they stay as told, too.
         let messages = rows
@@ -438,6 +443,21 @@ impl Screen for HybridPhone {
 
     fn scrolled(&self) -> Option<f64> {
         self.phone.scrolled()
+    }
+
+    fn shown(&mut self, list: Frame) -> Result<Option<crate::keep::Shown>> {
+        use crate::keep::{Dots, Shown};
+        match self.picture.take() {
+            Some(png) => Ok(self
+                .phone
+                .shows_chat()
+                .then(|| Shown::of(Dots::Png(png), list, 0.0, 0.0, 1.0))),
+            None => self.phone.shown(list),
+        }
+    }
+
+    fn covered(&self) -> &[Frame] {
+        self.phone.covered()
     }
 
     fn seen(&self, text: &str) -> Option<u8> {

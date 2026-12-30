@@ -345,7 +345,10 @@ impl Picture {
     }
 
     /// A part of the picture (left, top, width, height), kept inside it.
-    fn cut(&self, (left, top, width, height): (u32, u32, u32, u32)) -> (Vec<u8>, u32, u32) {
+    pub(crate) fn cut(
+        &self,
+        (left, top, width, height): (u32, u32, u32, u32),
+    ) -> (Vec<u8>, u32, u32) {
         let left = left.min(self.width);
         let top = top.min(self.height);
         let width = width.min(self.width - left);

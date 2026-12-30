@@ -140,6 +140,18 @@ pub trait Screen {
         Ok(None)
     }
 
+    /// What the latest look at the rows of the list showed, for a user who wants the screens
+    /// kept: the picture that look was read from where there is one, else one taken now.
+    /// Nothing where LINE's own window or screen cannot be had without anything else in it.
+    fn shown(&mut self, _list: Frame) -> Result<Option<crate::keep::Shown>> {
+        Ok(None)
+    }
+
+    /// What lay over the list in the latest look at its rows, where the device tells that.
+    fn covered(&self) -> &[Frame] {
+        &[]
+    }
+
     /// How much of a message of this text the picture of the screen showed (0–100), for a
     /// screen that lays its own pictures against what the app tells.
     fn seen(&self, _text: &str) -> Option<u8> {

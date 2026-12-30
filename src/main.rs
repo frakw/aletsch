@@ -78,6 +78,13 @@ struct Cli {
     /// pictures even if it is an official account (their cards are not read well yet)
     #[arg(global = true, long, conflicts_with = "no_official")]
     with_official: bool,
+    /// Also keep the screens the chat was read from, as pictures in a folder beside the
+    /// transcript, with a page (HTML) that shows for every message the screen it was seen
+    /// in. Off by default: these pictures are readable chat content, with names and photos,
+    /// and are not encrypted. To be rid of them delete the folder
+    /// `[LINE] <name> screens` and the page `[LINE] <name>.html`
+    #[arg(global = true, long)]
+    keep_screens: bool,
 }
 
 #[derive(Subcommand)]
@@ -221,6 +228,7 @@ fn settings(cli: &Cli) -> Result<Settings> {
         languages: cli.languages.clone(),
         minutes: cli.minutes,
         source: cli.source.clone(),
+        keep_screens: cli.keep_screens,
     })
 }
 

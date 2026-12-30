@@ -582,6 +582,18 @@ impl Screen for AndroidLine {
         self.scrolled.get()
     }
 
+    fn shown(&mut self, list: Frame) -> Result<Option<crate::keep::Shown>> {
+        let png = self.screenshot()?;
+        // Something else may have come in front since the rows were read.
+        Ok(self
+            .shows_chat()
+            .then(|| crate::keep::Shown::of(crate::keep::Dots::Png(png), list, 0.0, 0.0, 1.0)))
+    }
+
+    fn covered(&self) -> &[Frame] {
+        &self.covers
+    }
+
     fn waits_for_rest(&self) -> bool {
         // The helper on the device does; Android's own means do, too, for a full second.
         true

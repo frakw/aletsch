@@ -161,6 +161,33 @@ impl Render for Backup {
             self.words("存到：", "Saved to:"),
             self.settings.out.display()
         );
+        let keeps = self.settings.keep_screens;
+        let keep = div()
+            .id("keep")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(format!(
+                "{} {}",
+                if keeps { "☑" } else { "☐" },
+                self.words(
+                    "同時保留聊天畫面，之後可以對照原本的樣子",
+                    "Also keep the screens, to look at the original later",
+                )
+            ))
+            .child(div().text_xs().text_color(rgb(0x9aa0a8)).child(self.words(
+                "畫面是看得懂的聊天內容（沒有加密），和文字存在同一個資料夾；不要了請自行刪除",
+                "Screens are readable chat content (not encrypted), saved beside the text; delete them when you no longer want them",
+            )));
+        let keep = if running {
+            keep.opacity(0.5)
+        } else {
+            keep.cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.keep_screens = !this.settings.keep_screens;
+                    cx.notify();
+                }))
+        };
         let mut page = div()
             .size_full()
             .flex()
@@ -186,6 +213,7 @@ impl Render for Backup {
                             .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
                     ),
             )
+            .child(keep)
             .child(div().text_xs().text_color(rgb(0x9aa0a8)).child(folder));
         if let Some(failed) = &self.failed {
             page = page.child(div().text_color(rgb(0xff7b72)).child(failed.clone()));
@@ -211,7 +239,7 @@ impl Render for Backup {
 pub fn run(settings: Settings) {
     let chinese = chinese();
     application().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(580.0), px(540.0)), cx);
+        let bounds = Bounds::centered(None, size(px(580.0), px(620.0)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),

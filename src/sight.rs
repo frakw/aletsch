@@ -3176,6 +3176,8 @@ pub struct Sight<G: Glass> {
     lost: usize,
     /// What the latest look was taken apart into.
     seen: Option<Layout>,
+    /// The picture of that look, for whoever keeps the screens.
+    shown: Option<Picture>,
     /// Whether this chat was given a background of one colour already, or that was tried.
     made_plain: bool,
     /// The looks whose place in the chat was known, for finding the place of a look again
@@ -3238,6 +3240,7 @@ impl<G: Glass> Sight<G> {
             partials: Vec::new(),
             lost: 0,
             seen: None,
+            shown: None,
             made_plain: false,
             stood: Vec::new(),
             stretch: 0,
@@ -4800,7 +4803,26 @@ impl<G: Glass> Screen for Sight<G> {
                 found.to_string(),
             );
         }
+        self.shown = rows.is_ok().then_some(picture);
         rows
+    }
+
+    fn shown(&mut self, _list: Frame) -> Result<Option<crate::keep::Shown>> {
+        let (Some(picture), Some(layout)) = (self.shown.take(), &self.seen) else {
+            return Ok(None);
+        };
+        let from = layout.free_from.max(layout.top);
+        if layout.bottom <= from || !self.phone.shows_chat() {
+            return Ok(None);
+        }
+        let area = Frame {
+            x: 0.0,
+            y: from as f64,
+            width: f64::from(picture.width),
+            height: (layout.bottom - from) as f64,
+        };
+        let dots = crate::keep::Dots::Plain(picture);
+        Ok(Some(crate::keep::Shown::of(dots, area, 0.0, 0.0, 1.0)))
     }
 
     fn press(&mut self, handle: usize) -> Result<()> {

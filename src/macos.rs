@@ -665,6 +665,31 @@ impl Screen for MacLine {
         picture_of(part).map(Some)
     }
 
+    /// A picture of LINE's window alone, not of that part of the screen: a notification or
+    /// another window over it is not in it.
+    fn shown(&mut self, list: Frame) -> Result<Option<crate::keep::Shown>> {
+        let Some((window, place)) = window_on_screen(self.pid) else {
+            return Ok(None);
+        };
+        // The largest window of LINE may be another one (a photo that is open).
+        if list.x < place.x - 1.0
+            || list.y < place.y - 1.0
+            || list.x + list.width > place.x + place.width + 1.0
+            || list.bottom() > place.bottom() + 1.0
+        {
+            return Ok(None);
+        }
+        let picture = crate::vlm::Picture::decode(&window_png(window)?)?;
+        let scale = f64::from(picture.width) / place.width.max(1.0);
+        Ok(Some(crate::keep::Shown::of(
+            crate::keep::Dots::Plain(picture),
+            list,
+            place.x,
+            place.y,
+            scale,
+        )))
+    }
+
     fn describe(&self) -> String {
         format!("LINE for Mac (process {})", self.pid)
     }

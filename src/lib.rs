@@ -14,6 +14,7 @@ pub mod android_plain;
 pub mod check;
 pub mod control;
 pub mod job;
+pub mod keep;
 pub mod line;
 pub mod ocr;
 pub mod plain;

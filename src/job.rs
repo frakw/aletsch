@@ -39,6 +39,9 @@ pub struct Settings {
     /// Read an official account from pictures of LINE's window all the same: without
     /// this it is left out there.
     pub with_official: bool,
+    /// Keep the screens the chat was read from beside the transcript, with a page to look
+    /// at both.
+    pub keep_screens: bool,
 }
 
 impl Default for Settings {
@@ -56,6 +59,7 @@ impl Default for Settings {
             kind: false,
             no_official: false,
             with_official: false,
+            keep_screens: false,
         }
     }
 }
@@ -97,10 +101,12 @@ pub struct Outcome {
     /// Characters the app told and the picture showed too, of how many.
     pub agreed: Option<(usize, usize)>,
     pub reader: String,
+    /// The screens that were kept, where that was wanted.
+    pub kept: Option<crate::keep::Kept>,
 }
 
 /// A name for a file from the title of a chat.
-fn file_name(title: &str) -> String {
+pub(crate) fn file_name(title: &str) -> String {
     let name: String = title
         .chars()
         .map(|c| {
@@ -323,16 +329,37 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     if let Some(recognizer) = check {
         reader = reader.check_with(recognizer);
     }
-    let mut transcript = reader.read_open_chat()?;
+    if cli.keep_screens {
+        reader = reader.keep_screens(crate::keep::Keeper::new(&cli.out));
+    }
+    let read = reader.read_open_chat();
+    let mut keeper = reader.keeper();
+    // What was kept until a reading broke off stays, and the user is told where it is: it is
+    // readable chat content.
+    let left = |keeper: &mut Option<crate::keep::Keeper>, error: anyhow::Error| match keeper
+        .as_mut()
+        .and_then(crate::keep::Keeper::broken_off)
+    {
+        Some(folder) => error.context(format!(
+            "The reading broke off. The screens kept until then are in {}",
+            folder.display()
+        )),
+        None => error,
+    };
+    let mut transcript = match read {
+        Ok(transcript) => transcript,
+        Err(error) => return Err(left(&mut keeper, error)),
+    };
     transcript.kind = kind;
     // Pictures that showed nothing readable are no sign of an empty chat: a chat read from
     // them with nothing found was not understood, and is not written as if it were whole.
     if by_sight && transcript.lines.is_empty() {
-        anyhow::bail!(
+        let error = anyhow::anyhow!(
             "Nothing could be read from the pictures of this chat: its looks (theme, font \
              size, wallpaper) are not understood by `--source picture` yet. Read it with \
              `--source tree`"
         );
+        return Err(left(&mut keeper, error));
     }
     let agreed = reader
         .agreement()
@@ -348,12 +375,19 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     let json = cli.out.join(format!("[LINE] {name}.json"));
     std::fs::write(&text, as_export(&transcript, &cli.me))?;
     std::fs::write(&json, serde_json::to_string_pretty(&transcript)?)?;
+    let kept = match &mut keeper {
+        Some(keeper) => Some(keeper.finish(&transcript, &cli.me).context(
+            "The transcript is written, but its screens could not all be put beside it",
+        )?),
+        None => None,
+    };
     Ok(Outcome {
         transcript,
         text,
         json,
         agreed,
         reader: reader_name,
+        kept,
     })
 }
 
@@ -507,6 +541,10 @@ impl Job {
     }
 }
 
+fn size(bytes: usize) -> String {
+    format!("{:.1} MB", bytes as f64 / 1e6)
+}
+
 /// What a finished run is to tell the user, line by line.
 pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
     let transcript = &outcome.transcript;
@@ -554,6 +592,22 @@ pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
         }
         lines.push(format!("文字檔：{}", outcome.text.display()));
         lines.push(format!("JSON：{}", outcome.json.display()));
+        if let Some(kept) = &outcome.kept {
+            lines.push(format!("對照頁（用瀏覽器打開）：{}", kept.page.display()));
+            lines.push(format!(
+                "畫面：{} 張，共 {}，在 {}。這些是看得懂的聊天內容；不要了就刪掉這個資料夾和對照頁",
+                kept.pictures,
+                size(kept.bytes),
+                kept.folder.display()
+            ));
+            if kept.failed > 0 {
+                lines.push(format!(
+                    "有 {} 張畫面沒有存成：{}",
+                    kept.failed,
+                    kept.error.as_deref().unwrap_or("")
+                ));
+            }
+        }
     } else {
         lines.push(format!("Read by: {}", outcome.reader));
         if let Some(kind) = transcript.kind {
@@ -585,6 +639,25 @@ pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
         }
         lines.push(format!("Text: {}", outcome.text.display()));
         lines.push(format!("JSON: {}", outcome.json.display()));
+        if let Some(kept) = &outcome.kept {
+            lines.push(format!(
+                "Page to look at both (open it in a browser): {}",
+                kept.page.display()
+            ));
+            lines.push(format!(
+                "Screens: {} pictures, {}, in {}. They are readable chat content; delete this folder and the page when you no longer want them",
+                kept.pictures,
+                size(kept.bytes),
+                kept.folder.display()
+            ));
+            if kept.failed > 0 {
+                lines.push(format!(
+                    "{} screens could not be saved: {}",
+                    kept.failed,
+                    kept.error.as_deref().unwrap_or("")
+                ));
+            }
+        }
     }
     lines
 }
