@@ -241,10 +241,20 @@ aletsch --source picture --ocr http://host:port
 ```
 
 The lengths of the layout were measured on LINE's dark theme at a display scaling of 100 %.
-It was verified on kept pictures of the window. On a running LINE for Windows one chat
-was gone through so far: taking the pictures, turning the wheel and judging the background
-worked there, and the pictures kept from that run are read as the app told the chat. What
-differs from Android:
+It was verified on kept pictures of the window, and on a running LINE for Windows (Chinese,
+dark theme) a handful of chats were read both ways and compared, a few minutes each: in
+two chats of 54 and 246 messages, each read twice, a person could follow 98 % of the
+messages the tree reader told, 0 to 2 were missing, and every time was right. What was seen there
+and is not solved:
+
+* An official account came out without any time and could not be compared at all.
+* In a busy chat the list moved by itself while it was read (new messages came in): a
+  stretch already read was written a second time, under the wrong day, with gaps told.
+* One chat on a plain colour was refused as not of one colour.
+* A run of a few minutes that does not reach the divider of the day before writes only the
+  messages under a divider it saw.
+
+What differs from Android:
 
 * Only chats on a background of one colour are read. Whether it is one is told by moving the
   chat back ten screens and seeing what stays in its place (a few seconds before each chat),
@@ -273,14 +283,18 @@ differs from Android:
 
 The same option and the same command as on Android (above), without `--android`.
 
-**Experimental: not yet run on a real LINE.** The steps follow what was measured on a real
-window of LINE, but the whole was tested on made-up windows and pictures only.
+**Experimental.** Run on a real LINE for Windows (Chinese, dark theme) on three chats only: by what LINE's windows tell, a chat with one friend was given a colour; by pictures,
+an OpenChat was given one through its settings; and in a run with `--plain-background` a
+chat that was refused was given a colour and judged again. No chat with a picture behind
+it was at hand, so a run that sets a colour and then reads the chat was not seen.
 
 A chat on a background with a picture or a gradient is refused. With `--plain-background`,
 aletsch sets the background itself once it has found it not to be of one colour, through
 LINE's own window: the menu button at the right end of the chat's header, "背景設定"
-(background settings), the tab "顏色" (colour), one of the eight colours, close. Then it
-judges the chat again, and reads it only if it is of one colour now.
+(background settings), the tab "顏色" (colour), one of the eight colours, close. In a group
+or an OpenChat the menu has no "背景設定": there it is "設定" (settings) first, and
+"背景設定" in the window that opens. Then it judges the chat again, and reads it only if
+it is of one colour now.
 
 ```
 aletsch --source picture --ocr http://host:port --plain-background
@@ -301,8 +315,13 @@ aletsch --source picture --ocr http://host:port background 7   # the same by pic
   told to its window as a message), so LINE's window has to be in front and free. Before
   each click it is checked that one of LINE's windows is what lies there; if not, nothing
   is clicked. The pointer is put back afterwards.
-* Only the menu button, "背景設定", the colour tab, one colour and the button that closes
-  are touched; never the illustrations, the pictures or any other control. Where a step
+* By what LINE's windows tell (`aletsch background` without `--source picture`) only a
+  chat whose menu has "背景設定" itself can be set (a chat with one friend). The settings
+  of a group or an OpenChat tell nothing of what is in them: there it stops with that
+  reason and changes nothing, and the way by pictures has to be taken.
+* Only the menu button, "背景設定" (in a group "設定" before it), the colour tab, one
+  colour and the button that closes are touched; never the illustrations, the pictures
+  or any other control. Where a step
   is not found surely, what was opened is closed, nothing is changed, the reason is said,
   and the chat is not read.
 * Which colour is chosen LINE shows by a green frame only; aletsch takes the colour as
@@ -312,7 +331,10 @@ aletsch --source picture --ocr http://host:port background 7   # the same by pic
 
 #### The kind of a chat (`--chat-kind`, `--no-official`, `aletsch kinds`; experimental)
 
-**Experimental: not yet run on a real LINE**, tested on made-up contents of a window only.
+**Experimental.** Run on one real LINE for Windows (Chinese): `aletsch kinds` counted the
+chats under the four tabs, and the kind of the open chat was told for chats of all four
+kinds (for a friend and an OpenChat it was checked against what the chat is). `--no-official` was not run
+there.
 
 Over LINE's chat list are tabs: all, friends, groups, communities (OpenChat), official
 accounts. With `--chat-kind`, each tab is chosen in turn before the chat is read, to see under

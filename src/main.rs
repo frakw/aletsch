@@ -60,16 +60,16 @@ struct Cli {
     /// LINE offers, through LINE itself, and read the chat then. `auto` or the number of
     /// the colour, counted from 1, row by row from the left (`auto`: the first colour on
     /// Android; on Windows the one that suits LINE's theme, of eight). LINE keeps the
-    /// colour for that chat; aletsch does not put the old background back. Experimental,
-    /// not yet run on a real LINE
+    /// colour for that chat; aletsch does not put the old background back. Experimental:
+    /// the README says what was run on a real LINE
     #[arg(global = true, long, value_name = "COLOUR", num_args = 0..=1, default_missing_value = "auto")]
     plain_background: Option<String>,
-    /// Experimental, not yet run on a real LINE. Tell what kind of chat it is (friend,
+    /// Experimental. Tell what kind of chat it is (friend,
     /// group, community, official account) and write it into the backup: LINE for Windows,
     /// `--source tree`
     #[arg(global = true, long)]
     chat_kind: bool,
-    /// Experimental, not yet run on a real LINE. Do not read the chat if it is an official
+    /// Experimental. Do not read the chat if it is an official
     /// account: LINE for Windows, `--source tree`
     #[arg(global = true, long)]
     no_official: bool,
@@ -130,7 +130,7 @@ enum Command {
     /// LINE's screens, found by what they tell of themselves. On LINE for Windows: through
     /// LINE's window, by what it tells of itself (`--source tree`) or by pictures of it
     /// alone (`--source picture`, with `--ocr`). LINE keeps the colour for that chat; the
-    /// old background is not put back. Experimental, not yet run on a real LINE
+    /// old background is not put back. Experimental: the README says what was run on a real LINE
     Background {
         /// `auto` or the number of the colour, counted from 1, row by row from the left
         /// (`auto`: the first colour on Android; on Windows the one that suits LINE's
@@ -138,7 +138,7 @@ enum Command {
         #[arg(default_value = "auto")]
         colour: String,
     },
-    /// Experimental, not yet run on a real LINE. Count the chats of LINE for Windows by
+    /// Experimental. Count the chats of LINE for Windows by
     /// kind (friends, groups, communities, official
     /// accounts), as the tabs over LINE's chat list sort them, and tell the kind of the
     /// open chat

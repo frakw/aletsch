@@ -318,7 +318,8 @@ impl WinLine {
     }
 
     /// From the settings of a group or an OpenChat to its background, by what that window
-    /// tells of itself. LINE 26 tells nothing of what is in it: then nothing is pressed.
+    /// tells of itself. As seen on a real LINE it tells nothing of what is in it: then nothing
+    /// is pressed.
     fn through_chat_settings_by_tree(
         &mut self,
         opened: HWND,
