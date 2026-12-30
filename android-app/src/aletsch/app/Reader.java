@@ -47,6 +47,22 @@ final class Reader {
     private double screenWidth;
     /** Whether the chat left the screen while it was read. */
     boolean left;
+    /** Where the time went, for whoever measures a run. */
+    int looks;
+    int looksGoingDown;
+    int steppedBack;
+    int looksWithNothingNew;
+    int looksGuessed;
+    int looksTold;
+    double pixelsMoved;
+    double pixelsAsked;
+    double listHeightSeen;
+    long nanosParsing;
+    long nanosJoining;
+    long millisGoingDown;
+    long millisReading;
+    /** The part of the list's height the list is moved by between two looks. */
+    double stepPart = 0.65;
 
     Reader(Screen screen, LocalDate today, long limitMillis) {
         this.screen = screen;
@@ -57,17 +73,30 @@ final class Reader {
     /** The rows in view; null once the chat is no longer on screen. */
     private List<Strip.Seen> rows(boolean top, boolean bottom) throws InterruptedException {
         Node root = screen.look();
-        Node list = root == null ? null : root.named(Phone.MESSAGE_LIST);
-        if (list == null) {
-            return null;
+        long began = System.nanoTime();
+        looks += 1;
+        try {
+            Node list = root == null ? null : root.named(Phone.MESSAGE_LIST);
+            if (list == null) {
+                return null;
+            }
+            return Strip.seen(list.children, listY, listY + listHeight, screenWidth, today, top, bottom);
+        } finally {
+            nanosParsing += System.nanoTime() - began;
         }
-        return Strip.seen(list.children, listY, listY + listHeight, screenWidth, today, top, bottom);
     }
 
     private void scroll(double distance) throws InterruptedException {
         double room = listHeight * 0.8;
         distance = Math.max(-room, Math.min(room, distance));
         double from = listY + listHeight / 2.0 - distance / 2.0;
+        // LINE lays an announcement, and in some chats an advertisement, over the top of the
+        // list: a finger put down on those moves nothing. So it is put down under them.
+        double highest = listY + listHeight * 0.27;
+        if (distance > 0.0 && from < highest) {
+            from = highest;
+            distance = Math.min(distance, listY + listHeight * 0.97 - from);
+        }
         screen.drag(listX + listWidth / 2.0, from, from + distance);
     }
 
@@ -104,6 +133,7 @@ final class Reader {
         Transcript transcript = new Transcript();
         transcript.title = header == null ? "" : header.text;
 
+        long began = System.currentTimeMillis();
         // To the newest message first: the chat may stand further up.
         String before = null;
         int same = 0;
@@ -132,10 +162,12 @@ final class Reader {
             scroll(-listHeight * 3.0);
         }
 
+        looksGoingDown = looks;
+        millisGoingDown = System.currentTimeMillis() - began;
         // The time allowed is for reading: getting to the newest message is not counted.
         long started = System.currentTimeMillis();
         // Then back in time, a part of a screen at a time, until the app has nothing older.
-        double fullStep = Math.round(listHeight * 0.5);
+        double fullStep = Math.round(listHeight * stepPart);
         double step = fullStep;
         Strip strip = new Strip();
         double asked = 0.0;
@@ -171,8 +203,12 @@ final class Reader {
             // The list went further than this look can be joined to the last one (LINE put
             // older messages in, or pictures took their room): go back towards the last look
             // until one joins, then on in smaller steps, rather than lose what lies between.
-            if (strip.joins(now, expected) == null && lost < 6) {
+            long joining = System.nanoTime();
+            boolean apart = strip.joins(now, expected) == null && lost < 6;
+            nanosJoining += System.nanoTime() - joining;
+            if (apart) {
                 lost += 1;
+                steppedBack += 1;
                 step = Math.max(Math.round(step / 2.0), Math.round(listHeight * 0.15));
                 scroll(-Math.round(listHeight * 0.3));
                 asked = 0.0;
@@ -180,7 +216,21 @@ final class Reader {
             }
             lost = 0;
             LocalDate oldest = oldestDay(now, today);
+            joining = System.nanoTime();
             Double moved = strip.add(now, expected);
+            nanosJoining += System.nanoTime() - joining;
+            if (strip.gained == 0) {
+                looksWithNothingNew += 1;
+            }
+            if (moved == null) {
+                looksGuessed += 1;
+            } else {
+                pixelsMoved += Math.abs(moved);
+            }
+            pixelsAsked += Math.abs(asked);
+            if (told != null) {
+                looksTold += 1;
+            }
             told = 0.0;
             screen.progress(strip.rows.size(), oldest);
             // At the beginning LINE may still be fetching older messages: give it a few tries.
@@ -216,6 +266,9 @@ final class Reader {
             }
         }
 
+        millisReading = System.currentTimeMillis() - started;
+        listHeightSeen = listHeight;
+        long joining = System.nanoTime();
         transcript.gaps += strip.gaps;
         List<Item> items = strip.oldestFirst();
         // A chat begins with the divider of its first day. Where it was read to its beginning
@@ -225,6 +278,7 @@ final class Reader {
             transcript.gaps += 1;
         }
         transcript.lines.addAll(Transcript.toLines(new ArrayList<Item>(items), today, transcript.title));
+        nanosJoining += System.nanoTime() - joining;
         return transcript;
     }
 }

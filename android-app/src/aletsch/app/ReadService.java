@@ -6,6 +6,7 @@ import android.accessibilityservice.GestureDescription;
 import android.content.Intent;
 import android.graphics.Path;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -39,6 +40,34 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
     static volatile File savedJson;
     /** How the last rehearsal ended. */
     static volatile String rehearsed = "";
+
+    /** Where the time of a run went. */
+    private long millisSettling;
+    private long millisTree;
+    private long millisDragging;
+    private int drags;
+    private int nodes;
+    /** Whether only the list of messages is asked for (`whole=1` in `tune.txt`: all the screen). */
+    private boolean narrow = true;
+    /** Whether a row is asked for with all under it at once (`single=1` in `tune.txt`: not). */
+    private boolean together = true;
+    /** FLAG_PREFETCH_DESCENDANTS_DEPTH_FIRST | FLAG_PREFETCH_UNINTERRUPTIBLE. */
+    private static final int WITH_ALL_UNDER_IT = 0x8 | 0x20;
+    /** The title of the chat, asked for once in a run. */
+    private Node title;
+    /**
+     * How the list is moved and when it counts as at rest, in milliseconds: no word from the
+     * screen for `quiet`, the finger moving for `move` and held still for `hold`; `step` is the
+     * part of the list's height it is moved by. These were measured on LINE: shorter (40, 100,
+     * 40) and the list is still moving when it is read, and lines are lost; a longer step and
+     * the finger has no more room under LINE's banners. A file `tune.txt` beside the
+     * transcripts (lines `quiet=120`, `move=`, `hold=`, `step=0.5`, `whole=1` for all the
+     * screen, `single=1` for one question an element) sets them for a run, for whoever measures.
+     */
+    private long quiet = 60;
+    private long move = 120;
+    private long hold = 80;
+    private double step = 0.65;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile long lastEvent;
@@ -132,7 +161,20 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
             Thread.sleep(500);
         }
         say(Words.of("Aletsch 開始讀取，請不要碰螢幕。", "Aletsch is reading. Please do not touch the screen."));
+        File folder = getExternalFilesDir(null);
+        if (folder == null) {
+            folder = getFilesDir();
+        }
+        folder.mkdirs();
+        tune(new File(folder, "tune.txt"));
+        millisSettling = 0;
+        millisTree = 0;
+        millisDragging = 0;
+        drags = 0;
+        nodes = 0;
+        title = null;
         Reader reader = new Reader(this, LocalDate.now(), minutes * 60000L);
+        reader.stepPart = step;
         Transcript transcript;
         try {
             transcript = reader.read();
@@ -140,18 +182,28 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
             state = Words.of("畫面上沒有聊天室，已停止。", "No chat is on screen. Stopped.");
             return;
         }
-        File folder = getExternalFilesDir(null);
-        if (folder == null) {
-            folder = getFilesDir();
-        }
-        folder.mkdirs();
         String name = "[LINE] " + transcript.fileName();
+        long writing = SystemClock.uptimeMillis();
         File text = new File(folder, name + ".txt");
         File json = new File(folder, name + ".json");
         write(text, transcript.export(Words.of("我", "Me")));
         write(json, transcript.json());
         savedText = text;
         savedJson = json;
+        // Numbers only: how long the run took and where the time went.
+        write(new File(folder, "timing.txt"), "lines=" + transcript.lines.size()
+                + " reached_start=" + transcript.reachedStart + " gaps=" + transcript.gaps
+                + " ms_reading=" + reader.millisReading + " ms_going_down=" + reader.millisGoingDown
+                + " looks=" + reader.looks + " looks_going_down=" + reader.looksGoingDown
+                + " stepped_back=" + reader.steppedBack + " nothing_new=" + reader.looksWithNothingNew
+                + " guessed=" + reader.looksGuessed + " told=" + reader.looksTold
+                + " px_moved=" + Math.round(reader.pixelsMoved) + " px_asked=" + Math.round(reader.pixelsAsked)
+                + " list_height=" + Math.round(reader.listHeightSeen) + " drags=" + drags
+                + " ms_settling=" + millisSettling + " ms_tree=" + millisTree
+                + " ms_dragging=" + millisDragging + " nodes=" + nodes + " narrow=" + narrow + " together=" + together + " ms_parsing=" + reader.nanosParsing / 1000000
+                + " ms_joining=" + reader.nanosJoining / 1000000
+                + " ms_writing=" + (SystemClock.uptimeMillis() - writing)
+                + " quiet=" + quiet + " move=" + move + " hold=" + hold + " step=" + step + "\n");
         String ended = Words.of("讀完了：", "Done: ") + transcript.lines.size() + Words.of(" 行", " lines")
                 + (transcript.reachedStart ? Words.of("，已讀到開頭", ", read to the beginning")
                         : reader.left ? Words.of("，聊天室離開了畫面，只讀到這裡", ", the chat left the screen, read up to here")
@@ -175,6 +227,38 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         }
         state = ended;
         say(Words.of("Aletsch 讀完了。", "Aletsch has finished."));
+    }
+
+    private void tune(File file) {
+        quiet = 60;
+        move = 120;
+        hold = 80;
+        step = 0.65;
+        narrow = true;
+        together = true;
+        try {
+            for (String line : new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).split("\n")) {
+                String[] pair = line.trim().split("=");
+                if (pair.length != 2) {
+                    continue;
+                }
+                if (pair[0].equals("quiet")) {
+                    quiet = Long.parseLong(pair[1]);
+                } else if (pair[0].equals("move")) {
+                    move = Long.parseLong(pair[1]);
+                } else if (pair[0].equals("hold")) {
+                    hold = Long.parseLong(pair[1]);
+                } else if (pair[0].equals("single")) {
+                    together = !pair[1].equals("1");
+                } else if (pair[0].equals("whole")) {
+                    narrow = !pair[1].equals("1");
+                } else if (pair[0].equals("step")) {
+                    step = Double.parseDouble(pair[1]);
+                }
+            }
+        } catch (Exception none) {
+            // No such file, or not as described: as usual.
+        }
     }
 
     private static void write(File file, String text) throws Exception {
@@ -203,9 +287,19 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
     @Override
     public Node look() throws InterruptedException {
         long began = SystemClock.uptimeMillis();
-        while (SystemClock.uptimeMillis() - lastEvent < 120 && SystemClock.uptimeMillis() - began < 1500) {
-            Thread.sleep(20);
+        while (SystemClock.uptimeMillis() - lastEvent < quiet && SystemClock.uptimeMillis() - began < 1500) {
+            Thread.sleep(10);
         }
+        long settled = SystemClock.uptimeMillis();
+        millisSettling += settled - began;
+        try {
+            return tree();
+        } finally {
+            millisTree += SystemClock.uptimeMillis() - settled;
+        }
+    }
+
+    private Node tree() throws InterruptedException {
         AccessibilityNodeInfo root = null;
         for (int tries = 0; tries < 10 && root == null; tries++) {
             root = getRootInActiveWindow();
@@ -221,13 +315,39 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
             if (!target.contentEquals(String.valueOf(root.getPackageName()))) {
                 return new Node();
             }
-            return describe(root);
+            if (!narrow) {
+                return describe(root);
+            }
+            // Only the list of messages is asked for, not the whole screen around it: every
+            // element costs a question to LINE. The title is asked for once.
+            java.util.List<AccessibilityNodeInfo> lists =
+                    root.findAccessibilityNodeInfosByViewId(target + ":id/" + Phone.MESSAGE_LIST);
+            Node screen = new Node();
+            Rect bounds = new Rect();
+            root.getBoundsInScreen(bounds);
+            screen.width = bounds.right - bounds.left;
+            screen.height = bounds.bottom - bounds.top;
+            if (lists == null || lists.isEmpty()) {
+                return screen;
+            }
+            if (title == null) {
+                java.util.List<AccessibilityNodeInfo> titles =
+                        root.findAccessibilityNodeInfosByViewId(target + ":id/" + Phone.CHAT_TITLE);
+                title = new Node();
+                if (titles != null && !titles.isEmpty()) {
+                    title = describe(titles.get(0));
+                }
+            }
+            screen.children.add(title);
+            screen.children.add(describe(lists.get(0)));
+            return screen;
         } finally {
             root.recycle();
         }
     }
 
-    private static Node describe(AccessibilityNodeInfo from) {
+    private Node describe(AccessibilityNodeInfo from) {
+        nodes += 1;
         Node node = new Node();
         Rect bounds = new Rect();
         from.getBoundsInScreen(bounds);
@@ -243,7 +363,10 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         node.id = id == null ? "" : id.substring(id.lastIndexOf('/') + 1);
         int count = from.getChildCount();
         for (int at = 0; at < count; at++) {
-            AccessibilityNodeInfo child = from.getChild(at);
+            // From Android 13 on a child can be asked for together with all under it, in one
+            // question to LINE where it took one for every element.
+            AccessibilityNodeInfo child = together && Build.VERSION.SDK_INT >= 33
+                    ? from.getChild(at, WITH_ALL_UNDER_IT) : from.getChild(at);
             if (child == null) {
                 continue;
             }
@@ -261,19 +384,29 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
      */
     @Override
     public void drag(double x, double from, double to) throws InterruptedException {
+        long began = SystemClock.uptimeMillis();
+        try {
+            finger(x, from, to);
+        } finally {
+            millisDragging += SystemClock.uptimeMillis() - began;
+            drags += 1;
+        }
+    }
+
+    private void finger(double x, double from, double to) throws InterruptedException {
         scrolled.set(0);
         told = false;
         Path way = new Path();
         way.moveTo((float) x, (float) from);
         way.lineTo((float) x, (float) to);
-        GestureDescription.StrokeDescription move = new GestureDescription.StrokeDescription(way, 0, 220, true);
-        if (!gesture(move)) {
+        GestureDescription.StrokeDescription stroke = new GestureDescription.StrokeDescription(way, 0, move, true);
+        if (!gesture(stroke)) {
             return;
         }
         Path rest = new Path();
         rest.moveTo((float) x, (float) to);
         rest.lineTo((float) x, (float) to + 1);
-        gesture(move.continueStroke(rest, 0, 160, false));
+        gesture(stroke.continueStroke(rest, 0, hold, false));
     }
 
     private boolean gesture(GestureDescription.StrokeDescription stroke) throws InterruptedException {
