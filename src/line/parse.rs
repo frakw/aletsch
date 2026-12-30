@@ -192,8 +192,9 @@ fn parse_time(c: &regex::Captures) -> Option<NaiveTime> {
     NaiveTime::from_hms_opt(hour, minute, 0)
 }
 
-/// `A回覆B的訊息。B的原始訊息：...。回覆內容：...。` → (A, the reply).
-fn parse_reply(body: &str) -> Option<(String, String)> {
+/// `A回覆B的訊息。B的原始訊息：...。回覆內容：...。` → (A, the reply). A reply of the user's own
+/// has no name in front (`own`): then A is empty.
+fn parse_reply(body: &str, own: bool) -> Option<(String, String)> {
     const FORMS: [(&str, &str, &str, &str); 1] =
         [("回覆", "的訊息。", "的原始訊息：", "。回覆內容：")];
     for (replied, to_message, original, answer) in FORMS {
@@ -205,7 +206,7 @@ fn parse_reply(body: &str) -> Option<(String, String)> {
         for (at, _) in head.match_indices(replied) {
             let sender = &head[..at];
             let quoted = &head[at + replied.len()..];
-            if sender.is_empty() || quoted.is_empty() {
+            if sender.is_empty() != own || quoted.is_empty() {
                 continue;
             }
             let Some(after_name) = rest
@@ -251,18 +252,19 @@ pub fn parse_row(value: &str, known_senders: &[String]) -> Item {
     if c.name("read").is_some() {
         // Only the user's own messages say whether they were read, and those have no name
         // in front: all of it is the text.
-        let text = if body.is_empty() {
-            MEDIA_PLACEHOLDER
-        } else {
-            body
+        let text = match parse_reply(body, true) {
+            Some((_, reply)) => reply,
+            None if body.is_empty() => MEDIA_PLACEHOLDER.to_string(),
+            None => body.to_string(),
         };
         return Item::Message {
             sender: Sender::Me,
-            text: text.to_string(),
+            text: media_label(&text).unwrap_or(text),
             time,
         };
     }
-    if let Some((sender, text)) = parse_reply(body) {
+    // A reply of the user's own that nobody has read yet has neither a name nor a mark.
+    if let Some((sender, text)) = parse_reply(body, false).or_else(|| parse_reply(body, true)) {
         return Item::Message {
             sender: Sender::of(&sender),
             text,
@@ -291,9 +293,25 @@ pub fn parse_row(value: &str, known_senders: &[String]) -> Item {
     };
     Item::Message {
         sender: Sender::of(&sender),
-        text,
+        text: media_label(&text).unwrap_or(text),
         time,
     }
+}
+
+/// A photo, a video or a sticker as LINE for Windows tells it: the word for it, alone or
+/// with the name of its file after a comma (`照片, 1.jpeg`). Written as the other readers
+/// write it, `[照片]`. Words of a person after the comma are left as they are: a file's
+/// name has a digit or a dot and no letter of Chinese or Japanese.
+fn media_label(text: &str) -> Option<String> {
+    const WORDS: [&str; 3] = ["照片", "影片", "貼圖"];
+    let word = WORDS.iter().find(|word| text.starts_with(**word))?;
+    let rest = &text[word.len()..];
+    let of_a_file = |name: &str| {
+        !name.is_empty()
+            && name.chars().any(|c| c.is_ascii_digit() || c == '.')
+            && name.chars().all(|c| c.is_ascii_graphic() || c == ' ')
+    };
+    (rest.is_empty() || rest.strip_prefix(", ").is_some_and(of_a_file)).then(|| format!("[{word}]"))
 }
 
 #[cfg(test)]
@@ -424,6 +442,38 @@ mod tests {
         let row =
             "回覆王回覆Al的訊息。Al的原始訊息：請回覆。回覆內容：好。回覆內容：收到。, 上午 9:00";
         assert_eq!(parse_row(row, &[]), message("回覆王", "收到", 9, 0));
+    }
+
+    #[test]
+    fn a_reply_of_the_users_own_keeps_only_what_was_answered_too() {
+        let body = "回覆Alice的訊息。Alice的原始訊息：還在嗎。\n在嗎。回覆內容：在。";
+        for row in [
+            format!("{body}, 下午 11:35, 已讀 3"),
+            format!("{body}, 下午 11:35"),
+        ] {
+            let Item::Message { sender, text, .. } = parse_row(&row, &[]) else {
+                panic!("no message");
+            };
+            assert_eq!((sender, text.as_str()), (Sender::Me, "在"));
+        }
+    }
+
+    #[test]
+    fn a_photo_told_with_the_name_of_its_file_is_written_as_a_photo() {
+        let text = |row: &str| match parse_row(row, &[]) {
+            Item::Message { text, .. } => text,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            text("Alice, 照片, messageImage_1766000000000.jpg, 下午 1:02"),
+            "[照片]"
+        );
+        assert_eq!(text("Alice, 照片, 1.jpeg, 下午 1:02"), "[照片]");
+        assert_eq!(text("Alice, 照片, 下午 1:02"), "[照片]");
+        assert_eq!(text("Alice, 影片, 17983743821234567, 下午 1:02"), "[影片]");
+        // What a person wrote stays.
+        assert_eq!(text("Alice, 照片, 我等等傳, 下午 1:02"), "照片, 我等等傳");
+        assert_eq!(text("Alice, 照片拍得很好, 下午 1:02"), "照片拍得很好");
     }
 
     #[test]
