@@ -36,6 +36,9 @@ pub struct Settings {
     pub kind: bool,
     /// Leave the chat out if it is an official account (implies `kind`).
     pub no_official: bool,
+    /// Read an official account from pictures of LINE's window all the same: without
+    /// this it is left out there.
+    pub with_official: bool,
 }
 
 impl Default for Settings {
@@ -52,6 +55,7 @@ impl Default for Settings {
             plain_background: None,
             kind: false,
             no_official: false,
+            with_official: false,
         }
     }
 }
@@ -221,16 +225,29 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     let no_reader = "`--source picture` reads the chat from pictures of the screen, and \
                      needs a recognition service to read them: --ocr http://host:port";
     let kept = if by_sight { kept_pictures()? } else { None };
-    let kind = if cli.kind || cli.no_official {
-        kind_of_open_chat(cli, by_sight || kept.is_some())?
+    // LINE's own window on this computer, read from pictures of it: the kind of the chat is
+    // still told by the tabs over the list of chats.
+    let window = by_sight && kept.is_none() && cli.android.is_none() && cfg!(windows);
+    let kind = if asks_kind(cli, window) {
+        kind_of_open_chat(cli, by_sight && !window)?
     } else {
         None
     };
-    if cli.no_official && kind == Some(crate::plain::ChatKind::Official) {
-        anyhow::bail!(
-            "This chat is an official account, and official accounts were to be left out \
-             (--no-official): nothing was read"
-        );
+    if kind == Some(crate::plain::ChatKind::Official) {
+        if cli.no_official {
+            anyhow::bail!(
+                "This chat is an official account, and official accounts were to be left out \
+                 (--no-official): nothing was read"
+            );
+        }
+        if window && !cli.with_official {
+            anyhow::bail!(
+                "This chat is an official account, and `--source picture` leaves official \
+                 accounts out: their cards and announcements are not read well from pictures \
+                 yet, and came out without their times. Nothing was read. Read it with \
+                 `--source tree`, or try it from pictures all the same with `--with-official`"
+            );
+        }
     }
     let (mut screen, source, check): (Box<dyn Screen>, &str, Option<Box<dyn Recognizer>>) =
         match &cli.android {
@@ -358,6 +375,12 @@ fn desktop() -> Result<(Box<dyn Screen>, &'static str)> {
     }
 }
 
+/// Whether the kind of the open chat is asked for before it is read: where that was wanted,
+/// and where LINE's window is read from pictures, which leaves official accounts out.
+fn asks_kind(cli: &Settings, window_by_sight: bool) -> bool {
+    cli.kind || cli.no_official || (window_by_sight && !cli.with_official)
+}
+
 /// What kind of chat LINE's window shows, as LINE itself sorts its chats.
 fn kind_of_open_chat(cli: &Settings, by_sight: bool) -> Result<Option<crate::plain::ChatKind>> {
     let how = "What kind a chat is (--chat-kind, --no-official) is told by what LINE for Windows \
@@ -366,7 +389,7 @@ fn kind_of_open_chat(cli: &Settings, by_sight: bool) -> Result<Option<crate::pla
         anyhow::bail!("{how}: not on an Android device");
     }
     if by_sight {
-        anyhow::bail!("{how}: with `--source tree`, not from pictures alone");
+        anyhow::bail!("{how}: not from pictures of an Android device or kept in files");
     }
     #[cfg(windows)]
     {
@@ -376,6 +399,12 @@ fn kind_of_open_chat(cli: &Settings, by_sight: bool) -> Result<Option<crate::pla
                 "What kind this chat is could not be told (no tab over the chat list shows \
                  it, or more than one does), and official accounts were to be left out \
                  (--no-official): nothing was read"
+            );
+        }
+        if kind.is_none() && !cli.kind {
+            eprintln!(
+                "aletsch: what kind this chat is could not be told (no tab over the chat \
+                 list shows it, or more than one does); it is read as it is"
             );
         }
         Ok(kind)
@@ -626,5 +655,29 @@ pub fn chinese() -> bool {
     #[cfg(not(any(target_os = "macos", windows)))]
     {
         std::env::var("LANG").is_ok_and(|lang| lang.starts_with("zh"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_kind_of_a_chat_is_asked_for_where_pictures_of_the_window_leave_official_accounts_out() {
+        let plain = Settings::default();
+        // By its tree, nothing is asked unless it was wanted.
+        assert!(!asks_kind(&plain, false));
+        // From pictures of LINE's window it is, so that an official account is left out.
+        assert!(asks_kind(&plain, true));
+        let anyway = Settings {
+            with_official: true,
+            ..Settings::default()
+        };
+        assert!(!asks_kind(&anyway, true));
+        let wanted = Settings {
+            no_official: true,
+            ..Settings::default()
+        };
+        assert!(asks_kind(&wanted, false));
     }
 }

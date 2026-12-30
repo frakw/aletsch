@@ -70,9 +70,14 @@ struct Cli {
     #[arg(global = true, long)]
     chat_kind: bool,
     /// Experimental. Do not read the chat if it is an official
-    /// account: LINE for Windows, `--source tree`
+    /// account: LINE for Windows (`--source picture` leaves official accounts out without
+    /// being told to)
     #[arg(global = true, long)]
     no_official: bool,
+    /// Experimental. With `--source picture` in LINE for Windows: read the chat from
+    /// pictures even if it is an official account (their cards are not read well yet)
+    #[arg(global = true, long, conflicts_with = "no_official")]
+    with_official: bool,
 }
 
 #[derive(Subcommand)]
@@ -207,6 +212,7 @@ fn settings(cli: &Cli) -> Result<Settings> {
             .transpose()?,
         kind: cli.chat_kind,
         no_official: cli.no_official,
+        with_official: cli.with_official,
         android: cli.android.clone(),
         out: cli.out.clone(),
         since: cli.since,
