@@ -545,6 +545,8 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         node.height = bounds.bottom - bounds.top;
         CharSequence text = from.getText();
         node.text = text == null ? "" : text.toString().replace("\r", "");
+        CharSequence label = from.getContentDescription();
+        node.label = label == null ? "" : label.toString();
         CharSequence cls = from.getClassName();
         node.cls = cls == null ? "" : cls.toString();
         String id = from.getViewIdResourceName();

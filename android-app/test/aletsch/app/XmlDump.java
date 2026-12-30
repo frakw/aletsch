@@ -39,6 +39,8 @@ final class XmlDump {
                     node.cls = value;
                 } else if (name.equals("text")) {
                     node.text = unescape(value);
+                } else if (name.equals("content-desc")) {
+                    node.label = unescape(value);
                 } else if (name.equals("resource-id")) {
                     node.id = value.substring(value.lastIndexOf('/') + 1);
                 } else if (name.equals("bounds")) {

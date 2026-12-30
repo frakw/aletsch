@@ -2,6 +2,7 @@ package android.view.accessibility;
 public class AccessibilityNodeInfo {
     public void getBoundsInScreen(android.graphics.Rect outBounds) { throw new RuntimeException("outline"); }
     public CharSequence getText() { throw new RuntimeException("outline"); }
+    public CharSequence getContentDescription() { throw new RuntimeException("outline"); }
     public CharSequence getClassName() { throw new RuntimeException("outline"); }
     public CharSequence getPackageName() { throw new RuntimeException("outline"); }
     public String getViewIdResourceName() { throw new RuntimeException("outline"); }

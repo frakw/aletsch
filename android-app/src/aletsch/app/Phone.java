@@ -46,7 +46,7 @@ final class Phone {
     private static String kindOf(List<Node> all) {
         if (has(all, "sticker")) {
             return "[貼圖]";
-        } else if (has(all, "row_image") || has(all, "image_balloon")) {
+        } else if (has(all, "row_image") || has(all, "image_balloon") || has(all, "grid_image")) {
             return "[照片]";
         } else if (has(all, "video") && !has(all, "link_preview")) {
             return "[影片]";
@@ -85,8 +85,31 @@ final class Phone {
         return words.toString();
     }
 
-    private static String textOf(List<Node> all) {
+    /** Names in brackets, one after the other, at the end of what LINE says of a picture. */
+    private static final java.util.regex.Pattern SMALL_PICTURES =
+            java.util.regex.Pattern.compile("((?:\\((?:[^()]|\\([^()]*\\))+\\))+)[.。]?\\s*$");
+
+    /**
+     * The words of a message. One of nothing but LINE's own small pictures has none on screen:
+     * the pictures are shown large, and each tells all of their names, written as LINE's export
+     * writes them.
+     */
+    private static String saidIn(List<Node> all) {
         String said = valueOf(all, "chat_ui_message_text");
+        if (said != null) {
+            return said;
+        }
+        for (Node node : all) {
+            if (node.id.contains("sticon_image")) {
+                java.util.regex.Matcher names = SMALL_PICTURES.matcher(node.label);
+                return names.find() ? names.group(1) : null;
+            }
+        }
+        return null;
+    }
+
+    private static String textOf(List<Node> all) {
+        String said = saidIn(all);
         if (said != null) {
             return said;
         }
@@ -181,7 +204,7 @@ final class Phone {
             Piece piece = new Piece();
             piece.sender = sender;
             piece.name = name == null ? "" : name;
-            piece.said = valueOf(all, "chat_ui_message_text");
+            piece.said = saidIn(all);
             piece.text = text;
             piece.time = time;
             found.piece = piece;

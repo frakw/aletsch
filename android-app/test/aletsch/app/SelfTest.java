@@ -462,6 +462,20 @@ public final class SelfTest {
                 + "\" class=\"android.widget." + cls + "\" content-desc=\"\" bounds=\"" + bounds + "\">" + inner + "</node>";
     }
 
+    /** A message of small pictures alone says their names, one of several photos that it is photos. */
+    private static void smallPictures() {
+        String[][] all = {{"(smile)(heart (red))", "(smile)(heart (red))"},
+                {"回覆Bob的訊息。Bob的原始訊息：(no)。回覆訊息：(smile)(heart)。", "(smile)(heart)"},
+                {"something else", Parse.MEDIA_PLACEHOLDER}, {null, "[照片]"}};
+        for (String[] one : all) {
+            String inner = one[0] == null ? node("chathistory_row_msg_grid_image_root", "FrameLayout", "", "[114,400][600,560]", "")
+                    : node("chat_ui_row_first_sticon_image", "ImageView", "", "[114,400][270,560]", "").replace("content-desc=\"\"", "content-desc=\"" + one[0] + "\"");
+            Node row = XmlDump.parse("<hierarchy>" + messageRow(400, node("chat_ui_row_message_layout", "FrameLayout", "", "[114,400][600,560]", inner)
+                    + node("chat_ui_row_timestamp", "TextView", "9:41\u202fPM", "[620,520][720,560]", "")) + "</hierarchy>");
+            check("small pictures", Phone.entries(row, LocalDate.of(2026, 12, 27)).get(0).item.text, one[1]);
+        }
+    }
+
     /** Whose a message without a name is: by the read mark, the side of the time, then the nearer side. */
     private static void sides() {
         String[][] all = {
@@ -874,6 +888,7 @@ public final class SelfTest {
         keptLooks();
         lines();
         sides();
+        smallPictures();
         phone();
         chats();
         strange();

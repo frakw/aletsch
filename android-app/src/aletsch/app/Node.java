@@ -9,6 +9,8 @@ final class Node {
     /** The name the app gives the element, without the name of the app before it. */
     String id = "";
     String text = "";
+    /** What the app says of it to those who do not see it: of a picture, what it shows. */
+    String label = "";
     double x;
     double y;
     double width;
