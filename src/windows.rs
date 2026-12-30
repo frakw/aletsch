@@ -702,7 +702,10 @@ impl crate::sight::Glass for WinGlass {
     /// the wheel is turned a little at a time and each turn measured on pictures, so that
     /// the list goes about as far as asked and two looks always share rows.
     fn scroll(&mut self, list: Frame, distance: f64) -> Result<bool> {
-        let (x, y) = self.on_screen(list.x + list.width / 2.0, list.y + list.height / 2.0);
+        // At the left edge of the list, where nothing of a message is drawn: LINE takes
+        // the place the wheel is turned over for where the pointer is, and a bubble there
+        // shows a button to answer with a sticker where its time stands.
+        let (x, y) = self.on_screen(list.x + 3.0, list.y + list.height / 2.0);
         let turn = self.turn;
         let glass = std::cell::RefCell::new(&mut *self);
         let (gone, turn) = crate::sight::turn_wheel(
