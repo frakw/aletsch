@@ -96,6 +96,15 @@ source to check it against (no `seen` in the JSON). What it cannot do yet:
 * The time of a sticker (drawn inside a box that is not seen, with nothing around it) is
   looked for beside what is drawn. A message whose
   time is not found is kept; see below for the time it takes.
+* **Measured live on an emulator** (Android 14, 1080x2400, LINE in English, light theme;
+  three OpenChats with a plain background, each read from pictures and then from the tree,
+  the last 5 minutes' worth each): of 208, 197 and 133 messages, 206 (99.0 %), 194
+  (98.5 %) and 124 (93.2 %) can be followed in the picture reading (the same words but for
+  spaces, signs, emoji and a slip or two); none was missed; date and time are right for
+  all 538; the sender for all but 2. In the third chat 6 photos or cards came out as
+  words and one text as a mark, and it stays under the 95 % aimed at. Three further chats
+  were refused within 4 to 8 seconds for a pictured background. Not measured on a phone
+  with this version.
 * Where an announcement lies over the top of the list, the day LINE lets float there while
   the list moves is the day of what is under the announcement, and is not taken for a day
   divider (it used to give a whole day of messages the date before). At the very
