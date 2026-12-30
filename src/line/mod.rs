@@ -2338,6 +2338,25 @@ impl<'a> Reader<'a> {
             }
             lost = 0;
             let oldest_day_in_view = now.iter().find_map(|row| row.day(self.today));
+            if std::env::var("ALETSCH_TRACE").is_ok_and(|v| v == "rows") {
+                // Which row stood where, by a number worked out from what it says: enough
+                // to play a look again, without a word of it.
+                use std::hash::{Hash, Hasher};
+                eprintln!("look expected {expected}");
+                for row in &now {
+                    let mut hash = std::collections::hash_map::DefaultHasher::new();
+                    row.text.hash(&mut hash);
+                    let kind = match &row.entry {
+                        Entry::Piece { upper: true, .. } => "upper",
+                        Entry::Piece { .. } => "lower",
+                        entry if is_day(entry) => "day",
+                        Entry::Item(Item::Notice(_)) => "notice",
+                        _ => "message",
+                    };
+                    let number = hash.finish() % 100_000;
+                    eprintln!("row {kind} {} {} {number}", row.top, row.height);
+                }
+            }
             let (moved, gained) = strip.add(now, expected);
             self.screen.went(moved);
             if let Some(place) = self.screen.place() {
