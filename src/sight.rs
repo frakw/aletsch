@@ -1416,6 +1416,14 @@ impl Layout {
                 .into_iter()
                 .filter(|(frame, _)| frame.height() >= px(30.0) && frame.width() >= px(12.0))
                 .collect();
+            // What begins in the first row looked at goes on under what lies over the list:
+            // it is cut there, however far down that row was.
+            let cut_at = (free_from + px(4.0)).min(bottom);
+            if model.is_none() && begin > cut_at {
+                for (frame, _) in pieces.iter_mut().filter(|(frame, _)| frame.y0 == begin) {
+                    frame.y0 = cut_at;
+                }
+            }
             if model.is_some() {
                 // A part of the wallpaper that has the colour of a bubble cuts the bubble
                 // over it in two, side by side: they are one where all between them has
@@ -4954,6 +4962,8 @@ mod tests {
         let message = message.unwrap_or_else(|| panic!("a message: {:#?}", layout.found));
         assert_eq!((message.frame.x0, message.frame.y1), (114, foot));
         assert!(message.parts[0].text, "{:?}", message.parts);
+        // And it is known to be cut: it begins where the announcement ends at its sides.
+        assert!(message.frame.y0 <= 426, "{:?}", message.frame);
     }
 
     #[test]
