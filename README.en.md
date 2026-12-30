@@ -36,7 +36,7 @@ into LINE. To move your chats to a new phone, use LINE's own backup.
 |---|---|---|---|---|
 | LINE for Windows | the same Windows 10/11 computer | nothing to install; a recognition service for pictures alone | usable | **experimental**. Measured on a real LINE: two chats, each read twice, 98 % of messages can be followed, 0 to 2 missed, every time right |
 | LINE for Mac | the same Mac (Apple silicon) | Accessibility and Screen Recording allowed | usable | **experimental, never run on a real LINE** |
-| LINE on an Android phone | a computer the phone is plugged into | `adb`, USB debugging on the phone; **no root**; a recognition service for pictures alone | usable | **experimental**. On one phone, six of ten chats on plain backgrounds reached 95 % of messages that can be followed; on an emulator two of three |
+| LINE on an Android phone | a computer the phone is plugged into | `adb`, USB debugging on the phone; **no root**; a recognition service for pictures alone | usable | **experimental**. On one phone, six of ten chats on plain backgrounds reached 95 % of messages that can be followed; on an emulator four of the five with 20 messages or more |
 | LINE on an Android phone | the phone itself (the Android app) | Android 8 or later; you build and install the APK and switch on its accessibility service | **experimental**. Run against a real LINE on an emulator only | none |
 
 "Can be followed" is counted by a program, not judged by people: a message counts when at
@@ -344,14 +344,19 @@ source to check it against (no `seen` in the JSON). What it cannot do yet:
   looked for beside what is drawn. A message whose
   time is not found is kept; see below for the time it takes.
 * **Measured live on an emulator** (Android 14, 1080x2400, LINE in English, light theme;
-  three OpenChats with a plain background, each read from pictures and then from the tree,
-  the last 5 minutes' worth each): of 208, 197 and 133 messages, 206 (99.0 %), 194
-  (98.5 %) and 124 (93.2 %) can be followed in the picture reading (the same words but for
-  spaces, signs, emoji and a slip or two); none was missed; date and time are right for
-  all 538; the sender for all but 2. In the third chat 6 photos or cards came out as
-  words and one text as a mark, and it stays under the 95 % aimed at. Three further chats
-  were refused within 4 to 8 seconds for a pictured background. The version measured
-  here was not run on a phone; the next point has the phone.
+  each chat read from the tree and then from pictures, at most 6 minutes of pictures).
+  Eleven chats with a plain background: of 74, 106, 23, 133 and 168 messages 97.3, 99.1,
+  100, 97.0 and 91.1 % can be followed in the picture reading; of the 46 messages of six
+  short ones (2 to 19 each), 43. The sender was right for every message found in both, date
+  and time for all but one. The chat with 91.1 % lost messages where the distance the list
+  had moved was misread, on a background with a faint texture; that, and a file card read
+  as text in two of the short chats, were mended afterwards: the same kept screens read
+  again give 97.6 % (2 of 168 missed) and all of the two short chats. It was not run live
+  again. Two more chats measured live the same day with an earlier version gave 99.0 and
+  98.5 %. Fifteen other chats, more than half of the 28 looked at, were refused within
+  seconds for a pictured background. What still goes wrong: photos of text come out as
+  text, very long texts are cut where LINE cuts them, and a message that is only an
+  address may show the title of what lies behind it instead of the address.
 * **Measured on one phone** (Android 17, LINE 26.20.0 in Traditional Chinese, dark theme;
   ten chats on plain backgrounds, each read from pictures and from the tree, and the two
   compared): the share of messages that can be followed was 99.4, 99.0, 98.6, 97.2, 96.6,
