@@ -798,16 +798,24 @@ impl Strip {
                 let old = self.last.iter().find(|old| old.text == new.text)?;
                 once(&self.last, old).then_some(new.top - old.top)
             })
+            .collect();
+        let alike = |ways: &[f64], way: f64| {
+            let same = ways
+                .iter()
+                .filter(|other| (*other - way).abs() < SAME_PLACE);
+            same.count()
+        };
+        // Three that went the same way are believed against the device, which may count a
+        // sign that went and a picture that grew, both at once.
+        let far = ways.iter().copied().find(|way| alike(&ways, *way) >= 3);
+        let ways: Vec<f64> = ways
+            .into_iter()
             .filter(|way| (way - expected).abs() <= SHIFT)
             .collect();
         ways.iter()
             .copied()
-            .find(|way| {
-                ways.iter()
-                    .filter(|other| (*other - way).abs() < SAME_PLACE)
-                    .count()
-                    >= 2
-            })
+            .find(|way| alike(&ways, *way) >= 2)
+            .or(far)
             .or_else(|| ways.first().copied().filter(|_| self.sure))
     }
 
@@ -892,6 +900,23 @@ impl Strip {
             })
     }
 
+    /// Whether a row whose words stand once in each of the two looks went a little less or
+    /// more far than `moved`.
+    fn parted(&self, now: &[Seen], moved: f64) -> bool {
+        let once = |rows: &[Seen], row: &Seen| {
+            row.whole() && rows.iter().filter(|other| other.text == row.text).count() == 1
+        };
+        now.iter().filter(|new| once(now, new)).any(|new| {
+            self.last
+                .iter()
+                .find(|old| old.text == new.text && once(&self.last, old))
+                .is_some_and(|old| {
+                    let off = (new.top - old.top - moved).abs();
+                    (SAME_PLACE..SHIFT).contains(&off)
+                })
+        })
+    }
+
     /// Where rows of the two looks went differently far: finds the rows of the last look
     /// again in this one, each at most once and in their order, and moves the places of what
     /// is known so that they are true for this look. Gives how far the look as a whole is to
@@ -901,13 +926,22 @@ impl Strip {
             return None;
         }
         let told = if self.sure { expected } else { moved };
+        // A row whose words stand once in each of the two looks is the same one however far
+        // the change moved it, though that be more than its own height; what the rest went is
+        // measured by those too.
+        let once = |rows: &[Seen], row: &Seen| {
+            row.whole() && rows.iter().filter(|other| other.text == row.text).count() == 1
+        };
+        let last_once: Vec<bool> = self.last.iter().map(|row| once(&self.last, row)).collect();
+        let now_once: Vec<bool> = now.iter().map(|row| once(now, row)).collect();
         // What it is worth to take the two for the same row: nothing if they cannot be. Rows
         // over the place that changed went `moved`, those under it as far as the device told.
         // Two rows that read alike stand at least the height of one apart.
-        let worth = |old: &Seen, new: &Seen| -> f64 {
+        let worth = |i: usize, j: usize| -> f64 {
+            let (old, new) = (&self.last[i], &now[j]);
             let Some(way) = way(old, new) else { return 0.0 };
             let off = (way - moved).abs().min((way - told).abs());
-            let most = if old.whole() && new.whole() {
+            let most = if old.whole() && new.whole() && !(last_once[i] && now_once[j]) {
                 SHIFT.min(old.height.min(new.height) * 0.95)
             } else {
                 SHIFT
@@ -924,7 +958,7 @@ impl Strip {
         for i in (0..n).rev() {
             for j in (0..m).rev() {
                 best[i][j] = best[i + 1][j].max(best[i][j + 1]);
-                let worth = worth(&self.last[i], &now[j]);
+                let worth = worth(i, j);
                 if worth > 0.0 {
                     best[i][j] = best[i][j].max(worth + best[i + 1][j + 1]);
                 }
@@ -934,7 +968,7 @@ impl Strip {
         let mut pairs: Vec<(f64, f64)> = Vec::new();
         let (mut i, mut j) = (0, 0);
         while i < n && j < m {
-            let worth = worth(&self.last[i], &now[j]);
+            let worth = worth(i, j);
             if worth > 0.0 && best[i][j] == worth + best[i + 1][j + 1] {
                 let known = self.rows.iter().find(|row| row.id == self.last_ids[i]);
                 if let (Some(known), Some(way)) = (known, way(&self.last[i], &now[j])) {
@@ -978,6 +1012,9 @@ impl Strip {
             (None, false)
         };
         let mut moved = self.joins(&now, expected);
+        // A distance that lays the two looks over each other may still leave a row elsewhere
+        // that changed its height, where little else is in view.
+        let found = found.filter(|found| self.read || !self.parted(&now, *found));
         let mut settled = false;
         if self.begun
             && !self.read
@@ -3535,6 +3572,46 @@ mod tests {
     }
 
     #[test]
+    fn short_rows_are_known_again_where_a_picture_moved_them_by_more_than_their_height() {
+        let row = |top: f64, height: f64, minute: u32| {
+            let words = format!("message {minute}");
+            message(top, height, Sender::Me, &words, minute)
+        };
+        let mut strip = Strip::default();
+        strip.add(
+            vec![
+                row(100.0, 60.0, 1),
+                row(160.0, 200.0, 2),
+                row(360.0, 60.0, 3),
+                row(420.0, 60.0, 4),
+                row(480.0, 60.0, 5),
+            ],
+            0.0,
+        );
+        // The list went 500; the picture of the second one came, and what is under it stands
+        // 68 lower, more than a row of small letters is high.
+        strip.sure = true;
+        let (_, gained) = strip.add(
+            vec![
+                row(540.0, 60.0, 0),
+                row(600.0, 60.0, 1),
+                row(660.0, 268.0, 2),
+                row(928.0, 60.0, 3),
+                row(988.0, 60.0, 4),
+                row(1048.0, 60.0, 5),
+            ],
+            500.0,
+        );
+        assert_eq!(gained, 1);
+        // The same where one row alone tells of it, and the rest fits another distance.
+        let mut strip = Strip::default();
+        strip.add(vec![row(600.0, 110.0, 1)], 0.0);
+        strip.sure = true;
+        let (_, gained) = strip.add(vec![row(1400.0, 240.0, 1)], 868.0);
+        assert_eq!(gained, 0);
+    }
+
+    #[test]
     fn a_part_of_a_message_that_cannot_be_kept_is_counted() {
         let mut strip = Strip::default();
         let mut now = vec![part(100.0, 250.0, true, "long")];
@@ -3548,8 +3625,9 @@ mod tests {
     /// height while others come into view, the way the device tells is off by a sign that
     /// went or by a few points, and people say the same thing twice within a minute. Gives
     /// how many messages there were, how many were lost, how many were too many, and how many
-    /// were lost in chats said to be whole.
-    fn lively(chats: u64, tells: bool, cuts: bool) -> (usize, usize, usize, usize) {
+    /// were lost in chats said to be whole. `short`: many rows go on a screen (small letters),
+    /// each lower than what a change moves it by.
+    fn lively(chats: u64, tells: bool, cuts: bool, short: bool) -> (usize, usize, usize, usize) {
         const LIST: f64 = 1800.0;
         let mut sums = (0, 0, 0, 0);
         for chat in 1..=chats {
@@ -3562,12 +3640,13 @@ mod tests {
             };
             let mut rows: Vec<(Entry, f64)> = Vec::new();
             let (mut minute, mut last) = (0, String::new());
+            let (least, more) = if short { (70.0, 60) } else { (120.0, 300) };
             for at in 0..200 {
                 let again = at > 0 && random(8) == 0;
                 minute += if again { 0 } else { random(2) as u32 };
                 let (text, height) = match random(10) {
-                    0..6 if again => (last.clone(), 120.0 + random(300) as f64),
-                    0..6 => (format!("message {at}"), 120.0 + random(300) as f64),
+                    0..6 if again => (last.clone(), least + random(more) as f64),
+                    0..6 => (format!("message {at}"), least + random(more) as f64),
                     6..9 => ("[photo]".to_string(), 600.0),
                     _ => (format!("long {at}"), 2200.0 + random(900) as f64),
                 };
@@ -3678,18 +3757,26 @@ mod tests {
     #[test]
     fn nothing_is_lost_in_silence_on_a_list_whose_rows_change() {
         // An Android phone; one that does not tell how far the list went; a Mac.
-        for (tells, cuts) in [(true, true), (false, true), (false, false)] {
-            let (all, lost, twice, silent) = lively(150, tells, cuts);
+        let kinds = [
+            (true, true, false),
+            (true, true, true),
+            (false, true, false),
+            (false, false, false),
+        ];
+        for (tells, cuts, short) in kinds {
+            let (all, lost, twice, silent) = lively(150, tells, cuts, short);
             // Without the device's word nothing tells photos that read alike, or two looks at
             // the middle of a long message, apart: a known limit, held small.
             let (most_silent, most_twice) = match (tells, cuts) {
+                (true, _) if short => (all / 10_000, all / 500),
                 (true, _) => (0, all / 100),
                 (false, true) => (all / 200, all / 25),
                 (false, false) => (all / 2000, all / 50),
             };
             let what = format!(
-                "told {tells}, cut {cuts}: {lost} lost, {silent} silent, {twice} twice of {all}"
+                "told {tells}, cut {cuts}, short {short}: {lost} lost, {silent} silent, {twice} twice of {all}"
             );
+            eprintln!("{what}");
             assert!(silent <= most_silent && twice <= most_twice, "{what}");
         }
     }
