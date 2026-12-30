@@ -234,9 +234,19 @@ struct Placed {
     at: f64,
     height: f64,
     entry: Entry,
+    /// Which stretch of the chat it was seen in: see [`Strip::stretch`].
+    stretch: usize,
 }
 
 impl Placed {
+    /// Whether this is the row that stands at `at` and is `height` high: at the same place,
+    /// or, both seen whole, taking the same room.
+    fn is_at(&self, at: f64, room: Option<(f64, f64)>) -> bool {
+        (self.at - at).abs() < SAME_PLACE
+            || (self.whole()
+                && room.is_some_and(|room| same_room(room, (self.at, self.at + self.height))))
+    }
+
     fn whole(&self) -> bool {
         !matches!(self.entry, Entry::Piece { .. })
     }
@@ -328,6 +338,21 @@ struct Strip {
     read: bool,
     /// Where the last look stood in the chat.
     last_offset: f64,
+    /// Which stretch of the chat the looks are in now. Within a stretch every row's place
+    /// is known against the others'; a look that could not be joined to anything known
+    /// begins a new one, set clear of the others, until a look shows where it lies.
+    stretch: usize,
+    /// How many stretches were begun.
+    stretches: usize,
+    /// The stretches begun with a place where rows may be missing before them.
+    apart: Vec<usize>,
+    /// What the screen itself tells of where the list stands ([`Screen::place`]): for each
+    /// of its stretches the one of the strip it is, and what a row's place in the chat is
+    /// more than its place on the screen less how far the screen says the list had gone.
+    told: Vec<(u32, usize, f64)>,
+    /// Whether the list is known to stand at its newest end (it would not go further that
+    /// way): a look there that shares nothing with what is known is newer than all of it.
+    newest: bool,
 }
 
 const SAME_PLACE: f64 = 3.0;
@@ -424,6 +449,111 @@ impl Strip {
             .map_or(0.0, |(off, _)| off)
     }
 
+    /// How far the rows moved since the last look, told by rows of this look that were
+    /// taken in at any time before: where the list went back by itself to what is known
+    /// already, further than to the last look. Three rows at least must be found again at
+    /// their places to one another, not all reading the same (photos in a row are found
+    /// everywhere), no row of the look may stand where another one is known, and no other
+    /// place may do as well.
+    fn among(&self, now: &[Seen]) -> Option<f64> {
+        let rows: Vec<&Seen> = now.iter().filter(|row| row.whole()).collect();
+        let alike = |row: &Seen, known: &Placed| {
+            known.entry == row.entry && (known.height - row.height).abs() < 1.0
+        };
+        let mut offsets: Vec<f64> = Vec::new();
+        for row in &rows {
+            for known in self.rows.iter().filter(|known| alike(row, known)) {
+                let offset = known.at - row.top;
+                if !offsets
+                    .iter()
+                    .any(|other| (other - offset).abs() < SAME_PLACE)
+                {
+                    offsets.push(offset);
+                }
+            }
+        }
+        let fits = |offset: f64| {
+            let mut found: Vec<&Entry> = Vec::new();
+            for row in &rows {
+                let at = row.top + offset;
+                if self
+                    .rows
+                    .iter()
+                    .any(|known| alike(row, known) && (known.at - at).abs() < SAME_PLACE)
+                {
+                    found.push(&row.entry);
+                } else if self.rows.iter().any(|known| {
+                    known.whole()
+                        && same_room((at, at + row.height), (known.at, known.at + known.height))
+                }) {
+                    return false;
+                }
+            }
+            found.len() >= 3 && found.iter().any(|entry| *entry != found[0])
+        };
+        let mut fitting = offsets.into_iter().filter(|offset| fits(*offset));
+        let offset = fitting.next()?;
+        fitting.next().is_none().then_some(self.offset - offset)
+    }
+
+    /// How far the rows moved since the last look that was taken in, by where the screen
+    /// itself says the list stands now, if that is in a stretch the strip has looks of.
+    /// `step` is how far the screen says the list went since that look, if it could follow
+    /// it all the way: where the list has come into another stretch like that, the one it
+    /// came from is known to lie beside it, and its rows are put where they belong.
+    fn found(&mut self, place: (u32, f64), step: Option<f64>) -> Option<f64> {
+        let (_, stretch, sum) = *self.told.iter().find(|(told, ..)| *told == place.0)?;
+        let moved = self.offset - (sum - place.1);
+        if stretch != self.stretch {
+            let here = self.stretch;
+            self.stretch = stretch;
+            if let Some(step) = step {
+                // With its rows where they belong, the last look is `step` from this one.
+                self.laid_to(here, step - moved);
+                return Some(step);
+            }
+        }
+        Some(moved)
+    }
+
+    /// The stretch `here`, which the looks were in, turned out to lie `shift` from where it
+    /// was put, in the stretch they are in now: its rows are put there, and those known there already are not
+    /// kept twice. The place between the two is one where the chat is whole after all.
+    fn laid_to(&mut self, here: usize, shift: f64) {
+        let other = self.stretch;
+        let (moved, mut rows): (Vec<Placed>, Vec<Placed>) = std::mem::take(&mut self.rows)
+            .into_iter()
+            .partition(|row| row.stretch == here);
+        for mut row in moved {
+            row.at += shift;
+            row.stretch = other;
+            let room = row.whole().then_some((row.at, row.at + row.height));
+            if !rows.iter().any(|known| known.is_at(row.at, room)) {
+                rows.push(row);
+            }
+        }
+        self.rows = rows;
+        for told in self.told.iter_mut().filter(|told| told.1 == here) {
+            told.1 = other;
+            told.2 += shift;
+        }
+        self.offset += shift;
+        self.last_offset += shift;
+        if let Some(at) = self.apart.iter().position(|apart| *apart == here) {
+            self.apart.remove(at);
+            self.gaps = self.gaps.saturating_sub(1);
+        }
+    }
+
+    /// The look just taken in stands where the screen says: remembered for [`Strip::found`].
+    fn stands(&mut self, place: (u32, f64)) {
+        let told = (place.0, self.stretch, self.offset + place.1);
+        match self.told.iter_mut().find(|(known, ..)| *known == place.0) {
+            Some(known) => *known = told,
+            None => self.told.push(told),
+        }
+    }
+
     /// How far the rows moved since the last look, if this look can be joined to it.
     fn joins(&self, now: &[Seen], expected: f64) -> Option<f64> {
         if !self.begun {
@@ -437,7 +567,12 @@ impl Strip {
             return Some(expected);
         }
         let whole = |rows: &[Seen]| rows.iter().any(Seen::whole);
-        self.movement(now, expected).or_else(|| {
+        // What shares nothing with the last look may still show rows that were taken in
+        // before it (the list went back by itself): then it stands where those are.
+        let among = || {
+            if self.sure { None } else { self.among(now) }
+        };
+        self.movement(now, expected).or_else(among).or_else(|| {
             // In the middle of a message higher than the list no row is in view as a whole,
             // and nothing can be found again: the list then went as far as the finger did.
             // And where the device itself tells how far the list went, its word holds
@@ -477,13 +612,18 @@ impl Strip {
             None => {
                 // Nothing in common with the last look: put this one clear of everything known,
                 // on the side the list was moved to, and remember that rows may be missing.
+                // At the newest end of the list it is newer than everything known,
+                // whichever way the list was moved: messages that came in meanwhile.
                 self.gaps += 1;
                 if now.is_empty() {
                     self.last = now;
                     return (None, 0);
                 }
+                self.stretches += 1;
+                self.stretch = self.stretches;
+                self.apart.push(self.stretch);
                 let span = now.last().map_or(0.0, |r| r.top + r.height) - now[0].top;
-                self.offset = if expected >= 0.0 {
+                self.offset = if expected >= 0.0 && !self.newest {
                     let first = self.rows.iter().map(|r| r.at).fold(f64::INFINITY, f64::min);
                     first - span - 10_000.0 - now[0].top
                 } else {
@@ -541,17 +681,13 @@ impl Strip {
             // With the place known to the dot, a whole row that takes the room of a known
             // one is that row, wherever its edges were found this time.
             let room = (row.top + self.offset, row.top + row.height + self.offset);
-            let known = self.rows.iter().position(|known| {
-                (known.at - at).abs() < SAME_PLACE
-                    || (self.exact
-                        && row.whole()
-                        && known.whole()
-                        && same_room(room, (known.at, known.at + known.height)))
-            });
+            let room = (self.exact && row.whole()).then_some(room);
+            let known = self.rows.iter().position(|known| known.is_at(at, room));
             let placed = Placed {
                 at,
                 height: row.height,
                 entry: row.entry.clone(),
+                stretch: self.stretch,
             };
             match known {
                 None => {
@@ -1146,6 +1282,8 @@ impl<'a> Reader<'a> {
         let mut still_since = Instant::now();
         // How often in a row a look could not be joined to the one before.
         let mut lost = 0;
+        // How often in a row the list did not move when it was moved back after such a look.
+        let mut stood = 0;
         // How many looks could not be joined since the last one that brought new rows.
         let mut astray = 0;
         // The list stands at its end now, so the row at its lower edge is whole.
@@ -1156,9 +1294,28 @@ impl<'a> Reader<'a> {
         loop {
             let now = seen(&self.rows(list)?, view, edges);
             edges = inner;
-            told = told
-                .zip(self.screen.scrolled())
-                .map(|(before, now)| before + now);
+            let went = self.screen.scrolled();
+            told = told.zip(went).map(|(before, now)| before + now);
+            // A screen that knows where the list stands against earlier looks says how far
+            // it is from the last one taken in, whatever lay between: after a look that
+            // could not be followed the list is moved back, to rows that are known.
+            if let Some(by) = self
+                .screen
+                .place()
+                .and_then(|place| strip.found(place, told))
+            {
+                if trace && told != Some(by) {
+                    eprintln!("the screen knows the place: {by:.0} from the last look taken in");
+                }
+                told = Some(by);
+            }
+            // Moved back and not gone anywhere, twice: the list stands at its newest end.
+            stood = if lost > 0 && went == Some(0.0) {
+                stood + 1
+            } else {
+                0
+            };
+            strip.newest = stood >= 2;
             // What the device tells is more exact than what the wheel was asked to do.
             let expected = told.unwrap_or(asked);
             strip.sure = told.is_some() && strip.begun;
@@ -1167,7 +1324,7 @@ impl<'a> Reader<'a> {
             // The list went further than this look can be joined to the last one (LINE put
             // older messages in, or pictures took their room): go back towards the last look
             // until one joins, then on in smaller steps, rather than lose what lies between.
-            if strip.joins(&now, expected).is_none() && lost < 6 {
+            if strip.joins(&now, expected).is_none() && lost < 6 && !strip.newest {
                 lost += 1;
                 astray += 1;
                 step = (step / 2.0).round().max((list.height * 0.15).round());
@@ -1183,6 +1340,9 @@ impl<'a> Reader<'a> {
             let oldest_day_in_view = now.iter().find_map(|row| row.day(self.today));
             let (moved, gained) = strip.add(now, expected);
             self.screen.went(moved);
+            if let Some(place) = self.screen.place() {
+                strip.stands(place);
+            }
             told = Some(0.0);
             if trace {
                 eprintln!(
@@ -1503,6 +1663,159 @@ mod tests {
         assert_eq!(strip.add(again, 0.0), (Some(0.0), 0));
         assert_eq!(strip.gaps, 2);
         assert_eq!(texts(strip), ["a", "b", "c", "d", "e"]);
+    }
+
+    /// What a strip holds, oldest first, as the words of its rows.
+    fn words(strip: Strip) -> Vec<String> {
+        strip
+            .oldest_first()
+            .into_iter()
+            .map(|entry| match entry {
+                Entry::Sentence(text) => text,
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    /// Eight messages read from the newest end upwards in three looks, the list going 100
+    /// at a time; a screen that knows where the list stands tells it after each.
+    fn read_upwards() -> Strip {
+        let mut strip = Strip::default();
+        strip.add(look(100.0, &["m5", "m6", "m7", "m8"]), 0.0);
+        strip.stands((0, 0.0));
+        strip.add(look(100.0, &["m3", "m4", "m5", "m6"]), 100.0);
+        strip.stands((0, 100.0));
+        strip.add(look(100.0, &["m1", "m2", "m3", "m4"]), 100.0);
+        strip.stands((0, 200.0));
+        strip
+    }
+
+    #[test]
+    fn rows_seen_again_after_the_list_jumped_are_not_written_twice() {
+        // A message came in and the list went to its newest end by itself: the look shares
+        // nothing with the one before, but three of its rows were taken in earlier.
+        let mut strip = read_upwards();
+        let jumped = look(100.0, &["m6", "m7", "m8", "n1"]);
+        assert_eq!(strip.movement(&jumped, 100.0), None);
+        assert_eq!(strip.joins(&jumped, 100.0), Some(-250.0));
+        let (moved, gained) = strip.add(jumped, 100.0);
+        assert_eq!((moved, gained), (Some(-250.0), 1));
+        assert_eq!(strip.gaps, 0);
+        // The new message stands at the newest end, after the last one known.
+        assert_eq!(
+            words(strip),
+            ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "n1"]
+        );
+    }
+
+    #[test]
+    fn two_jumps_in_a_row_leave_every_row_once() {
+        let mut strip = read_upwards();
+        assert_eq!(
+            strip.add(look(100.0, &["m6", "m7", "m8", "n1"]), 100.0).1,
+            1
+        );
+        // Upwards again by 100, and another message comes in: back at the newest end.
+        assert_eq!(
+            strip.add(look(100.0, &["m4", "m5", "m6", "m7"]), 100.0).1,
+            0
+        );
+        let again = look(100.0, &["m7", "m8", "n1", "n2"]);
+        assert_eq!(strip.add(again, 100.0), (Some(-150.0), 1));
+        // And once more before the list was moved at all.
+        let third = look(100.0, &["m8", "n1", "n2", "n3"]);
+        assert_eq!(strip.add(third, 0.0), (Some(-50.0), 1));
+        assert_eq!(strip.gaps, 0);
+        assert_eq!(
+            words(strip),
+            [
+                "m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "n1", "n2", "n3"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_jump_by_more_than_a_screen_at_the_newest_end_is_newer_than_all_that_is_known() {
+        // More messages came in than the list shows: nothing in view is known. The list
+        // would not go further towards the newer ones, so it stands at its newest end.
+        let mut strip = read_upwards();
+        let jumped = look(100.0, &["n1", "n2", "n3", "n4"]);
+        assert_eq!(strip.joins(&jumped, 0.0), None);
+        strip.newest = true;
+        assert_eq!(strip.add(jumped, 0.0), (None, 4));
+        strip.newest = false;
+        // The screen is in a stretch of its own from here.
+        strip.stands((1, 0.0));
+        // Told once that messages may be missing between, and never put before the others.
+        assert_eq!(strip.gaps, 1);
+        // Upwards by 100: rows that are known come into view, and the screen sees that
+        // this is where the first look of all stood, less 100.
+        (strip.sure, strip.exact) = (true, true);
+        assert_eq!(strip.found((1, 100.0), Some(100.0)), Some(100.0));
+        let by = strip.found((0, -100.0), Some(100.0)).unwrap();
+        assert_eq!(strip.add(look(100.0, &["m7", "m8", "n1", "n2"]), by).1, 0);
+        // So nothing is missing between after all, and every row is there once.
+        assert_eq!(strip.gaps, 0);
+        let places: Vec<f64> = {
+            let mut places: Vec<f64> = strip.rows.iter().map(|row| row.at).collect();
+            places.sort_by(f64::total_cmp);
+            places
+        };
+        assert!(places.windows(2).all(|pair| pair[1] - pair[0] == 50.0));
+        assert_eq!(
+            words(strip),
+            [
+                "m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "n1", "n2", "n3", "n4"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_look_that_shares_nothing_and_is_not_at_the_newest_end_is_older_as_before() {
+        let mut strip = read_upwards();
+        assert_eq!(
+            strip.add(look(100.0, &["k1", "k2", "k3"]), 100.0),
+            (None, 3)
+        );
+        assert_eq!(strip.gaps, 1);
+        assert_eq!(words(strip)[..4], ["k1", "k2", "k3", "m1"]);
+    }
+
+    #[test]
+    fn the_place_the_screen_tells_holds_over_looks_that_were_not_taken_in() {
+        // After the third look the list went further than could be followed; the look
+        // there was not taken in, the list was moved back twice, and the screen then found
+        // itself 50 on from the third look: every row in view is known.
+        let mut strip = read_upwards();
+        (strip.sure, strip.exact) = (true, true);
+        let by = strip.found((0, 250.0), None).unwrap();
+        assert_eq!(by, 50.0);
+        let back = look(100.0, &["m0", "m1", "m2", "m3"]);
+        assert_eq!(strip.add(back, by), (Some(50.0), 1));
+        assert_eq!(strip.gaps, 0);
+        assert_eq!(words(strip).len(), 9);
+        // A stretch the strip has no look of says nothing.
+        assert_eq!(read_upwards().found((3, 250.0), None), None);
+    }
+
+    #[test]
+    fn rows_that_all_read_the_same_do_not_say_where_a_look_stands() {
+        // Photos, one after another: found again everywhere, so they tell no place.
+        let mut strip = Strip::default();
+        strip.add(look(100.0, &["photo", "photo", "photo", "end"]), 0.0);
+        strip.add(look(100.0, &["photo", "photo", "photo", "photo"]), 100.0);
+        strip.add(look(100.0, &["photo", "photo", "photo", "photo"]), 200.0);
+        assert_eq!(
+            strip.among(&look(100.0, &["photo", "photo", "photo"])),
+            None
+        );
+        // With one row among them that reads otherwise there is one place only.
+        assert_eq!(
+            strip.among(&look(100.0, &["photo", "photo", "end"])),
+            Some(strip.offset - 50.0)
+        );
+        // A row that stands where another one is known: not that place.
+        assert_eq!(strip.among(&look(100.0, &["photo", "other", "end"])), None);
     }
 
     #[test]

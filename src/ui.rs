@@ -158,6 +158,16 @@ pub trait Screen {
         None
     }
 
+    /// Where the list stood when the screen was last looked at, if the screen itself can
+    /// tell that against earlier looks, to the dot: a number for the stretch of the chat it
+    /// is in, and how far its rows had gone down the screen in that stretch in all. Two
+    /// looks of one stretch lie apart by the difference, however many looks were between
+    /// them and whether those could be followed or not; of two looks in two stretches
+    /// nothing is known. A stretch that turns out to be part of another is not told again.
+    fn place(&self) -> Option<(u32, f64)> {
+        None
+    }
+
     /// Whether the rows are read from pictures of the screen: then a row may be read
     /// differently from one look to the next, and a look that cannot be joined to the one
     /// before may be a misreading rather than a jump of the list.

@@ -3151,10 +3151,26 @@ pub struct Sight<G: Glass> {
     seen: Option<Layout>,
     /// Whether this chat was given a background of one colour already, or that was tried.
     made_plain: bool,
+    /// The looks whose place in the chat was known, for finding the place of a look again
+    /// that the look before it does not tell: see [`stands_at`].
+    stood: Vec<Stood>,
+    /// Which stretch of the chat the list is in: one in which every look's place is known
+    /// against the others'. A new one begins where the list was lost.
+    stretch: u32,
+    /// How many stretches were begun in this chat.
+    stretches: u32,
     /// How many looks were taken, and how long taking the pictures and reading them took.
     looks: usize,
     picturing: Duration,
     reading: Duration,
+}
+
+/// A look whose place was known: the stretch it was in, how far the list had gone then, and
+/// what each of its rows showed.
+struct Stood {
+    stretch: u32,
+    travel: f64,
+    marks: Vec<u64>,
 }
 
 impl<G: Glass> Sight<G> {
@@ -3191,6 +3207,9 @@ impl<G: Glass> Sight<G> {
             lost: 0,
             seen: None,
             made_plain: false,
+            stood: Vec::new(),
+            stretch: 0,
+            stretches: 0,
             looks: 0,
             picturing: Duration::ZERO,
             reading: Duration::ZERO,
@@ -3475,13 +3494,42 @@ impl<G: Glass> Sight<G> {
     }
 
     /// Where the list went is not known: what was seen of messages in parts cannot be laid
-    /// to what comes now, and such a message may be missing.
+    /// to what comes now, and such a message may be missing. What is looked at from here
+    /// on is another stretch of the chat, until a look shows where it lies to the others.
     fn adrift(&mut self) {
+        self.forget();
+        self.stretches += 1;
+        self.stretch = self.stretches;
+    }
+
+    /// What was seen of messages in parts and where whole ones stood is of no use where
+    /// the list stands now.
+    fn forget(&mut self) {
         if self.partials.iter().any(|part| part.words.is_none()) {
             self.lost += 1;
         }
         self.partials.clear();
         self.wholes.clear();
+    }
+
+    /// Where the list stands by a look taken earlier, if one shows part of what is in
+    /// view now: the stretch and how far the list had gone there. The latest looks first;
+    /// `others` asks only looks of other stretches than the one the list is in.
+    fn stands_by(&self, now: &[u64], others: bool) -> Option<(u32, f64)> {
+        self.stood
+            .iter()
+            .rev()
+            .filter(|stood| !others || stood.stretch != self.stretch)
+            .find_map(|stood| Some((stood.stretch, stood.travel + stands_at(&stood.marks, now)?)))
+    }
+
+    /// Keep this look for finding the place of later ones, its place being known.
+    fn stood_here(&mut self) {
+        self.stood.push(Stood {
+            stretch: self.stretch,
+            travel: self.travel,
+            marks: self.marks.clone(),
+        });
     }
 
     /// The row of a message that was put together from parts, where it stands now.
@@ -4555,15 +4603,68 @@ impl<G: Glass> Screen for Sight<G> {
         if std::env::var_os("ALETSCH_TRACE").is_some() {
             eprintln!("sight: the list went {:?}", self.moved);
         }
+        // Nobody told where the list had gone before the last look.
+        let lost = self.drifting.take().is_some();
+        // Where the look before does not tell the place of this one (the list went further
+        // than the two share, or it was lost before already), an earlier look may: the
+        // list is moved back after a look that could not be followed, and then shows what
+        // was seen before. And in a stretch of its own, any look may show where that lies
+        // to the others.
+        let apart = self.stood.iter().any(|stood| stood.stretch != self.stretch);
+        let found = if lost || self.moved.is_none() {
+            self.stands_by(&now, false)
+        } else if apart {
+            self.stands_by(&now, true)
+        } else {
+            None
+        };
         self.marks = now;
-        if self.drifting.take().is_some() {
-            // Nobody told where the list had gone before the last look.
-            self.adrift();
+        match (found, self.moved) {
+            (Some((stretch, travel)), moved) => {
+                if std::env::var_os("ALETSCH_TRACE").is_some() {
+                    eprintln!(
+                        "sight: an earlier look shows where the list stands: stretch {stretch}, \
+                         {:.0} on from the look before",
+                        travel - self.travel
+                    );
+                }
+                if stretch != self.stretch {
+                    // Another stretch. If this look follows on the one before, the stretch
+                    // left is now known to be part of that one: its looks are laid to it.
+                    let here = self.stretch;
+                    if let Some(moved) = moved.filter(|_| !lost) {
+                        let off = travel - (self.travel + moved);
+                        for stood in self.stood.iter_mut().filter(|s| s.stretch == here) {
+                            stood.stretch = stretch;
+                            stood.travel += off;
+                        }
+                    }
+                    self.forget();
+                    self.stretch = stretch;
+                } else if !lost {
+                    // The same stretch, further on than the look before could tell.
+                    self.moved = Some(travel - self.travel);
+                }
+                // (Back in the stretch after a look that was lost: what is known of the
+                // stretch holds, and how far the list went since that look says nothing.)
+                self.travel = travel;
+            }
+            (None, Some(moved)) => {
+                if lost {
+                    self.adrift();
+                }
+                self.travel += moved;
+            }
+            (None, None) => {
+                if lost {
+                    self.adrift();
+                }
+                // The rows of this look will tell: see [`Screen::went`].
+                self.drifting = Some(Vec::new());
+            }
         }
-        match self.moved {
-            Some(moved) => self.travel += moved,
-            // The rows of this look will tell: see [`Screen::went`].
-            None => self.drifting = Some(Vec::new()),
+        if self.drifting.is_none() {
+            self.stood_here();
         }
         let rows = self.rows(&picture, &layout, wallpaper.as_ref());
         self.wallpaper = wallpaper;
@@ -4633,6 +4734,12 @@ impl<G: Glass> Screen for Sight<G> {
         self.moved
     }
 
+    fn place(&self) -> Option<(u32, f64)> {
+        self.drifting
+            .is_none()
+            .then_some((self.stretch, self.travel))
+    }
+
     fn waits_for_rest(&self) -> bool {
         // Every look waits until two pictures in a row are the same.
         true
@@ -4664,6 +4771,7 @@ impl<G: Glass> Screen for Sight<G> {
                 self.wholes = wholes;
             }
         }
+        self.stood_here();
     }
 
     fn reading_chat(&mut self, title: &str) {
@@ -4678,6 +4786,9 @@ impl<G: Glass> Screen for Sight<G> {
         self.drifting = None;
         self.partials.clear();
         self.lost = 0;
+        self.stood.clear();
+        self.stretch = 0;
+        self.stretches = 0;
         self.phone.reading_chat(title);
     }
 
@@ -4737,6 +4848,31 @@ pub fn marks(picture: &Picture, layout: &Layout, pictured: bool) -> Vec<u64> {
 /// look like (the room inside a bubble) say nothing.
 pub fn moved_by(before: &[u64], now: &[u64]) -> Option<f64> {
     moved_near(before, now, None)
+}
+
+/// How far the rows went down the screen from a look taken some time before to this one,
+/// if the two show part of the same stretch of the chat. More is asked than of two looks
+/// in a row: what stands in a chat twice (a sticker sent again, cards of one kind) makes
+/// rows of two looks far apart show the same, so most of what the two show where they lie
+/// over each other must be the same, not only enough rows.
+pub fn stands_at(before: &[u64], now: &[u64]) -> Option<f64> {
+    let moved = moved_by(before, now)?;
+    let marked = |marks: &[u64]| {
+        let first = marks.iter().position(|mark| *mark != 0)?;
+        Some((first, marks.iter().rposition(|mark| *mark != 0)?))
+    };
+    let (was, is) = (marked(before)?, marked(now)?);
+    let (from, to) = (was.0.min(is.0) as isize, was.1.max(is.1) as isize);
+    let by = moved as isize;
+    let (mut shown, mut same) = (0usize, 0usize);
+    for y in from.max(from + by)..=to.min(to + by) {
+        let (old, new) = (before[(y - by) as usize], now[y as usize]);
+        if old != 0 || new != 0 {
+            shown += 1;
+            same += usize::from(old == new);
+        }
+    }
+    (same >= 24 && same * 2 >= shown).then_some(moved)
 }
 
 /// As [`moved_by`], knowing how far the list was asked to go. Where the same thing stands
@@ -5617,6 +5753,46 @@ mod tests {
             false,
         );
         assert_eq!(moved_by(&empty, &empty), None);
+    }
+
+    /// What a list 500 rows high shows, from row 100 of a picture 700 high, when its top
+    /// stands at `top` of a chat in which every row shows something of its own, but for a
+    /// sticker 100 rows high that was sent at each of `stickers`.
+    fn stretch_of_chat(top: i64, stickers: &[i64]) -> Vec<u64> {
+        let mut all = vec![0u64; 700];
+        for (y, mark) in all.iter_mut().enumerate().take(600).skip(100) {
+            let at = top + y as i64 - 100;
+            let shown = match stickers.iter().find(|s| (**s..**s + 100).contains(&at)) {
+                Some(sticker) => 1_000_000 + at - sticker,
+                None => at,
+            };
+            *mark = (shown as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        }
+        all
+    }
+
+    #[test]
+    fn a_look_is_found_again_by_one_taken_some_time_before() {
+        let before = stretch_of_chat(5_000, &[]);
+        // 380 on, towards the older messages: 120 rows of the two are the same ones.
+        let on = stretch_of_chat(4_620, &[]);
+        assert_eq!(stands_at(&before, &on), Some(380.0));
+        assert_eq!(stands_at(&on, &before), Some(-380.0));
+        // More than a screen on: nothing of it was seen.
+        assert_eq!(stands_at(&before, &stretch_of_chat(4_400, &[])), None);
+    }
+
+    #[test]
+    fn what_stands_in_a_chat_twice_does_not_say_where_a_look_stands() {
+        // The same sticker far apart in the chat, in view in both looks: its rows say a
+        // distance, as they would of two looks in a row, but nothing around it agrees.
+        let before = stretch_of_chat(5_000, &[5_100]);
+        let elsewhere = stretch_of_chat(1_000, &[1_300]);
+        assert_eq!(moved_by(&before, &elsewhere), Some(200.0));
+        assert_eq!(stands_at(&before, &elsewhere), None);
+        // Seen again where it was, the look is found.
+        let back = stretch_of_chat(4_900, &[5_100]);
+        assert_eq!(stands_at(&before, &back), Some(100.0));
     }
 
     #[test]
