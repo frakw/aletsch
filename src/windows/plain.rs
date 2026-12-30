@@ -303,7 +303,9 @@ impl WinLine {
                          end of its header: {NOTHING_CHANGED}"
                     )
                 })?
-                .handle;
+                .clone();
+            trace(&format!("the menu button at {:?}", button.frame));
+            let button = button.handle;
             let before = line.own_windows();
             line.invoke(button)?;
             let menu = line
@@ -315,16 +317,75 @@ impl WinLine {
         })
     }
 
-    fn through_menu_by_tree(&mut self, menu: HWND, swatch: Swatch, dark: bool) -> Result<Plain> {
-        let told = self.read_other(menu)?;
+    /// From the settings of a group or an OpenChat to its background, by what that window
+    /// tells of itself. LINE 26 tells nothing of what is in it: then nothing is pressed.
+    fn through_chat_settings_by_tree(
+        &mut self,
+        opened: HWND,
+        swatch: Swatch,
+        dark: bool,
+    ) -> Result<Plain> {
+        let told = self.read_other(opened)?;
+        Self::trace_shape("the chat's settings", &told);
         let item = plain::named(&told, plain::BACKGROUND)
             .with_context(|| {
                 format!(
-                    "the chat's menu has no item for its background (`{}`): {NOTHING_CHANGED}",
+                    "the background of a group or an OpenChat is set from the chat's \
+                     settings, and that window tells nothing of what is in it (no `{}`): \
+                     it can be gone through by pictures (`--source picture`, with `--ocr`). \
+                     {NOTHING_CHANGED}",
                     plain::BACKGROUND[0]
                 )
             })?
             .handle;
+        let before = self.own_windows();
+        self.invoke(item)?;
+        let settings = self.appeared(&before, SETTINGS).with_context(|| {
+            format!("the window for the chat's background did not open: {NOTHING_CHANGED}")
+        })?;
+        let outcome = self.colour_by_tree(settings, swatch, dark);
+        self.shut(settings);
+        outcome
+    }
+
+    /// What one of LINE's own small windows (a menu, the settings of a background) tells
+    /// of itself: for following a walk. Their words are LINE's, not a chat's.
+    fn trace_shape(what: &str, told: &Node) {
+        if std::env::var_os("ALETSCH_TRACE").is_none() {
+            return;
+        }
+        for n in told.walk() {
+            trace(&format!(
+                "{what}: {:?} `{}` `{}`, {}x{} at {},{}",
+                n.role, n.native_role, n.label, n.frame.width, n.frame.height, n.frame.x, n.frame.y
+            ));
+        }
+    }
+
+    fn through_menu_by_tree(&mut self, menu: HWND, swatch: Swatch, dark: bool) -> Result<Plain> {
+        let told = self.read_other(menu)?;
+        Self::trace_shape("the menu", &told);
+        let Some(item) = plain::named(&told, plain::BACKGROUND).map(|item| item.handle) else {
+            // The menu of a group or an OpenChat has the background under its settings.
+            let further = plain::named(&told, plain::CHAT_SETTINGS)
+                .with_context(|| {
+                    format!(
+                        "the chat's menu has no item for its background (`{}`) and none for \
+                         its settings (`{}`): {NOTHING_CHANGED}",
+                        plain::BACKGROUND[0],
+                        plain::CHAT_SETTINGS[0]
+                    )
+                })?
+                .handle;
+            let before = self.own_windows();
+            self.invoke(further)?;
+            let opened = self.appeared(&before, MENU).with_context(|| {
+                format!("the settings of the chat did not open: {NOTHING_CHANGED}")
+            })?;
+            let outcome = self.through_chat_settings_by_tree(opened, swatch, dark);
+            self.shut(opened);
+            return outcome;
+        };
         let before = self.own_windows();
         self.invoke(item)?;
         let settings = self.appeared(&before, SETTINGS).with_context(|| {
@@ -343,6 +404,7 @@ impl WinLine {
 
     fn colour_by_tree(&mut self, settings: HWND, swatch: Swatch, dark: bool) -> Result<Plain> {
         let told = self.read_other(settings)?;
+        Self::trace_shape("the settings", &told);
         let tab = plain::named(&told, plain::COLOURS)
             .with_context(|| {
                 format!(
@@ -423,39 +485,58 @@ impl WinLine {
         scale: f64,
         reader: &mut dyn Recognizer,
     ) -> Result<Plain> {
-        let (picture, place) = self.picture_of(menu)?;
-        let all = Rect {
-            x0: 0,
-            y0: 0,
-            x1: picture.width as usize,
-            y1: picture.height as usize,
-        };
-        let rows = plain::written(&picture, all);
-        let read = read_at(reader, &picture, &rows)?;
-        trace(&format!("the menu has {} rows of writing", rows.len()));
-        let mut items = rows
-            .iter()
-            .zip(&read)
-            .filter(|(_, words)| plain::reads_as(words, plain::BACKGROUND));
-        let (row, _) = items.next().with_context(|| {
-            format!(
-                "no item for the chat's background (`{}`) was read in its menu: \
-                 {NOTHING_CHANGED}",
-                plain::BACKGROUND[0]
-            )
-        })?;
-        if items.next().is_some() {
-            bail!("two items of the chat's menu read alike: {NOTHING_CHANGED}");
+        let mut before = self.own_windows();
+        let mut chat_settings = None;
+        match self.item_by_picture(menu, plain::BACKGROUND, reader)? {
+            Some((x, y)) => self
+                .click_real(x, y)
+                .with_context(|| NOTHING_CHANGED.to_string())?,
+            None => {
+                // The menu of a group or an OpenChat has the background under its settings.
+                let (x, y) = self
+                    .item_by_picture(menu, plain::CHAT_SETTINGS, reader)?
+                    .with_context(|| {
+                        format!(
+                            "no item for the chat's background (`{}`) and none for its \
+                             settings (`{}`) was read in its menu: {NOTHING_CHANGED}",
+                            plain::BACKGROUND[0],
+                            plain::CHAT_SETTINGS[0]
+                        )
+                    })?;
+                self.click_real(x, y)
+                    .with_context(|| NOTHING_CHANGED.to_string())?;
+                let opened = self.appeared(&before, MENU).with_context(|| {
+                    format!("the settings of the chat did not open: {NOTHING_CHANGED}")
+                })?;
+                chat_settings = Some(opened);
+                // What opens from here on is new against the settings as well.
+                before = self.own_windows();
+                let found = self.item_by_picture(opened, plain::BACKGROUND, reader);
+                let place = match found {
+                    Ok(Some(place)) => place,
+                    other => {
+                        self.shut(opened);
+                        other?;
+                        bail!(
+                            "no row for the chat's background (`{}`) was read in the \
+                             chat's settings: {NOTHING_CHANGED}",
+                            plain::BACKGROUND[0]
+                        );
+                    }
+                };
+                if let Err(error) = self.click_real(place.0, place.1) {
+                    self.shut(opened);
+                    return Err(error.context(NOTHING_CHANGED));
+                }
+            }
         }
-        let before = self.own_windows();
-        self.click_real(
-            place.left + ((row.x0 + row.x1) / 2) as i32,
-            place.top + ((row.y0 + row.y1) / 2) as i32,
-        )
-        .with_context(|| NOTHING_CHANGED.to_string())?;
-        let settings = self.appeared(&before, SETTINGS).with_context(|| {
-            format!("the window for the chat's background did not open: {NOTHING_CHANGED}")
-        })?;
+        let settings = self.appeared(&before, SETTINGS);
+        let Some(settings) = settings else {
+            if let Some(opened) = chat_settings {
+                self.shut(opened);
+            }
+            bail!("the window for the chat's background did not open: {NOTHING_CHANGED}");
+        };
         let outcome = self.colour_by_picture(settings, swatch, dark, reader);
         // Closed by what is drawn in its top right corner.
         if let Ok((picture, place)) = self.picture_of(settings)
@@ -467,7 +548,73 @@ impl WinLine {
             Self::gone_within(settings, Duration::from_millis(1500));
         }
         self.shut(settings);
+        if let Some(opened) = chat_settings {
+            self.shut(opened);
+        }
         outcome
+    }
+
+    /// Where on the screen the one row of a window stands that reads as one of these names,
+    /// by a picture of the window. `None` where no row reads so; two that do are an error.
+    fn item_by_picture(
+        &mut self,
+        window: HWND,
+        names: &[&str],
+        reader: &mut dyn Recognizer,
+    ) -> Result<Option<(i32, i32)>> {
+        let (picture, place) = self.picture_of(window)?;
+        // A menu of LINE's is drawn with a shadow around it inside its own window: the
+        // writing is looked for inside that edge.
+        let edge = (12.0 * self.scale()) as usize;
+        let inside = Rect {
+            x0: edge,
+            y0: edge,
+            x1: (picture.width as usize).saturating_sub(edge),
+            y1: (picture.height as usize).saturating_sub(edge),
+        };
+        let rows = plain::written(&picture, inside);
+        let read = read_at(reader, &picture, &rows)?;
+        trace(&format!(
+            "{} rows of writing in a window of LINE's ({}x{}), looked through for `{}`: {:?}",
+            rows.len(),
+            picture.width,
+            picture.height,
+            names[0],
+            rows.iter()
+                .zip(&read)
+                .map(|(row, words)| (
+                    row.x0,
+                    row.y0,
+                    row.x1 - row.x0,
+                    row.y1 - row.y0,
+                    words.chars().count()
+                ))
+                .collect::<Vec<_>>()
+        ));
+        // The settings are the item of exactly that name: longer names end in it.
+        let exact = names == plain::CHAT_SETTINGS;
+        let bare =
+            |text: &str| -> String { text.chars().filter(|c| c.is_alphanumeric()).collect() };
+        let mut items = rows.iter().zip(&read).filter(|(_, words)| {
+            plain::reads_as(words, names)
+                && (!exact
+                    || names
+                        .iter()
+                        .any(|name| bare(words).eq_ignore_ascii_case(name)))
+        });
+        let Some((row, _)) = items.next() else {
+            return Ok(None);
+        };
+        if items.next().is_some() {
+            bail!(
+                "two rows of a window of LINE's read as `{}`: {NOTHING_CHANGED}",
+                names[0]
+            );
+        }
+        Ok(Some((
+            place.left + ((row.x0 + row.x1) / 2) as i32,
+            place.top + ((row.y0 + row.y1) / 2) as i32,
+        )))
     }
 
     fn colour_by_picture(

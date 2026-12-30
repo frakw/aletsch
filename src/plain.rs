@@ -19,6 +19,9 @@ pub type Colour = [u8; 3];
 /// Only the first was seen on a real LINE; the others are how LINE is taken to word it in
 /// English and Japanese. A wording that is missing is added here.
 pub const BACKGROUND: &[&str] = &["背景設定", "Background settings", "背景デザイン"];
+/// The item of a chat's menu that opens its settings, where the menu itself has none for
+/// the background (a group, an OpenChat).
+pub const CHAT_SETTINGS: &[&str] = &["設定", "Settings"];
 /// The tab with the colours, in the window of the background.
 pub const COLOURS: &[&str] = &["顏色", "Color", "Colour", "カラー"];
 /// The button that closes the window of the background.
@@ -183,18 +186,47 @@ pub fn title_of_row(row: &str) -> &str {
 /// itself (to close it, to make it small) stand higher and are never taken.
 pub fn menu_button(root: &Node, messages: Frame, scale: f64) -> Option<&Node> {
     let right = messages.x + messages.width;
-    root.walk()
+    // An announcement kept at the top of a chat lies between the header and the list of
+    // messages, so the header is looked for further up than its own height: of the rows of
+    // small buttons over the list, the nearest to it is the header's.
+    let small: Vec<&Node> = root
+        .walk()
         .into_iter()
         .filter(|n| {
             n.role == Role::Button
                 && n.frame.bottom() <= messages.y + 1.0
-                && n.frame.y >= messages.y - 60.0 * scale
+                && n.frame.y >= messages.y - 120.0 * scale
+                // Never the buttons of the window itself (to close it, to make it small).
+                && n.frame.y >= root.frame.y + 45.0 * scale
                 && n.frame.x >= messages.x
                 && n.frame.x + n.frame.width <= right
                 && n.frame.width <= 40.0 * scale
                 && n.frame.height <= 40.0 * scale
                 && n.frame.width >= 4.0
         })
+        .collect();
+    // The header has several small buttons in a row; an announcement has one (to unfold it).
+    let in_row = |y: f64| {
+        small
+            .iter()
+            .filter(|n| (n.frame.y - y).abs() <= 8.0 * scale)
+            .count()
+    };
+    let lowest = |rows: &dyn Fn(f64) -> bool| {
+        small
+            .iter()
+            .map(|n| n.frame.y)
+            .filter(|y| rows(*y))
+            .fold(f64::MIN, f64::max)
+    };
+    let mut row = lowest(&|y| in_row(y) >= 2);
+    if row == f64::MIN {
+        row = lowest(&|y| messages.y - y <= 60.0 * scale);
+    }
+    small
+        .iter()
+        .copied()
+        .filter(|n| (n.frame.y - row).abs() <= 8.0 * scale)
         .max_by(|a, b| a.frame.x.total_cmp(&b.frame.x))
         .filter(|n| right - (n.frame.x + n.frame.width) <= 60.0 * scale)
 }
@@ -769,6 +801,44 @@ mod tests {
         assert_eq!((button.frame.x, button.frame.y), (1208.0, 78.0));
         // Not the button over it that closes the window.
         assert_eq!(button.frame.width, 16.0);
+    }
+
+    #[test]
+    fn an_announcement_under_the_header_does_not_hide_the_menu_button() {
+        // As a window of LINE told it (places only): the buttons of the window itself,
+        // the header's row, and under it an announcement with one button to unfold it.
+        let small = |x: f64, y: f64, width: f64| {
+            node(Role::Button, "LcButton", "", [x, y, width, 24.0], vec![])
+        };
+        let root = node(
+            Role::Window,
+            "AllInOneWindow",
+            "",
+            [354.0, 81.0, 1092.0, 781.0],
+            vec![
+                small(1369.0, 91.0, 24.0),
+                small(1417.0, 91.0, 24.0),
+                small(1329.0, 150.0, 24.0),
+                small(1388.0, 150.0, 24.0),
+                small(1417.0, 150.0, 16.0),
+                node(
+                    Role::Button,
+                    "Button",
+                    "",
+                    [719.0, 189.0, 727.0, 56.0],
+                    vec![],
+                ),
+                small(1410.0, 204.0, 16.0),
+            ],
+        );
+        let messages = Frame {
+            x: 719.0,
+            y: 245.0,
+            width: 727.0,
+            height: 495.0,
+        };
+        let button = menu_button(&root, messages, 1.0).unwrap();
+        assert_eq!((button.frame.x, button.frame.y), (1417.0, 150.0));
     }
 
     #[test]
