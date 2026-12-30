@@ -125,7 +125,9 @@ fn plain_spaces(text: &str) -> String {
 
 pub fn parse_clock(text: &str) -> Option<NaiveTime> {
     let text = plain_spaces(text);
-    parse_time(&RE_CLOCK.captures(&text)?)
+    // Thai has a word for the hour after the time: `13:46 น.`.
+    let text = text.strip_suffix("น.").unwrap_or(&text).trim_end();
+    parse_time(&RE_CLOCK.captures(text)?)
 }
 
 static RE_MONTH_DAY: LazyLock<Regex> = LazyLock::new(|| {
@@ -136,6 +138,66 @@ static RE_MONTH_DAY: LazyLock<Regex> = LazyLock::new(|| {
 static RE_MONTH_DAY_EN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:[A-Za-z]{3,9},?\s+)?(?P<mon>[A-Za-z]{3,9})\.?\s+(?P<d>\d{1,2})$").unwrap()
 });
+
+/// `24 Dec`, `Thu, 24 December 2025`: English where the day comes first.
+static RE_DAY_MONTH_EN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:[A-Za-z]{3,9},?\s+)?(?P<d>\d{1,2})\s+(?P<mon>[A-Za-z]{3,9})\.?(?:,?\s+(?P<y>20\d{2}))?$",
+    )
+    .unwrap()
+});
+
+/// `อา. 27 ธ.ค.`, with or without a year, which may be counted the Thai way (543 more).
+static RE_DAY_MONTH_TH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:[^\d\s]+\s+)?(?P<d>\d{1,2})\s+(?P<mon>[\u{0e00}-\u{0e7f}.]+)(?:\s+(?P<y>2[05]\d{2}))?$",
+    )
+    .unwrap()
+});
+
+fn thai_month(name: &str) -> Option<u32> {
+    const MONTHS: [(&str, &str); 12] = [
+        ("ม.ค.", "มกราคม"),
+        ("ก.พ.", "กุมภาพันธ์"),
+        ("มี.ค.", "มีนาคม"),
+        ("เม.ย.", "เมษายน"),
+        ("พ.ค.", "พฤษภาคม"),
+        ("มิ.ย.", "มิถุนายน"),
+        ("ก.ค.", "กรกฎาคม"),
+        ("ส.ค.", "สิงหาคม"),
+        ("ก.ย.", "กันยายน"),
+        ("ต.ค.", "ตุลาคม"),
+        ("พ.ย.", "พฤศจิกายน"),
+        ("ธ.ค.", "ธันวาคม"),
+    ];
+    MONTHS
+        .iter()
+        .position(|(short, long)| name == *short || name == *long)
+        .map(|at| at as u32 + 1)
+}
+
+/// The day of the forms in which the month comes after it, and the year if it is told.
+fn day_then_month(text: &str) -> Option<(Option<i32>, u32, u32)> {
+    let (c, month) = match RE_DAY_MONTH_EN.captures(text) {
+        Some(c) => {
+            let month = month_by_name(&c["mon"])?;
+            (c, month)
+        }
+        None => {
+            let c = RE_DAY_MONTH_TH.captures(text)?;
+            let month = thai_month(&c["mon"])?;
+            (c, month)
+        }
+    };
+    let year = match c.name("y") {
+        Some(year) => {
+            let year: i32 = year.as_str().parse().ok()?;
+            Some(if year > 2400 { year - 543 } else { year })
+        }
+        None => None,
+    };
+    Some((year, month, c["d"].parse().ok()?))
+}
 
 fn month_by_name(name: &str) -> Option<u32> {
     const MONTHS: [&str; 12] = [
@@ -169,6 +231,13 @@ pub fn parse_day(text: &str, today: NaiveDate) -> Option<Item> {
         let (month, day) = (c["m"].parse().ok()?, c["d"].parse().ok()?);
         return NaiveDate::from_ymd_opt(2024, month, day)
             .map(|_| Item::DayWithoutYear { month, day });
+    }
+    if let Some((year, month, day)) = day_then_month(&text) {
+        return match year {
+            Some(year) => NaiveDate::from_ymd_opt(year, month, day).map(Item::Date),
+            None => NaiveDate::from_ymd_opt(2024, month, day)
+                .map(|_| Item::DayWithoutYear { month, day }),
+        };
     }
     let c = RE_MONTH_DAY_EN.captures(&text)?;
     let (month, day) = (month_by_name(&c["mon"])?, c["d"].parse().ok()?);
@@ -590,6 +659,26 @@ mod tests {
             parse_row("Alice已收回訊息", &[]),
             Item::Notice("Alice已收回訊息".to_string())
         );
+    }
+
+    #[test]
+    fn days_and_times_in_the_forms_of_other_languages() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let day = |text| parse_day(text, today);
+        let on = |month, day| Some(Item::DayWithoutYear { month, day });
+        let full = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).map(Item::Date);
+        assert_eq!(day("อา. 27 ธ.ค."), on(12, 27));
+        assert_eq!(day("ส. 7 มี.ค. 2569"), full(2026, 3, 7));
+        assert_eq!(day("ส. 7 มี.ค. 2026"), full(2026, 3, 7));
+        assert_eq!(day("Thu, 24 Dec"), on(12, 24));
+        assert_eq!(day("Thu, 24 December 2025"), full(2025, 12, 24));
+        assert_eq!(day("12月28日(月)"), on(12, 28));
+        assert_eq!(day("12月27日 週日"), on(12, 27));
+        // Not a month, and not a day that is.
+        assert_eq!(day("อา. 27 xx"), None);
+        assert_eq!(day("Thu, 24 Abc"), None);
+        assert_eq!(parse_clock("13:46 น."), Some(time(13, 46)));
+        assert_eq!(parse_clock("01:49 น."), Some(time(1, 49)));
     }
 
     #[test]
