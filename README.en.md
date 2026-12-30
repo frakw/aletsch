@@ -1,6 +1,6 @@
 # <img src="assets/logo.svg" width="34" height="34" align="top" alt=""> aletsch
 
-Backs up the **text** of one LINE chat: the one LINE is showing. In Chinese: 阿萊奇備份器. [aletsch.frakw.work](https://aletsch.frakw.work) · [中文](README.md)
+Exports the **text** of one LINE chat, the one LINE is showing, to files of your own. In Chinese: 阿萊奇備份器. [aletsch.frakw.work](https://aletsch.frakw.work) · [中文](README.md)
 
 <p align="center"><img src="assets/demo.svg" alt="aletsch reads a chat: it moves the chat back, takes the rows from the UI tree, reads the picture of the screen, lays the two on each other, and writes the transcript" width="100%"></p>
 
@@ -9,11 +9,204 @@ move back → read the UI tree → read the picture → lay them together → wr
 
 Open the chat in LINE, run `aletsch`, and leave LINE alone until it is done. aletsch moves
 the chat back to its beginning a part of a screen at a time, reads each screen, and joins what
-it saw into one transcript. Nothing is typed, sent or changed in LINE, and nothing leaves your
-computer.
+it saw into one transcript. Nothing is typed or sent in LINE.
 
-Photos, videos, stickers and files are **not** backed up: only what LINE writes in their
-place ("Photo", a file's name).
+## What it is and what it is not
+
+aletsch **exports**: it writes the text of a chat, as far as the screen shows it, into files
+that are yours. It is **not** LINE's backup and restore: what it writes cannot be put back
+into LINE. To move your chats to a new phone, use LINE's own backup.
+
+| | |
+|---|---|
+| The text of one chat as TXT (the format of LINE's "export chat") and JSON | yes |
+| Sender, day and time | yes |
+| Reading the app's description of its screen (the UI tree), each message checked against a picture | yes (the default) |
+| Reading pictures of the screen alone (`--source picture`) | yes, for chats on a plain background; see the table below for each platform |
+| Only messages from a day on (`--since`) | yes |
+| Photos, videos, stickers and files themselves | **no**: only the words LINE writes in their place ("Photo", a file's name) |
+| All chats in one go | **no**: one run reads one chat, the one LINE has open |
+| Restoring a transcript into LINE | **no** |
+| Unsent or deleted messages, old messages LINE has not loaded | **no**: what is not on the screen cannot be read |
+| The whole of a note or an album | **no**: only the beginning its card shows in the chat |
+
+## Where it runs
+
+| LINE is on | aletsch runs on | needs | reading the UI tree (default) | pictures alone (`--source picture`) |
+|---|---|---|---|---|
+| LINE for Windows | the same Windows 10/11 computer | nothing to install; a recognition service for pictures alone | usable | **experimental**. Measured on a real LINE: two chats, each read twice, 98 % of messages can be followed, 0 to 2 missed, every time right |
+| LINE for Mac | the same Mac (Apple silicon) | Accessibility and Screen Recording allowed | usable | **experimental, never run on a real LINE** |
+| LINE on an Android phone | a computer the phone is plugged into | `adb`, USB debugging on the phone; **no root**; a recognition service for pictures alone | usable | **experimental**. On one phone, six of ten chats on plain backgrounds reached 95 % of messages that can be followed; on an emulator two of three |
+| LINE on an Android phone | the phone itself (the Android app) | Android 8 or later; you build and install the APK and switch on its accessibility service | **experimental**. Run against a real LINE on an emulator only | none |
+
+"Can be followed" is counted by a program, not judged by people: a message counts when at
+least 85 % of the characters read are those the UI tree told (small differences such as
+spaces set aside first). How each number was measured is told in the sections on each
+platform below; where the table has no number, none was measured. For the reading of the UI
+tree itself there is no second, independent source to compare with, so no accuracy is given
+for it.
+
+LINE on an iPhone, an iPad or in a browser is not supported.
+
+## Quick start
+
+Built programs are under [Releases](https://github.com/frakw/aletsch/releases). They are
+not signed; you can check a downloaded file first (see "Privacy and security").
+
+### Windows
+
+1. Download `aletsch-windows-x64.zip` and unpack it.
+2. Open the chat in LINE for Windows. LINE's window must be open (it may be behind other
+   windows, but not closed to the notification area).
+3. Double-click `aletsch.exe` and press Start, or run `aletsch` in a terminal. Windows may
+   warn the first time: "More info → Run anyway".
+4. Leave LINE alone until it is done. Opened with its window, the files go to
+   Documents/aletsch; from a terminal, to the current folder.
+
+### macOS (Apple silicon)
+
+1. Download `aletsch-macos-arm64.tar.gz`: it holds `Aletsch.app` (the window) and `aletsch`
+   (the command line).
+2. It has no Apple developer signature: run
+   `xattr -dr com.apple.quarantine Aletsch.app aletsch` before opening it the first time, or
+   macOS refuses it.
+3. Under System Settings → Privacy & Security, allow `Aletsch.app` (or your terminal, for the
+   command line) **Accessibility** and **Screen & System Audio Recording**.
+4. Open the chat in LINE, then open `Aletsch.app` and press Start, or run `./aletsch`. The
+   screen must not be locked.
+
+### An Android phone, through a computer
+
+The phone needs no root, and no app is installed on it.
+
+1. Install `adb` (Android's platform-tools) on the computer; `adb version` must answer in a
+   terminal.
+2. On the phone: Settings → About phone, tap *Build number* seven times to get the
+   developer options, then switch on **USB debugging** there.
+3. Plug the phone into the computer. The phone asks "Allow USB debugging?": allow it.
+4. On the computer run `adb devices`. A line ending in `device` must show (`unauthorized`
+   means the question of step 3 was not answered).
+5. Open the chat in LINE on the phone; keep the screen on and unlocked.
+6. On the computer (with the Windows or Mac program from above):
+
+```
+aletsch --android                           # the UI tree, each message checked by the recognition built into this computer
+aletsch --android --ocr off                 # the UI tree alone: fastest
+aletsch --android --ocr http://host:port    # checked by a recognition service instead
+```
+
+Switch USB debugging off again when you are done.
+
+### The Android app (experimental)
+
+No computer needed. No built APK is published yet: you build it yourself, see "The Android
+app" at the end.
+
+### Options used most
+
+```
+aletsch                      # the chat LINE shows on this computer, into the current folder
+aletsch -o ~/backups         # into another folder
+aletsch --since 2026-01-01   # only from that day on
+aletsch --minutes 10         # stop after ten minutes, keeping what was read
+aletsch --me Ann             # the name your own messages stand under in the text file (default 我)
+aletsch --ocr off            # the UI tree only, no pictures
+aletsch --ocr http://host:port   # pictures read by a recognition service
+aletsch --source picture --ocr http://host:port   # pictures alone (experimental; with --android for a phone)
+aletsch gui                  # a small window: Start, Stop, how far, what it came to
+```
+
+Ctrl-C ends the run and keeps what was read. `aletsch --help` lists every option.
+
+## What the output looks like
+
+Two files named after the chat:
+
+* `[LINE] <title>.txt`: the format LINE's own "export chat" writes, which other tools read.
+* `[LINE] <title>.json`: the same with, for each message, how far the picture agreed, and for
+  the whole chat whether its beginning was reached and how often two screens could not be
+  joined.
+
+[`examples/`](examples/) holds a complete pair (the chat is made up): [TXT](examples/example.txt),
+[JSON](examples/example.json), and every field explained in
+[examples/README.md](examples/README.md). In short:
+
+* **`seen`** (0 to 100): of the characters the UI tree told for this message, how many the
+  picture showed too, in the same order. **What is written is always the UI tree's text**;
+  `seen` only says which messages to look at again.
+  * `100`: every character was also seen in the picture.
+  * `70`: three in ten were not seen in the picture. Mostly the recognition read it badly
+    (emoji, very short messages); it does not mean three tenths of the text are missing from
+    the file. Worth a look of your own.
+  * no `seen`: the message was not checked (it never stood whole in a picture, `--ocr off`
+    was given, or pictures alone were read). Not checked is not the same as wrong.
+* **`reached_start`**: `false` means the beginning of the chat was not reached (the run was
+  interrupted, `--minutes` ran out, or LINE gave no older messages). The file is then only
+  the later part of the chat.
+* **`gaps`**: how often two screens could not be joined; messages may be missing there.
+  **If `gaps` is not 0 or `reached_start` is `false`, do not take the file as a complete
+  record.** Both are in the JSON and in the report at the end of a run; the TXT does not
+  show them.
+* **`[未能讀出的內容]`** ("content that could not be read"): reading pictures alone, a
+  message that was seen but could not be read is written as this line, with its sender and
+  time, rather than left out silently.
+
+## Privacy and security
+
+* **Where the data goes**: into the two files in the folder you name, and nowhere else.
+  aletsch does not read LINE's database or any file LINE keeps on disk; it only looks at the
+  screen.
+* **No telemetry**: the program reports nothing and does not look for updates. The only
+  network address it ever connects to is a recognition service you name yourself with
+  `--ocr http://…`; without that it uses no network at all.
+* **With `--ocr http://…`, the screen leaves the program**: pictures of the chat (or the
+  lines of text cut out of them) are sent to that address over **plain, unencrypted HTTP**.
+  Keep the service on the same computer or on a network you trust; on somebody else's
+  machine it hands them your chat. The default on a Mac and on Windows (`--ocr system`) is
+  the recognition built into the system and sends nothing.
+* **Whether pictures stay on disk**: they do not. On a Mac a picture passes through a
+  temporary file in the system's temporary folder and is deleted once read; on Windows and
+  Android pictures are held in memory only. The one exception is the debugging switch
+  `ALETSCH_SIGHT_KEEP=<folder>`, which you would have to set yourself: then every look is
+  saved into that folder.
+* **What it does in LINE**: it scrolls the chat you opened. It types nothing, sends nothing
+  and presses no message. The one thing that changes a setting of LINE is
+  `--plain-background` or `aletsch background`, if you ask for it: it sets that chat's
+  background to a plain colour and does not put the old one back (see below).
+* **System permissions, and taking them back**:
+  * macOS: Accessibility (to read LINE and scroll) and Screen & System Audio Recording (for
+    the pictures). Switch them off again under System Settings → Privacy & Security.
+  * Windows: none to grant; it uses UI Automation, as a screen reader does.
+  * Android through a computer: USB debugging. aletsch puts a small program on the phone at
+    `/data/local/tmp/aletsch-helper.dex` to read faster (its source is in `android-helper/`);
+    `adb shell rm /data/local/tmp/aletsch-helper.dex` removes it, and `ALETSCH_NO_HELPER=1`
+    keeps it from being put there. Afterwards switch USB debugging off and, in the developer
+    options, revoke the USB debugging authorisations.
+  * The Android app: its accessibility service. Switch it off in the same settings, or
+    uninstall the app. The app has no permission to use the network.
+* **Checking a downloaded file**: the Releases page of GitHub shows the SHA-256 of each
+  file beside it. Work it out yourself after downloading; the two must be the same:
+
+```
+shasum -a 256 aletsch-macos-arm64.tar.gz                 # macOS
+Get-FileHash aletsch-windows-x64.zip -Algorithm SHA256   # Windows PowerShell
+```
+
+## Risks to know before you use it
+
+* aletsch drives LINE's screen by program. Automated use of this kind **may be against
+  LINE's terms of service**; LINE may limit what an account can do, sign it out of its other
+  devices, or in the worst case suspend it. aletsch only scrolls and never sends, but that
+  does not make it free of risk, and the author cannot promise an account stays untouched.
+  **Whether to use it is yours to decide**; make sure LINE's own backup is in order first.
+* Signing your main account in on an emulator, or on a device you do not normally use,
+  raises that risk.
+* While it reads, LINE's window or the phone cannot be used for anything else, and a long
+  chat takes long (see "Speed").
+* When new messages arrive while a chat is read, a stretch already read may at present be
+  written a second time (seen on Windows; it is counted in `gaps`). Read a chat that matters
+  when it is quiet, and look at `gaps` in the JSON.
+* This is not a product of LINE and has nothing to do with LINE or its company.
 
 ## How it reads
 
@@ -24,7 +217,7 @@ Two ways at once, each making up for the other:
 * **A picture of the screen, read by text recognition**: what the app actually drew.
 
 On all three the description is what is kept, and each message is laid against
-the picture: the JSON says for every message how much of it the picture showed too (`seen`,
+the picture: the JSON says for each message that was checked how much of it the picture showed too (`seen`,
 0–100), so a message the app described wrongly stands out. A low
 mark does not say the text is wrong: mostly the recognizer read it badly (emoji, very short
 messages).
@@ -33,15 +226,21 @@ messages).
 |---|---|---|---|
 | macOS | LINE for Mac, through Accessibility | Vision (built in) | a small panel beside the chat |
 | Windows 10/11 | LINE for Windows, through UI Automation | Windows.Media.Ocr (built in) | a cover over LINE's window with a Stop button |
-| Android | LINE on a device reached with `adb` | a recognition service (`--ocr http://…`) | nothing on the phone; progress in the terminal |
+| Android | LINE on a device reached with `adb` | the recognition built into that computer, or a recognition service (`--ocr http://…`) | nothing on the phone; progress in the terminal |
 
 ### The recognition model
 
 On a Mac and on Windows the text recognition the system brings along is used. For chat
 screens there is a model tuned for exactly this: **[PPOCRv6_Line](https://github.com/frakw/PPOCRv6_Line)**, a PP-OCRv6 recognizer
 fine-tuned on LINE's screens. Run it as a service and point aletsch at it with
-`--ocr http://host:port`; on Android it is the recognizer to use.
+`--ocr http://host:port`. Exporting a chat the default way does not need it; reading from
+pictures alone (`--source picture`) always needs such a service.
 
+
+## Reading pictures alone: each platform in detail, with what was measured
+
+What follows is how `--source picture` works on each of the three platforms, what is known
+not to work, and how each number was measured. Skip it if the default way is all you use.
 
 ### Android: from pictures alone (`--source picture`)
 
@@ -103,8 +302,16 @@ source to check it against (no `seen` in the JSON). What it cannot do yet:
   spaces, signs, emoji and a slip or two); none was missed; date and time are right for
   all 538; the sender for all but 2. In the third chat 6 photos or cards came out as
   words and one text as a mark, and it stays under the 95 % aimed at. Three further chats
-  were refused within 4 to 8 seconds for a pictured background. Not measured on a phone
-  with this version.
+  were refused within 4 to 8 seconds for a pictured background. The version measured
+  here was not run on a phone; the next point has the phone.
+* **Measured on one phone** (Android 17, LINE 26.20.0 in Traditional Chinese, dark theme;
+  ten chats on plain backgrounds, each read from pictures and from the tree, and the two
+  compared): the share of messages that can be followed was 99.4, 99.0, 98.6, 97.2, 96.6,
+  96.4, 94.3, 92.0, 82.6 and 78.4 %, so six of ten reach the 95 % aimed at; nearly every
+  time was right. What is known to lower the number: photos that are themselves
+  screenshots of text (read as text), the title of a link preview joined to the text,
+  and very long texts and note cards of which LINE shows only the beginning. What each
+  chat fell short by was not worked out one by one.
 * Where an announcement lies over the top of the list, the day LINE lets float there while
   the list moves is the day of what is under the announcement, and is not taken for a day
   divider (it used to give a whole day of messages the date before). At the very
@@ -204,12 +411,14 @@ aletsch --android background        # set it and read nothing
 aletsch --android background 2
 ```
 
-* **Run on an emulator with LINE in English only** (Android 14, 1080x2400, OpenChats).
+* **Run mostly on an emulator with LINE in English** (Android 14, 1080x2400, OpenChats).
   The layouts of all the screens of the way were saved there, and the tests run on them
-  (`tests/android_plain/`, every word that is not LINE's own masked). Not run on a phone,
-  not with LINE in Chinese or Japanese: the words of those languages in the tables at the
-  top of `src/android_plain.rs` were never seen on a screen, and where they are wrong the
-  step is not found and nothing is changed. The settings of a chat that is not an OpenChat
+  (`tests/android_plain/`, every word that is not LINE's own masked). Since then it was
+  run once on a phone (Android 17, LINE 26.20.0 in Traditional Chinese) on one chat, and
+  the background was changed. Beyond that it was not run on a phone, and never with LINE
+  in Japanese: the Japanese words in the tables at the top of `src/android_plain.rs` were
+  never seen on a screen, and where they are wrong the step is not found and nothing is
+  changed. The settings of a chat that is not an OpenChat
   were not seen either.
 * Each step is looked for in what LINE tells of its screen, again before each touch. It
   has to be exactly one control of LINE's with the word, outside the list of messages.
@@ -378,62 +587,22 @@ default `--source tree` on a Mac.
   Retina display); dark theme. Whether the line under the window's title and the height of
   the chat's header are the same on a Mac was not yet laid against a picture of a whole
   window.
-* Plain backgrounds only; `--plain-background`, `background`, `kinds` and `--kind` exist on
+* Plain backgrounds only; `--plain-background`, `background`, `kinds` and `--chat-kind` exist on
   Windows only so far.
 * The other limits are those of Windows (above).
 
-## Download
+## Speed
 
-Built programs are under [Releases](https://github.com/frakw/aletsch/releases):
+Only these were measured, both on an Android emulator and on the same chat:
 
-* **Windows**: `aletsch-windows-x64.zip`. Unpack it and double-click `aletsch.exe` for the
-  window; run it in a terminal for the command line. The program is not signed, so Windows may
-  warn the first time: "More info → Run anyway".
-* **macOS (Apple silicon)**: `aletsch-macos-arm64.tar.gz` holds `Aletsch.app` (the window) and
-  `aletsch` (the command line). It has no Apple developer signature: run
-  `xattr -dr com.apple.quarantine Aletsch.app aletsch` before opening it the first time, or
-  macOS refuses it. `Aletsch.app` itself then has to be allowed Accessibility and Screen
-  Recording.
+| Way of reading | lines a minute |
+|---|---|
+| through a computer and `adb`, the UI tree alone (`--android --ocr off`) | about 134 |
+| the Android app | about 332 |
 
-Opened with its window, backups go to Documents/aletsch.
-
-## Use
-
-```
-aletsch                      # the chat LINE shows on this computer, into the current folder
-aletsch -o ~/backups         # into another folder
-aletsch --since 2026-01-01   # only from that day on
-aletsch --android            # the chat LINE shows on the Android device connected with adb
-aletsch --ocr off            # the app's description only, no pictures
-aletsch --ocr http://host:port   # pictures read by a recognition service
-aletsch --android --source picture --ocr http://host:port   # Android: pictures alone, no layout tree
-aletsch --source picture --ocr http://host:port             # Windows, Mac (experimental): pictures of LINE's window alone
-```
-
-Ctrl-C ends the run and keeps what was read.
-
-### With a window
-
-The downloaded programs have a window: a double click, or `aletsch gui`, opens a small one
-with Start, Stop, how far the run is, and what it came to. The options above work with it too
-(`aletsch gui -o ~/backups`). Building it yourself takes `--features gui`.
-
-It writes two files named after the chat:
-
-* `[LINE] <title>.txt` — the chat in the format LINE's own "export chat" writes, which other
-  tools read.
-* `[LINE] <title>.json` — the same with, for each message, how far the picture agreed, and for
-  the whole chat whether its beginning was reached and how often two screens could not be
-  joined (messages may be missing there).
-
-### What it needs
-
-* **macOS**: allow the terminal under System Settings → Privacy & Security → *Accessibility*
-  (to read LINE) and *Screen & System Audio Recording* (for the pictures). The screen must
-  not be locked.
-* **Windows**: LINE's window open (it may be behind other windows, not closed to the
-  notification area).
-* **Android**: `adb` on the path, USB debugging allowed, the chat open on the phone.
+Windows, the Mac and a real phone were not timed. Checking against pictures is slower (one
+more picture and one more recognition per screen); by how much was not measured. Expect a
+long chat to take long; `--since` and `--minutes` cut it into parts.
 
 ## Limits
 
@@ -448,9 +617,25 @@ It writes two files named after the chat:
 * Not every message gets a `seen`: only those that stood whole on the screen when a picture was
   taken. On Windows the list is moved several screens at a time, so far fewer messages have
   one than on a Mac. A run stopped in its first ten seconds or so may have read nothing yet.
-* On Android checking makes a run several times slower (one more screenshot per screen).
-* A new version of LINE can change what its screen tells. aletsch is published as it is and
-  is not developed further.
+* A new version of LINE can change what its screen tells; aletsch may then read nothing or
+  read wrongly.
+
+## Project status
+
+* A personal project, offered as it is. There is no promise that it follows new versions of
+  LINE. Reading the UI tree is the main way; reading pictures alone, setting a background,
+  the kinds of chats and the Android app are marked experimental.
+* What it was last run on:
+
+| | Environment | What was run |
+|---|---|---|
+| Windows | LINE for Windows, Traditional Chinese, dark theme, display at 100 % (the version numbers of LINE and Windows were not written down) | UI tree; pictures alone; setting a background; kinds of chats |
+| Android phone | Android 17, LINE 26.20.0, Traditional Chinese, dark theme | UI tree; pictures alone; setting a background (one chat) |
+| Android emulator | Android 14, 1080x2400, LINE in English, light theme (LINE's version was not written down) | UI tree; pictures alone; setting a background; the Android app |
+| macOS | Apple silicon, LINE for Mac (version not written down) | UI tree. Pictures alone were never run on a real LINE |
+
+* Not measured: Windows in the light theme or at other display scales, LINE in Japanese,
+  tablets, phones of other makers.
 
 ## Build
 
@@ -459,7 +644,8 @@ cargo build --release                  # the command line
 cargo build --release --features gui   # with the window (GPUI)
 ```
 
-`assets/make_demo.py` draws the animated demo above; `site/` is the web page.
+`assets/make_demo.py` draws the animated demo above; `site/` is the web page; `examples/`
+holds a made-up example of the output.
 
 `android-helper/` holds the small program that is put on an Android device to read its screen
 quickly, with its source and how to build it.
@@ -470,7 +656,7 @@ quickly, with its source and how to build it.
 reads the one chat that is open in LINE into a text file by itself.
 
 * **How it reads.** It is an Android accessibility service: it reads what Android tells of
-  the screen (the same tree `--source android` reads), moves the list of messages upward with
+  the screen (the same tree `--android` reads), moves the list of messages upward with
   a gesture of its own, and goes on to the beginning of the chat. The reading is the phone
   reader of the command line, ported to Java.
 * **What it does not do.** It types nothing, sends nothing and presses nothing in LINE; it
@@ -480,6 +666,9 @@ reads the one chat that is open in LINE into a text file by itself.
   gestures). Back in the app press *Start*, then switch to LINE and open the chat. Do not
   touch the screen while it reads; leaving LINE or pressing *Stop* ends the run and keeps
   what was read. Switch the service off again in the same settings when you are done.
+* **Android 13 and later.** For an app that was not installed from a store Android first
+  refuses to switch the service on. Open the app's info page, choose *Allow restricted
+  settings* in its menu, and try again (where exactly differs between makers).
 * **Where it saves.** In the app's own folder (`Android/data/aletsch.app/files/`):
   `[LINE] <chat>.txt` and a `.json` of the same name, in the format of the command line with
   `source` `line-android-app`. The app can also save a copy where you choose, through
@@ -488,12 +677,16 @@ reads the one chat that is open in LINE into a text file by itself.
   service read it from end to beginning and lays the result against what it showed. It needs
   no LINE.
 
-Limits: tree mode only (no checking against pictures, no `seen`); one chat per run; photos,
-stickers and files are noted as marks such as `[照片]` and not saved; Android 8 or later.
-**So far it has only been tried on an emulator, with the rehearsal and with saved screens; it
-has not been run against LINE itself.** Take it as an experiment. For an app that was not
-installed from a store Android may ask for one more step before the service can be switched
-on (*Allow restricted settings*, on the app's info page).
+**How far it was really run.** Against a real LINE on an emulator (Android 14): of the 676
+lines it read of one chat, 671 are the same, line for line, as what the way through `adb`
+read; about 332 lines a minute. **It was not run on a real phone; no run reached the very
+beginning of a chat (stopping there was only checked in the rehearsal); the Stop button and
+saving a copy were not pressed in a real run (ending by leaving the chat was, and it
+saves).** Take it as an experiment.
+
+Other limits: tree mode only (no checking against pictures, no `seen`); one chat per run;
+photos, stickers and files are noted as marks such as `[照片]` and not saved; Android 8 or
+later. No built APK is published yet.
 
 It builds without Android's SDK and without Gradle: a JDK (17 or later), Python 3 with
 `cryptography`, and Android's D8 (`lib/r8.jar` of the command line tools).
