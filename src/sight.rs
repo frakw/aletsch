@@ -1760,7 +1760,7 @@ impl Layout {
                             .count()
                     };
                     let file = !gone
-                        && (px(215.0)..=px(310.0)).contains(&frame.height())
+                        && (px(200.0)..=px(310.0)).contains(&frame.height())
                         && frame.width() >= px(400.0)
                         && inked(frame.x0 + px(40.0), frame.x0 + px(160.0)) >= px(40.0)
                         && inked(frame.x0 + px(174.0), frame.x0 + px(FILE_WORDS)) == 0
@@ -6016,6 +6016,13 @@ mod tests {
         canvas.fill(717, 698, 803, 718, BLACK);
         // A text of four lines is higher, and its words begin at the edge.
         canvas.bubble(114, 900, 700, 4, WHITE);
+        // The same as LINE draws it in a chat of one's own files: lower, the lines closer,
+        // the sign smaller.
+        canvas.fill(417, 1300, 1059, 1505, GREEN);
+        canvas.fill(482, 1370, 552, 1434, WHITE);
+        canvas.fill(620, 1343, 1024, 1384, BLACK);
+        canvas.fill(620, 1397, 900, 1422, BLACK);
+        canvas.fill(620, 1437, 760, 1457, BLACK);
         let layout = Layout::of(&canvas.0, METRICS, None);
         let parts: Vec<&Part> = layout
             .found
@@ -6025,9 +6032,10 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(parts.len(), 2, "{:#?}", layout.found);
+        assert_eq!(parts.len(), 3, "{:#?}", layout.found);
         assert!(parts[0].file && parts[0].text);
         assert!(!parts[1].file && parts[1].text);
+        assert!(parts[2].file && parts[2].text);
     }
 
     #[test]
