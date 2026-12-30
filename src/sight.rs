@@ -2640,6 +2640,25 @@ impl Layout {
     }
 }
 
+/// Whether a field ends in the foot of a card, under a thin line from edge to edge.
+fn ends_as_a_card(picture: &Picture, frame: Rect, fill: Colour, u: f64) -> bool {
+    let px = |units: f64| (units * u).round() as usize;
+    if frame.height() < px(200.0) {
+        return false;
+    }
+    let across = |y: usize| {
+        (frame.x0 + px(8.0)..frame.x1.saturating_sub(px(8.0)))
+            .step_by(4)
+            .all(|x| !near(pixel(picture, x, y), fill, 4))
+    };
+    let (from, to) = (frame.y1 - px(116.0), frame.y1 - px(50.0));
+    let Some(line) = (from..to).find(|y| across(*y)) else {
+        return false;
+    };
+    let foot = (line..to).find(|y| !across(*y)).unwrap_or(to);
+    foot - line <= px(6.0).max(2) && foot_of_a_card(picture, Rect { y0: foot, ..frame }, fill, u)
+}
+
 /// Whether the lower part of a bubble with a line across it is the foot of a card: one line
 /// high, with a small sign at its right end and nothing for a long way before that.
 fn foot_of_a_card(picture: &Picture, frame: Rect, fill: Colour, u: f64) -> bool {
@@ -3786,7 +3805,30 @@ impl<G: Glass> Sight<G> {
         // Nor is a field of the colour of the bubbles that is not laid out like one: a
         // picture of text. See [`blocks`].
         let pictured = self.pictured(picture, layout, &metrics, step, &whole);
+        // The words of a card (a poll, an event) stand on its own white under its picture,
+        // dark as the bubbles of the chat may be: its foot tells it from a photo.
+        let mut cards: Vec<Rect> = Vec::new();
+        for one in &layout.found {
+            let Found::Message(message) = one else {
+                continue;
+            };
+            for pair in message.parts.windows(2) {
+                let (over, words) = (pair[0].frame, &pair[1]);
+                if words.text
+                    && !words.under
+                    && over.x0.abs_diff(words.frame.x0) <= 2
+                    && over.x1.abs_diff(words.frame.x1) <= 2
+                    && words.frame.y0.abs_diff(over.y1) <= px(6.0)
+                    && ends_as_a_card(picture, words.frame, words.fill, u)
+                {
+                    cards.push(words.frame);
+                }
+            }
+        }
         let odd = |side: Side, part: &Part| {
+            if cards.contains(&part.frame) && !pictured.contains(&part.frame) {
+                return false;
+            }
             let side = &fills[usize::from(side == Side::Right)];
             let most = side.iter().map(|(_, seen)| *seen).max().unwrap_or(0);
             let own = side
@@ -6029,6 +6071,31 @@ mod tests {
         assert!(!foot_of_a_card(&canvas.0, foot, grey, 1.0));
         canvas.fill(140, 790, 672, 820, WHITE);
         assert!(!foot_of_a_card(&canvas.0, foot, grey, 1.0));
+    }
+
+    #[test]
+    fn a_card_is_told_from_a_photo_by_how_it_ends() {
+        // What a poll says, on white, a thin line from edge to edge, and its foot.
+        let card = |line: Colour, sign: Colour| {
+            let mut canvas = Canvas::new();
+            canvas.fill(114, 900, 700, 1400, WHITE);
+            canvas.fill(140, 930, 500, 960, BLACK);
+            canvas.fill(114, 1300, 700, 1301, line);
+            canvas.fill(140, 1330, 300, 1360, BLACK);
+            canvas.fill(660, 1335, 672, 1355, sign);
+            canvas
+        };
+        let field = Rect {
+            x0: 114,
+            y0: 900,
+            x1: 700,
+            y1: 1400,
+        };
+        let faint = [243, 243, 243];
+        assert!(ends_as_a_card(&card(faint, BLACK).0, field, WHITE, 1.0));
+        // Without the line, or without the sign that it opens, it is none.
+        assert!(!ends_as_a_card(&card(WHITE, BLACK).0, field, WHITE, 1.0));
+        assert!(!ends_as_a_card(&card(faint, WHITE).0, field, WHITE, 1.0));
     }
 
     #[test]
