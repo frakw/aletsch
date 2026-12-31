@@ -12,8 +12,10 @@ a time; what it writes holds the words of the chat. Neither taps, types or opens
 `check.sh` fails when the source calls anything that would. Open a chat by hand first.
 
 What was found: text, sender and time of a message are told apart; own messages have no sender. A
-look takes 0.8 s, a drag 2.5 s, the chat goes the same way for the same drag, and 45 looks in a row
-joined without a gap (some 130 rows a minute). A scroll event is of no use: a small one moves
+look takes 0.8 s, a drag 2.5 s, the chat goes the same way for the same drag, and 220 looks in a row
+joined without a gap (some 115 rows a minute). Against the same chat read on a Mac, 1,246 of 1,258
+texts were there (50 of them told in other words), each at the same minute; most of the others
+stand there as another kind of row. A reply begins with a fixed word that has to be taken off. A scroll event is of no use: a small one moves
 nothing, a larger one more than a screen.
 
 ```sh

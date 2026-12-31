@@ -15,16 +15,19 @@ extension Look {
         guard line.wait(for: .runningForeground, timeout: 15) else { return XCTFail("LINE did not come to the front") }
         Thread.sleep(forTimeInterval: 1)
         let limit = Double(ProcessInfo.processInfo.environment["LOOK_MINUTES"] ?? "") ?? 3
-        let began = Date()
+        var began = Date()
         var looks: [[String: Any]] = []
         var way: [[String: Any]] = []
         var last: [String] = []
         var title = ""
+        var known: Set<String> = []
+        var back = 0
+        var backs = 0
         var still = 0
         var ended = "time"
         var to = 0
         // To the newest message first.
-        while to < 400, Date().timeIntervalSince(began) < limit * 60 {
+        while to < 400 {
             guard let whole = try? line.snapshot(), let chat = Shape.chatInView(whole) else { break }
             let rows = chat.rows.map(Shape.row)
             let now = rows.map(Shape.same)
@@ -36,6 +39,8 @@ extension Look {
             to += 1
             drag(in: line, chat.frame, by: -800, thrown: true)
         }
+        // The time allowed is for reading.
+        began = Date()
         still = 0
         last = []
         while Date().timeIntervalSince(began) < limit * 60 {
@@ -46,13 +51,23 @@ extension Look {
             title = Shape.title(whole, chat.frame)
             let rows = chat.rows.map(Shape.row)
             let now = rows.map(Shape.same)
+            // Nothing in common with the look before: it went too far, so back until there is.
+            let words = Set(rows.map(Shape.words).filter { !$0.isEmpty })
+            if !known.isEmpty, known.isDisjoint(with: words), back < 8 {
+                back += 1
+                backs += 1
+                drag(in: line, chat.frame, by: -300)
+                continue
+            }
+            back = 0
+            known = words
             still = now == last ? still + 1 : 0
             last = now
             if still >= 4 { ended = "beginning"; break }
             drag(in: line, chat.frame, by: 450)
             looks.append(["rows": rows, "read": read.timeIntervalSince(start), "drag": Date().timeIntervalSince(read)])
         }
-        let out: [String: Any] = ["ended": ended, "to_newest": to, "seconds": Date().timeIntervalSince(began), "looks": looks, "way": way, "title": title]
+        let out: [String: Any] = ["ended": ended, "to_newest": to, "seconds": Date().timeIntervalSince(began), "looks": looks, "way": way, "title": title, "backs": backs]
         let kept = XCTAttachment(data: try JSONSerialization.data(withJSONObject: out), uniformTypeIdentifier: "public.json")
         kept.name = "looks"
         kept.lifetime = .keepAlways
@@ -66,7 +81,7 @@ extension Shape {
         var found = ""
         func walk(_ node: XCUIElementSnapshot) {
             if found.isEmpty, node.elementType == .staticText, !node.label.isEmpty, node.frame.width > 0,
-               node.frame.minX >= list.minX, node.frame.maxY <= list.minY { found = node.label }
+               node.frame.minX >= list.minX, node.frame.minY >= 36, node.frame.maxY <= list.minY { found = node.label }
             node.children.forEach(walk)
         }
         walk(root)
@@ -75,8 +90,11 @@ extension Shape {
 
     /// What two looks at the same row have in common: the place to a point, and the words.
     static func same(_ row: [String: Any]) -> String {
-        let words = (row["parts"] as? [[String: Any]] ?? []).map { $0["label"] as? String ?? "" }
-        return "\(Int(((row["top"] as? Double) ?? 0).rounded())) " + words.joined(separator: "|")
+        "\(Int(((row["top"] as? Double) ?? 0).rounded())) " + words(row)
+    }
+
+    static func words(_ row: [String: Any]) -> String {
+        (row["parts"] as? [[String: Any]] ?? []).map { $0["label"] as? String ?? "" }.joined(separator: "|")
     }
 
     /// All that is told of one row, flat: kind, place, label, value, id.
