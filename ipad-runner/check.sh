@@ -1,11 +1,17 @@
 #!/bin/sh
-# The runner may read, take a picture and scroll, by dragging too. Fails when its source calls anything that
-# presses, types, swipes, or starts or ends another app.
+# The runner may read, take a picture and scroll, by dragging too. Fails when its source calls
+# anything that presses, types, swipes, or starts or ends another app.
 cd "$(dirname "$0")" || exit 1
-if grep -v 'press(forDuration: 0, thenDragTo:' Look/*.swift | grep -nE '\.(tap|doubleTap|twoFingerTap|tapElement|press|typeText|typeKey|swipe[A-Z][a-z]*|pinch|rotate|adjust|click|hover|open|launch|terminate|perform)[A-Za-z]*\(|XCUIDevice|XCUIRemote'; then
+drag='press(forDuration: 0, thenDragTo:'
+if cat Look/*.swift | grep -vF "$drag" | grep -nE '\.(tap|doubleTap|twoFingerTap|tapElement|press|typeText|typeKey|swipe[A-Z][a-z]*|pinch|rotate|adjust|click|hover|open|launch|terminate|perform)[A-Za-z]*\(|XCUIDevice|XCUIRemote'; then
     echo "the runner calls something it must not" >&2
     exit 1
 fi
-[ "$(grep -c 'press(' Look/*.swift)" = 1 ] && grep -q 'press(forDuration: 0, thenDragTo:' Look/*.swift || { echo "a press that is no drag" >&2; exit 1; }
-[ "$(grep -c 'XCUIApplication(' Look/*.swift)" = 1 ] || { echo "more than one app is named" >&2; exit 1; }
+[ "$(cat Look/*.swift | grep -cF "$drag")" = 1 ] || { echo "more than one place drags" >&2; exit 1; }
+# The home screen is named only to say where on the screen a drag goes.
+if cat Look/*.swift | grep -F 'XCUIApplication(' | grep -vF 'XCUIApplication(bundleIdentifier: "jp.naver.line")' | grep -vqF 'let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard")' \
+    || cat Look/*.swift | grep -E 'screen\.' | grep -vqF 'screen.coordinate('; then
+    echo "another app than LINE is named" >&2
+    exit 1
+fi
 echo "the runner only reads, takes a picture and scrolls"

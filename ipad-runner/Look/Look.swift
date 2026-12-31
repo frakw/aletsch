@@ -7,7 +7,7 @@ import XCTest
 
 @MainActor
 final class Look: XCTestCase {
-    private var covered = false
+    var covered = false
 
     override func setUp() async throws {
         continueAfterFailure = false
@@ -84,17 +84,22 @@ final class Look: XCTestCase {
     }
 
     /// Moves the chat as a finger does: down and off at once, slowly, and held still at the end
-    /// so that the list does not glide on. The only touch there is, and never one in place.
-    private func drag(in line: XCUIApplication, _ list: CGRect, by distance: CGFloat) {
+    /// so that the list does not glide on (unless it is thrown). The only touch there is, and never one in place.
+    func drag(in line: XCUIApplication, _ list: CGRect, by distance: CGFloat, thrown: Bool = false) {
         guard abs(distance) >= 50, abs(distance) < list.height - 100 else { return }
-        let app = line.frame
+        // The place is told by the home screen, not by LINE: before and after each touch XCTest
+        // waits until the app that is named has nothing left to do, which takes LINE seconds.
+        // The finger still comes down on what is seen there, and that is LINE.
+        guard line.state == .runningForeground else { return }
+        let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let app = CGRect.zero
         let from = distance > 0 ? list.minY + 60 : list.maxY - 60
         let point = { (y: CGFloat) in
-            line.coordinate(withNormalizedOffset: .zero)
+            screen.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: list.midX - app.minX, dy: y - app.minY))
         }
         point(from).press(forDuration: 0, thenDragTo: point(from + distance),
-                          withVelocity: XCUIGestureVelocity(1200), thenHoldForDuration: 0.2)
+                          withVelocity: XCUIGestureVelocity(thrown ? 5000 : 1500), thenHoldForDuration: thrown ? 0 : 0.25)
     }
 
     private func stop(_ why: String) {
@@ -188,7 +193,7 @@ enum Shape {
         [node] + node.children.flatMap(flat)
     }
 
-    private static func name(_ type: XCUIElement.ElementType) -> String {
+    static func name(_ type: XCUIElement.ElementType) -> String {
         switch type {
         case .application: "application"
         case .window: "window"

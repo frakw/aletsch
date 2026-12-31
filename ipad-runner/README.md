@@ -2,12 +2,19 @@
 
 LINE on an iPad cannot be read by another app on it. What can read it is a UI test started from
 a Mac with Xcode: XCUITest hands out the element tree of any installed app, takes pictures and
-scrolls. This folder holds the smallest such test. **It has been compiled, not yet run on an iPad.**
+scrolls. This folder holds the smallest such test. It has run on one
+iPad (iPad Pro 11, iPadOS 27.2, LINE 26.20.0).
 
-It brings LINE to the front, writes the tree down with every text replaced by its length and
-kind, takes one picture, moves the open chat a quarter of its height one way and back, and tells
-how far the rows really went. It taps nothing, types nothing and opens no chat; `check.sh` fails
-when the source calls anything that would. Open a chat by hand first.
+`testLook` brings LINE to the front, writes the tree down with every text replaced by its length
+and kind, takes one picture, drags the open chat some ways up and down, and tells how far the
+rows really went. `testWhole` goes to the newest message and then reads back, a look and a drag at
+a time; what it writes holds the words of the chat. Neither taps, types or opens a chat, and
+`check.sh` fails when the source calls anything that would. Open a chat by hand first.
+
+What was found: text, sender and time of a message are told apart; own messages have no sender. A
+look takes 0.8 s, a drag 2.5 s, the chat goes the same way for the same drag, and 45 looks in a row
+joined without a gap (some 130 rows a minute). A scroll event is of no use: a small one moves
+nothing, a larger one more than a screen.
 
 ```sh
 ./build.sh /tmp/ipad-build                       # compiles, unsigned
@@ -23,9 +30,8 @@ program can carry.
 
 ## What reading a whole chat would take
 
-* **The tree way** (`Screen` in `src/ui.rs`): `read` and `rows_in_view` from the snapshot, `scroll`
-  from `scroll(byDeltaX:deltaY:)`. Whether LINE tells its messages, times and senders in that tree
-  is not known; the first look answers it.
+* **The tree way** (`Screen` in `src/ui.rs`): `read` and `rows_in_view` from the snapshot, `scroll` by a
+  drag. That LINE tells what is needed is known now.
 * **The picture way** (`Glass` in `src/sight.rs`): `picture` (the column of the open chat cut out,
   as `src/sight/desk.rs` does for a window), `measures` (a set of lengths of its own; the points of
   an iPad times its scale of 2, not those of a phone), `scroll`, `shows_chat` and `tap` (needed only
