@@ -18,80 +18,64 @@ mod gui;
 #[command(
     name = "aletsch",
     version,
-    about = "Backs up the text of the chat LINE is showing. Open the chat in LINE, run this, and leave LINE alone until it is done. Photos, videos and files are not backed up."
+    about = "Back up the text of the chat open in LINE. Open the chat, run aletsch, and leave LINE alone until it finishes. Photos, videos and files are not backed up."
 )]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
-    /// Read LINE on an Android device connected through adb, not the LINE app of this
-    /// computer; with a serial number if several devices are connected
+    /// Back up a chat from an Android phone connected with adb. Add the serial number if more
+    /// than one device is connected
     #[arg(global = true, long, value_name = "SERIAL", num_args = 0..=1, default_missing_value = "")]
     android: Option<String>,
-    /// The folder the backup is written to
+    /// Folder to save the backup in
     #[arg(global = true, short, long, default_value = ".")]
     out: PathBuf,
-    /// Only messages from this day on (2026-01-31)
+    /// Only back up messages from this date on, for example 2026-01-31
     #[arg(global = true, long)]
     since: Option<NaiveDate>,
-    /// The name your own messages are written under in the text file
+    /// Your own name in the text file
     #[arg(global = true, long, default_value = "我")]
     me: String,
-    /// What reads the pictures of the screen: `system` (the text recognition of macOS or
-    /// Windows), the address of a recognition service (http://host:port), or
-    /// `off` for no pictures at all
+    /// Text recognition used to check the messages: `system` (built into macOS and Windows),
+    /// the address of a recognition service (http://host:port), or `off`
     #[arg(global = true, long, default_value = "system")]
     ocr: String,
-    /// What tells the chat: `tree` (what the app tells of its screen, checked against
-    /// pictures of it) or `picture` (pictures of the screen alone, read by the recognition
-    /// service given with --ocr: LINE on an Android device, or LINE on this computer)
+    /// How to read the chat: `tree` (the text LINE provides to screen readers, recommended)
+    /// or `picture` (screenshots only, experimental, needs a recognition service in --ocr)
     #[arg(global = true, long, default_value = "tree")]
     source: String,
-    /// The languages the chat is mostly in, the main one first
+    /// Main languages of the chat, most used first
     #[arg(global = true, long, default_value = "chi_tra+eng")]
     languages: String,
-    /// Stop after this many minutes, keeping what was read
+    /// Stop after this many minutes and keep what was read
     #[arg(global = true, long)]
     minutes: Option<u64>,
-    /// Show nothing over LINE's window while reading
+    /// Do not show the progress panel over LINE
     #[arg(global = true, long)]
     no_panel: bool,
-    /// With `--source picture`, on an Android device (`--android`) or this computer:
-    /// when the background of the chat is not of one colour, set it to one of the colours
-    /// LINE offers, through LINE itself, and read the chat then. `auto` or the number of
-    /// the colour, counted from 1, row by row from the left (`auto`: the first colour on
-    /// Android; on a computer the one that suits LINE's theme, of eight). LINE keeps the
-    /// colour for that chat; aletsch does not put the old background back. Experimental:
-    /// the README says what was run on a real LINE
+    /// Experimental, with `--source picture`: if the chat background is not a single color,
+    /// change it in LINE first. Takes `auto` or a color number. The old background is not restored
     #[arg(global = true, long, value_name = "COLOUR", num_args = 0..=1, default_missing_value = "auto")]
     plain_background: Option<String>,
-    /// Experimental. Tell what kind of chat it is (friend,
-    /// group, community, official account) and write it into the backup: LINE on this computer,
-    /// `--source tree`
+    /// Experimental, LINE on a computer: save the chat type (friend, group, community or
+    /// official account) in the JSON file
     #[arg(global = true, long)]
     chat_kind: bool,
-    /// Experimental. Do not read the chat if it is an official
-    /// account: LINE on this computer (`--source picture` leaves official accounts out without
-    /// being told to)
+    /// Experimental, LINE on a computer: skip the chat if it is an official account
     #[arg(global = true, long)]
     no_official: bool,
-    /// Experimental. With `--source picture` on this computer: read the chat from
-    /// pictures even if it is an official account (their cards are not read well yet)
+    /// Experimental, with `--source picture` on a computer: read official accounts too
     #[arg(global = true, long, conflicts_with = "no_official")]
     with_official: bool,
-    /// Also keep the screens the chat was read from, as pictures in a folder beside the
-    /// transcript, with a page (HTML) that shows for every message the screen it was seen
-    /// in. Off by default: these pictures are readable chat content, with names and photos,
-    /// and are not encrypted. About 0.2 MB a picture on a phone (6 to 7 MB for a hundred
-    /// messages, more with many photos), much less in a window. Reading LINE for Windows by its tree becomes
-    /// slower, since every screen is gone to. To be rid of them delete the folder
-    /// `[LINE] <name> screens` and the page `[LINE] <name>.html`
+    /// Also save the chat screens as images, with a web page to view them next to the text.
+    /// The images are not encrypted and take more time and space
     #[arg(global = true, long)]
     keep_screens: bool,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Open a small window with a Start and a Stop button instead of running in the terminal
+    /// Open the aletsch window
     #[cfg(feature = "gui")]
     Gui,
     /// Read the text in one PNG picture given on standard input and write its lines as JSON:
@@ -139,12 +123,8 @@ enum Command {
         #[arg(long)]
         today: Option<NaiveDate>,
     },
-    /// Set the background of the chat LINE shows to one of the colours LINE offers,
-    /// through LINE itself, and read nothing. On an Android device (`--android`): through
-    /// LINE's screens, found by what they tell of themselves. On this computer: through
-    /// LINE's window, by what it tells of itself (`--source tree`) or by pictures of it
-    /// alone (`--source picture`, with `--ocr`; Windows only). LINE keeps the colour for that chat; the
-    /// old background is not put back. Experimental: the README says what was run on a real LINE
+    /// Experimental: change the background of the open chat to a single color, without backing
+    /// it up. The old background is not restored
     Background {
         /// `auto` or the number of the colour, counted from 1, row by row from the left
         /// (`auto`: the first colour on Android; on a computer the one that suits LINE's
@@ -152,10 +132,7 @@ enum Command {
         #[arg(default_value = "auto")]
         colour: String,
     },
-    /// Experimental. Count the chats of LINE on this computer by
-    /// kind (friends, groups, communities, official
-    /// accounts), as the tabs over LINE's chat list sort them, and tell the kind of the
-    /// open chat
+    /// Experimental, LINE on a computer: count your chats by type
     #[cfg(any(windows, target_os = "macos"))]
     Kinds {
         /// Also list the titles of the chats of each kind

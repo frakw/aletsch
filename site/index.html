@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>aletsch 阿萊奇備份器 — 把 LINE 正在顯示的那個聊天匯出成文字</title>
-<meta name="description" content="阿萊奇備份器（aletsch）把 LINE 目前開著的聊天一路往回捲，讀畫面樹、用畫面上的文字核對，匯出成你自己的文字檔。Windows、macOS，以及透過電腦讀 Android 手機。">
+<title>aletsch 阿萊奇備份器：把 LINE 聊天備份到自己的電腦</title>
+<meta name="description" content="把 LINE 的聊天文字備份到自己的電腦。支援 Windows、Mac 和 Android 手機。免費、開放原始碼。">
 <meta property="og:title" content="aletsch 阿萊奇備份器">
-<meta property="og:description" content="把 LINE 正在顯示的那個聊天匯出成文字。畫面樹加上文字辨識，互相對照。">
+<meta property="og:description" content="把 LINE 的聊天文字備份到自己的電腦。支援 Windows、Mac 和 Android 手機。">
 <meta property="og:image" content="https://aletsch.frakw.work/logo.svg">
 <link rel="icon" type="image/svg+xml" href="logo.svg">
 <style>
@@ -36,7 +36,7 @@ a { color: var(--terra-dark); }
 header.top { display: flex; align-items: center; justify-content: space-between; padding: 20px 0; }
 .brand { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 20px; letter-spacing: .02em; text-decoration: none; color: var(--ink); }
 .brand img { width: 40px; height: 40px; }
-.zh-name { font-weight: 500; font-size: 16px; color: var(--soft); }
+.zh-name { white-space: nowrap; font-weight: 500; font-size: 16px; color: var(--soft); }
 nav a { margin-left: 22px; text-decoration: none; color: var(--soft); font-size: 15px; }
 nav a:hover { color: var(--terra-dark); }
 .lang { border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 4px 12px; font: inherit; font-size: 14px; color: var(--soft); cursor: pointer; margin-left: 22px; }
@@ -48,7 +48,7 @@ nav a:hover { color: var(--terra-dark); }
 .hero .mark { justify-self: center; width: min(320px, 70vw); filter: drop-shadow(0 18px 30px rgba(184, 98, 72, .28)); animation: bob 5s ease-in-out infinite; }
 @keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
 .buttons { display: flex; gap: 12px; flex-wrap: wrap; }
-.note { color: var(--soft); font-size: 14.5px; margin: 14px 0 0; }
+.note, .hero p.note { color: var(--soft); font-size: 14.5px; margin: 14px 0 0; }
 .card ol { margin: 0 0 14px; padding-left: 1.3em; font-size: 14.5px; color: var(--soft); }
 .card ol li { margin-bottom: 4px; }
 .card .button { font-size: 14.5px; padding: 8px 16px; }
@@ -105,10 +105,10 @@ html[data-lang="zh"] [lang="en"], html[data-lang="en"] [lang="zh-Hant"] { displa
   <header class="top">
     <a class="brand" href="#"><img src="logo.svg" alt="">aletsch<span lang="zh-Hant" class="zh-name">阿萊奇備份器</span></a>
     <nav>
-      <a href="#how"><span lang="zh-Hant">原理</span><span lang="en">How it works</span></a>
       <a href="#start"><span lang="zh-Hant">開始</span><span lang="en">Start</span></a>
-      <a href="#use"><span lang="zh-Hant">使用</span><span lang="en">Use</span></a>
-      <a href="#limits"><span lang="zh-Hant">限制</span><span lang="en">Limits</span></a>
+      <a href="#saved"><span lang="zh-Hant">備份內容</span><span lang="en">What you get</span></a>
+      <a href="#how"><span lang="zh-Hant">原理</span><span lang="en">How it works</span></a>
+      <a href="#before"><span lang="zh-Hant">注意事項</span><span lang="en">Before you use it</span></a>
       <a href="https://github.com/frakw/aletsch">GitHub</a>
       <button class="lang" type="button" id="lang">English</button>
     </nav>
@@ -116,132 +116,109 @@ html[data-lang="zh"] [lang="en"], html[data-lang="en"] [lang="zh-Hant"] { displa
 
   <div class="hero">
     <div>
-      <h1 lang="zh-Hant">把 LINE <em>正在顯示</em>的那個聊天，匯出成文字</h1>
-      <h1 lang="en">Export the chat LINE <em>is showing</em>, as text</h1>
-      <p lang="zh-Hant">阿萊奇備份器：在 LINE 打開聊天，執行 aletsch，它會一路往回捲到最前面。讀的是「畫面樹」，再用「畫面上的字」核對，存成你自己的文字檔。它不輸入、不傳送；除非你自己指定另一台機器上的辨識服務，資料不離開你的電腦。它是匯出，不是 LINE 的備份與還原。</p>
-      <p lang="en">Open a chat in LINE and run aletsch: it moves the chat back to its beginning. It reads the app's UI tree, checks it against the picture of the screen, and writes the chat into text files of your own. Nothing is typed or sent, and unless you name a recognition service on another machine yourself, nothing leaves your computer. It is an export, not LINE's backup and restore.</p>
+      <h1 lang="zh-Hant">把 LINE 聊天<br><em>備份</em>到自己的電腦</h1>
+      <h1 lang="en"><em>Back up</em> your LINE chats to your own computer</h1>
+      <p lang="zh-Hant">在 LINE 打開一個聊天，按下「開始」。阿萊奇備份器會自動往上捲、讀完整個聊天，存成文字檔。它不會打字，也不會傳送任何訊息。</p>
+      <p lang="en">Open a chat in LINE and press Start. aletsch scrolls up through the whole chat, reads it, and saves it as text files. It never types or sends anything.</p>
       <div class="buttons">
         <a class="button main" href="https://github.com/frakw/aletsch/releases/latest/download/aletsch-windows-x64.zip"><span lang="zh-Hant">下載 Windows 版</span><span lang="en">Download for Windows</span></a>
-        <a class="button main" href="https://github.com/frakw/aletsch/releases/latest/download/aletsch-macos-arm64.tar.gz"><span lang="zh-Hant">下載 macOS 版</span><span lang="en">Download for macOS</span></a>
-        <a class="button quiet" href="#start"><span lang="zh-Hant">快速開始</span><span lang="en">Quick start</span></a>
-        <a class="button quiet" href="https://github.com/frakw/aletsch"><span lang="zh-Hant">原始碼</span><span lang="en">Source</span></a>
+        <a class="button main" href="https://github.com/frakw/aletsch/releases/latest/download/aletsch-macos-arm64.tar.gz"><span lang="zh-Hant">下載 Mac 版</span><span lang="en">Download for Mac</span></a>
+        <a class="button quiet" href="#start"><span lang="zh-Hant">怎麼用</span><span lang="en">How to use it</span></a>
       </div>
-      <p class="note"><span lang="zh-Hant">Windows 10/11（x64）與 Apple 晶片的 Mac。Android 手機透過電腦讀，用同一個程式。程式沒有簽章；<a href="https://github.com/frakw/aletsch/releases/latest">Releases 頁</a>列有每個檔案的 SHA-256。</span><span lang="en">Windows 10/11 (x64) and Macs with Apple silicon. An Android phone is read through a computer, with the same program. The programs are not signed; the <a href="https://github.com/frakw/aletsch/releases/latest">Releases page</a> shows the SHA-256 of each file.</span></p>
+      <p class="note"><span lang="zh-Hant">支援 Windows 10/11 和 Apple 晶片的 Mac。Android 手機接上電腦也能備份。</span><span lang="en">For Windows 10/11 and Macs with Apple silicon. Android phones can be backed up through a computer.</span></p>
     </div>
     <img class="mark" src="logo.svg" alt="aletsch">
   </div>
 
-  <div class="demo"><img src="demo.svg" alt="aletsch 讀取聊天的動畫：捲動、讀畫面樹、辨識文字、對照、寫出" width="1000" height="560"></div>
+  <div class="demo"><img src="demo.svg" alt="aletsch 備份聊天的示範動畫" width="1000" height="560"></div>
 
   <section id="start">
-    <h2><span lang="zh-Hant">快速開始</span><span lang="en">Quick start</span></h2>
-    <p class="lead"><span lang="zh-Hant">先在 LINE 打開要匯出的聊天；讀完之前不要操作 LINE。</span><span lang="en">Open the chat in LINE first, and leave LINE alone until it is done.</span></p>
+    <h2><span lang="zh-Hant">怎麼用</span><span lang="en">How to use it</span></h2>
+    <p class="lead"><span lang="zh-Hant">備份時先不要操作 LINE。</span><span lang="en">Leave LINE alone while the backup runs.</span></p>
     <div class="cards">
       <div class="card"><h3>Windows</h3>
-        <ol lang="zh-Hant"><li>下載並解壓縮。</li><li>LINE 的視窗開著（不要收到通知區域）。</li><li>雙擊 <code>aletsch.exe</code>，按「開始」。第一次可能要選「其他資訊 → 仍要執行」。</li><li>檔案在「文件／aletsch」。</li></ol>
-        <ol lang="en"><li>Download and unpack.</li><li>Keep LINE's window open (not closed to the notification area).</li><li>Double-click <code>aletsch.exe</code> and press Start. The first time, "More info → Run anyway".</li><li>The files are in Documents/aletsch.</li></ol>
-        <a class="button quiet" href="https://github.com/frakw/aletsch/releases/latest/download/aletsch-windows-x64.zip">aletsch-windows-x64.zip</a></div>
-      <div class="card"><h3>macOS</h3>
-        <ol lang="zh-Hant"><li>下載並解開。</li><li>執行 <code>xattr -dr com.apple.quarantine Aletsch.app aletsch</code>。</li><li>在「隱私權與安全性」允許「輔助使用」與「螢幕與系統錄音」。</li><li>開啟 <code>Aletsch.app</code>，按「開始」。</li></ol>
-        <ol lang="en"><li>Download and unpack.</li><li>Run <code>xattr -dr com.apple.quarantine Aletsch.app aletsch</code>.</li><li>Allow Accessibility and Screen &amp; System Audio Recording under Privacy &amp; Security.</li><li>Open <code>Aletsch.app</code> and press Start.</li></ol>
-        <a class="button quiet" href="https://github.com/frakw/aletsch/releases/latest/download/aletsch-macos-arm64.tar.gz">aletsch-macos-arm64.tar.gz</a></div>
-      <div class="card"><h3>Android<span class="tag"><span lang="zh-Hant">透過電腦</span><span lang="en">through a computer</span></span></h3>
-        <ol lang="zh-Hant"><li>電腦裝好 <code>adb</code>；手機不需要 root。</li><li>手機開啟開發人員選項裡的「USB 偵錯」。</li><li>接上 USB，在手機上按允許；<code>adb devices</code> 要顯示 <code>device</code>。</li><li>電腦上執行 <code>aletsch --android</code>。</li></ol>
-        <ol lang="en"><li>Install <code>adb</code> on the computer; the phone needs no root.</li><li>Switch on USB debugging in the phone's developer options.</li><li>Plug it in and allow it on the phone; <code>adb devices</code> must say <code>device</code>.</li><li>Run <code>aletsch --android</code> on the computer.</li></ol>
-        <a class="button quiet" href="https://github.com/frakw/aletsch#快速開始"><span lang="zh-Hant">完整步驟</span><span lang="en">Every step</span></a></div>
+        <ol lang="zh-Hant"><li>下載並解壓縮。</li><li>在 LINE 打開要備份的聊天。</li><li>雙擊 <code>aletsch.exe</code>，按「開始」。</li><li>到「文件」裡的 <code>aletsch</code> 資料夾看備份檔。</li></ol>
+        <ol lang="en"><li>Download and unzip.</li><li>Open the chat in LINE.</li><li>Double-click <code>aletsch.exe</code> and press Start.</li><li>Find the backup in the <code>aletsch</code> folder in Documents.</li></ol>
+        <a class="button quiet" href="https://github.com/frakw/aletsch/releases/latest/download/aletsch-windows-x64.zip"><span lang="zh-Hant">下載</span><span lang="en">Download</span></a></div>
+      <div class="card"><h3>Mac</h3>
+        <ol lang="zh-Hant"><li>下載並解壓縮。</li><li>照著<a href="https://github.com/frakw/aletsch/blob/main/docs/usage.md#mac">使用說明</a>允許程式執行，並開啟兩項權限。</li><li>在 LINE 打開要備份的聊天。</li><li>打開 <code>Aletsch.app</code>，按「開始」。</li></ol>
+        <ol lang="en"><li>Download and unpack.</li><li>Follow the <a href="https://github.com/frakw/aletsch/blob/main/docs/en/usage.md#mac">user guide</a> to allow the app and its two permissions.</li><li>Open the chat in LINE.</li><li>Open <code>Aletsch.app</code> and press Start.</li></ol>
+        <a class="button quiet" href="https://github.com/frakw/aletsch/releases/latest/download/aletsch-macos-arm64.tar.gz"><span lang="zh-Hant">下載</span><span lang="en">Download</span></a></div>
+      <div class="card"><h3>Android</h3>
+        <ol lang="zh-Hant"><li>在電腦準備好 <code>adb</code> 和 aletsch。</li><li>打開手機的「USB 偵錯」，用 USB 接上電腦。</li><li>在手機的 LINE 打開要備份的聊天。</li><li>在電腦執行 <code>aletsch --android</code>。</li></ol>
+        <ol lang="en"><li>Get <code>adb</code> and aletsch on your computer.</li><li>Turn on USB debugging and connect the phone by USB.</li><li>Open the chat in LINE on the phone.</li><li>Run <code>aletsch --android</code> on the computer.</li></ol>
+        <a class="button quiet" lang="zh-Hant" href="https://github.com/frakw/aletsch/blob/main/docs/usage.md#android-手機接電腦">完整步驟</a><a class="button quiet" lang="en" href="https://github.com/frakw/aletsch/blob/main/docs/en/usage.md#android-phone-with-a-computer">Full steps</a></div>
     </div>
-    <p class="note"><span lang="zh-Hant">直接裝在手機上的 Android App 還是實驗品，沒有提供編譯好的 APK。隱私、權限怎麼收回、輸出範例與各平台實際測到哪裡，都寫在 <a href="https://github.com/frakw/aletsch#readme">README</a>。</span><span lang="en">The Android app that runs on the phone itself is still an experiment, and no built APK is published. Privacy, how to take permissions back, an example of the output and what was really measured on each platform are in the <a href="https://github.com/frakw/aletsch/blob/main/README.en.md">README</a>.</span></p>
+  </section>
+
+  <section id="saved">
+    <h2><span lang="zh-Hant">備份內容</span><span lang="en">What you get</span></h2>
+    <p class="lead"><span lang="zh-Hant">每個聊天會存成兩個檔案：TXT 方便閱讀，JSON 方便其他程式使用。</span><span lang="en">Each chat is saved as two files: TXT for reading and JSON for other programs.</span></p>
+    <ul class="plain" lang="zh-Hant">
+      <li><b>有備份：</b>文字訊息、傳送者、日期和時間。</li>
+      <li><b>沒有備份：</b>照片、影片、貼圖和檔案本身，只會記下那裡有一張照片。</li>
+      <li><b>不能還原到 LINE。</b>換手機請用 LINE 內建的備份。</li>
+    </ul>
+    <ul class="plain" lang="en">
+      <li><b>Included:</b> message text, senders, dates and times.</li>
+      <li><b>Not included:</b> photos, videos, stickers and files. The backup only notes that there was one.</li>
+      <li><b>It cannot be restored into LINE.</b> To move to a new phone, use LINE's built-in backup.</li>
+    </ul>
   </section>
 
   <section id="how">
-    <h2><span lang="zh-Hant">它怎麼讀</span><span lang="en">How it reads</span></h2>
-    <p class="lead"><span lang="zh-Hant">每看一次畫面做五件事，上面動畫裡亮起的五個圖示就是這五步。示範中的聊天與名字都是虛構的。</span><span lang="en">Five things happen for every look at the screen; the five signs that light up above are these. The chat and the names in the demo are made up.</span></p>
+    <h2><span lang="zh-Hant">原理</span><span lang="en">How it works</span></h2>
+    <p class="lead"><span lang="zh-Hant">aletsch 每讀一個畫面，都會重複這五個步驟。上方動畫裡的聊天是虛構的。</span><span lang="en">aletsch repeats these five steps for every screen. The chat in the demo above is made up.</span></p>
     <div class="steps">
       <div class="step">
         <div class="sign" style="background:var(--terra)"><svg width="30" height="30" viewBox="-15 -15 30 30"><path d="M-7 -6 l7 7 l7 -7 M-7 3 l7 7 l7 -7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-        <h3><span lang="zh-Hant">往回捲</span><span lang="en">Move back</span></h3>
-        <p><span lang="zh-Hant">一次捲半個畫面，讓前後兩次看到的內容有重疊，才接得起來。</span><span lang="en">Half a screen at a time, so two looks overlap and can be joined.</span></p>
+        <h3><span lang="zh-Hant">往回捲</span><span lang="en">Scroll up</span></h3>
+        <p><span lang="zh-Hant">每次捲動都保留一部分重疊，前後才接得起來。</span><span lang="en">Each scroll overlaps the last one, so the parts can be joined.</span></p>
       </div>
       <div class="step">
         <div class="sign" style="background:var(--terra)"><svg width="30" height="30" viewBox="-15 -15 30 30"><path d="M-9 -8 h8 v6 h-8 z M1 3 h8 v6 h-8 z M-5 -2 v8 h6" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg></div>
-        <h3><span lang="zh-Hant">讀畫面樹</span><span lang="en">Read the UI tree</span></h3>
-        <p><span lang="zh-Hant">LINE 會告訴螢幕閱讀器每一列是什麼：誰、說了什麼、幾點。這是最準的來源。</span><span lang="en">LINE tells a screen reader what each row is: who, what, when. The most exact source.</span></p>
+        <h3><span lang="zh-Hant">讀取文字</span><span lang="en">Read the text</span></h3>
+        <p><span lang="zh-Hant">讀取 LINE 提供給螢幕閱讀器的內容：誰、說了什麼、幾點。</span><span lang="en">Read what LINE provides to screen readers: who, what and when.</span></p>
       </div>
       <div class="step">
         <div class="sign" style="background:var(--teal)"><svg width="30" height="30" viewBox="-15 -15 30 30"><path d="M-10 -9 h5 M5 -9 h5 M-10 9 h5 M5 9 h5 M-10 -9 v5 M10 -9 v5 M-10 9 v-5 M10 9 v-5 M-12 0 h24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg></div>
-        <h3><span lang="zh-Hant">辨識畫面</span><span lang="en">Read the picture</span></h3>
-        <p><span lang="zh-Hant">同一個畫面截圖，交給文字辨識，得到實際畫出來的字。</span><span lang="en">A picture of the same screen goes to text recognition: what was actually drawn.</span></p>
+        <h3><span lang="zh-Hant">辨識畫面</span><span lang="en">Recognize the screen</span></h3>
+        <p><span lang="zh-Hant">對同一個畫面截圖，辨識上面的文字。</span><span lang="en">Take a screenshot of the same screen and recognize its text.</span></p>
       </div>
       <div class="step">
         <div class="sign" style="background:var(--green)"><svg width="30" height="30" viewBox="-15 -15 30 30"><path d="M-10 -5 h12 M-10 5 h12" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><path d="M4 0 l3 3.5 l6 -7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-        <h3><span lang="zh-Hant">互相對照</span><span lang="en">Lay them together</span></h3>
-        <p><span lang="zh-Hant">兩邊一致就打勾；不一致的訊息會被標出來，告訴你該回頭看哪裡。</span><span lang="en">Where both agree, a tick. A message they disagree on is marked, so you know where to look.</span></p>
+        <h3><span lang="zh-Hant">互相對照</span><span lang="en">Compare</span></h3>
+        <p><span lang="zh-Hant">比對兩邊的文字，標出需要再確認的訊息。</span><span lang="en">Compare the two and mark messages worth a second look.</span></p>
       </div>
       <div class="step">
         <div class="sign" style="background:var(--violet)"><svg width="30" height="30" viewBox="-15 -15 30 30"><path d="M-7 -10 h9 l5 5 v15 h-14 z M-3 -1 h6 M-3 4 h6" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg></div>
-        <h3><span lang="zh-Hant">寫出</span><span lang="en">Write</span></h3>
-        <p><span lang="zh-Hant">存成 LINE 匯出格式的文字檔，另附一份帶對照分數的 JSON。</span><span lang="en">A text file in LINE's own export format, and a JSON with the scores.</span></p>
+        <h3><span lang="zh-Hant">存檔</span><span lang="en">Save</span></h3>
+        <p><span lang="zh-Hant">存成 TXT 和 JSON 兩個檔案。</span><span lang="en">Save the chat as TXT and JSON.</span></p>
       </div>
     </div>
   </section>
 
-  <section>
-    <h2><span lang="zh-Hant">三個平台</span><span lang="en">Three platforms</span></h2>
-    <p class="lead"><span lang="zh-Hant">同一套讀取程式，每個平台只換最底下那一層。</span><span lang="en">One reader; only the lowest layer differs.</span></p>
-    <div class="cards">
-      <div class="card"><h3>macOS</h3><dl>
-        <dt><span lang="zh-Hant">讀取</span><span lang="en">Reads</span></dt><dd><span lang="zh-Hant">LINE for Mac，透過輔助使用</span><span lang="en">LINE for Mac, through Accessibility</span></dd>
-        <dt><span lang="zh-Hant">辨識</span><span lang="en">Recognition</span></dt><dd><span lang="zh-Hant">系統內建（Vision）</span><span lang="en">Built in (Vision)</span></dd>
-        <dt><span lang="zh-Hant">執行時顯示</span><span lang="en">Shown while it runs</span></dt><dd><span lang="zh-Hant">聊天旁的小面板</span><span lang="en">A small panel beside the chat</span></dd></dl></div>
-      <div class="card"><h3>Windows</h3><dl>
-        <dt><span lang="zh-Hant">讀取</span><span lang="en">Reads</span></dt><dd><span lang="zh-Hant">LINE for Windows，透過 UI Automation</span><span lang="en">LINE for Windows, through UI Automation</span></dd>
-        <dt><span lang="zh-Hant">辨識</span><span lang="en">Recognition</span></dt><dd><span lang="zh-Hant">系統內建（Windows.Media.Ocr）</span><span lang="en">Built in (Windows.Media.Ocr)</span></dd>
-        <dt><span lang="zh-Hant">執行時顯示</span><span lang="en">Shown while it runs</span></dt><dd><span lang="zh-Hant">蓋在 LINE 上的遮罩與「停止」鍵</span><span lang="en">A cover over LINE with a Stop button</span></dd></dl></div>
-      <div class="card"><h3>Android</h3><dl>
-        <dt><span lang="zh-Hant">讀取</span><span lang="en">Reads</span></dt><dd><span lang="zh-Hant">用 adb 連上的手機</span><span lang="en">A phone reached with adb</span></dd>
-        <dt><span lang="zh-Hant">辨識</span><span lang="en">Recognition</span></dt><dd><span lang="zh-Hant">電腦的系統內建辨識，或辨識服務（<a href="https://github.com/frakw/PPOCRv6_Line">PPOCRv6_Line</a>）</span><span lang="en">The computer's built-in recognition, or a recognition service (<a href="https://github.com/frakw/PPOCRv6_Line">PPOCRv6_Line</a>)</span></dd>
-        <dt><span lang="zh-Hant">執行時顯示</span><span lang="en">Shown while it runs</span></dt><dd><span lang="zh-Hant">手機上不顯示，進度在電腦上</span><span lang="en">Nothing on the phone; progress on the computer</span></dd></dl></div>
-    </div>
-  </section>
-
-  <section id="use">
-    <h2><span lang="zh-Hant">使用</span><span lang="en">Use</span></h2>
-    <p class="lead"><span lang="zh-Hant">命令列。先在 LINE 打開要匯出的聊天，然後：</span><span lang="en">The command line. Open the chat in LINE, then:</span></p>
-<pre><span class="p">$</span> aletsch                       <span class="c"># LINE 現在顯示的聊天，存到目前資料夾</span>
-<span class="p">$</span> aletsch -o ~/backups          <span class="c"># 存到別的資料夾</span>
-<span class="p">$</span> aletsch --since 2026-01-01    <span class="c"># 只要這一天之後的</span>
-<span class="p">$</span> aletsch --android             <span class="c"># 讀 adb 連著的 Android 手機</span>
-<span class="p">$</span> aletsch gui                   <span class="c"># 開一個小視窗：開始、停止、進度、結果</span></pre>
-    <p class="lead"><span lang="zh-Hant">按 <code>Ctrl-C</code> 會停止並保留已讀到的部分。輸出兩個檔案：<code>[LINE] 聊天名稱.txt</code> 與同名 <code>.json</code>。</span><span lang="en"><code>Ctrl-C</code> ends the run and keeps what was read. Two files come out: <code>[LINE] title.txt</code> and a <code>.json</code> of the same name.</span></p>
-<pre><span class="p">$</span> cargo build --release                  <span class="c"># CLI</span>
-<span class="p">$</span> cargo build --release --features gui   <span class="c"># 含視窗</span></pre>
-  </section>
-
-  <section id="limits">
-    <h2><span lang="zh-Hant">限制，先講清楚</span><span lang="en">Limits, said plainly</span></h2>
+  <section id="before">
+    <h2><span lang="zh-Hant">使用前請知道</span><span lang="en">Before you use it</span></h2>
     <ul class="plain" lang="zh-Hant">
-      <li><b>是匯出，不能還原回 LINE。</b>換手機請用 LINE 自己的備份。</li>
-      <li><b>只有文字。</b>照片、影片、貼圖、檔案只會留下 LINE 寫在那裡的字（「照片」、檔名）。</li>
-      <li><b>一次一個聊天。</b>LINE 現在開著哪個，就讀哪個。</li>
-      <li><b>LINE 給多少就讀多少。</b>它沒有載入的舊訊息讀不到。</li>
-      <li><b>對照分數是指路，不是判決。</b>辨識看錯字會拉低一則其實正確的訊息的分數。</li>
-      <li><b>自動操作有風險。</b>用程式操作 LINE 可能違反它的服務條款，帳號可能被登出或限制；請自己判斷。</li>
-      <li><b>個人專案。</b>LINE 改版後可能讀不到，會不會跟著修沒有保證；只看截圖的讀法與 Android App 是實驗性的。</li>
+      <li><b>帳號風險：</b>用程式操作 LINE 可能違反服務條款，帳號可能被限制，請自行評估。</li>
+      <li><b>電腦版可能比較不完整：</b>有些訊息只存在手機上。想要最完整的備份，請從手機讀取。</li>
+      <li><b>隱私：</b>聊天內容只存在你的電腦，aletsch 不會上傳。<a href="https://github.com/frakw/aletsch/blob/main/docs/privacy.md">隱私與安全</a></li>
+      <li><b>一次一個聊天：</b>LINE 開著哪個聊天，就備份哪一個。</li>
+      <li><b>個人專案：</b>LINE 改版後可能需要更新才能使用。<a href="https://github.com/frakw/aletsch/blob/main/docs/accuracy.md">準確度與已知限制</a></li>
     </ul>
     <ul class="plain" lang="en">
-      <li><b>An export; it cannot be restored into LINE.</b> To move to a new phone, use LINE's own backup.</li>
-      <li><b>Text only.</b> Of photos, videos, stickers and files only what LINE writes in their place is kept.</li>
-      <li><b>One chat at a time:</b> the one LINE is showing.</li>
-      <li><b>As far back as LINE gives it.</b> What LINE has not loaded cannot be read.</li>
-      <li><b>The score points, it does not judge.</b> A misread character lowers the score of a message that is in fact right.</li>
-      <li><b>Automation carries a risk.</b> Driving LINE by program may be against its terms; an account may be signed out or limited. That is yours to weigh.</li>
-      <li><b>A personal project.</b> A new LINE may break it, with no promise of a fix; reading pictures alone and the Android app are experimental.</li>
+      <li><b>Account risk:</b> controlling LINE with a program may violate its terms of service, and your account could be restricted. Please weigh the risk yourself.</li>
+      <li><b>Computers may have less:</b> some messages exist only on your phone. For the most complete backup, read from the phone.</li>
+      <li><b>Privacy:</b> your chats stay on your computer. aletsch does not upload them. <a href="https://github.com/frakw/aletsch/blob/main/docs/en/privacy.md">Privacy and security</a></li>
+      <li><b>One chat at a time:</b> aletsch backs up the chat that is open in LINE.</li>
+      <li><b>A personal project:</b> it may need an update after LINE changes. <a href="https://github.com/frakw/aletsch/blob/main/docs/en/accuracy.md">Accuracy and known limits</a></li>
     </ul>
   </section>
 
   <footer>
     <span>aletsch 阿萊奇備份器 · MIT</span>
-    <span><span lang="zh-Hant">與 LINE 及其公司無關。LINE 是其所有者的商標。</span><span lang="en">Not affiliated with LINE. LINE is a trademark of its owner.</span></span>
+    <span><span lang="zh-Hant">與 LINE 公司無關。</span><span lang="en">Not affiliated with LINE. LINE is a trademark of its owner.</span></span>
   </footer>
 </div>
 <script>

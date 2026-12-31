@@ -1,0 +1,69 @@
+# Accuracy and known limits
+
+[← Home](../../README.en.md) · [中文](../accuracy.md)
+
+## How aletsch reads a chat
+
+LINE provides the text, sender and time of each message on screen to screen readers. aletsch reads this same information, so the text contains no recognition errors.
+
+aletsch also runs text recognition on screenshots to check each message. The text in the backup always comes from LINE. Recognition only points out which messages are worth a second look.
+
+## Compared with LINE's own chat history
+
+We exported chats with LINE's own chat history feature on the phone and compared them with aletsch's backups, message by message:
+
+| Platform | Chat | LINE's history | Result |
+|---|---|---|---|
+| Android app | One very long chat | 15,890 lines | No messages missing; all senders, times and order correct; 16 texts differ, mostly unnamed LINE emoji |
+| Mac | Friend | 448 messages | All found, with correct senders and times |
+| Mac | Community, last 33 days | 1,373 messages | 1,278 found, 1 wrong sender (since fixed) |
+| Windows | Friend | 451 messages | LINE for Windows had only 328; all were read correctly |
+| Windows | Community, last month | 1,311 messages | 1,222 found, with correct senders and times |
+
+More than 90% of the difference in the two communities comes from photos sent together. LINE's history counts each photo; aletsch counts the group as one message.
+
+## Android app
+
+The test in the table was read in five parts. LINE on that phone had already loaded those messages before. When old messages were loaded for the first time, an earlier version missed or misread a few of them. The causes are fixed, and we are testing again.
+
+This is the result of one phone and one chat. For important chats, we suggest also keeping a copy made with LINE's own chat history feature.
+
+## LINE on a computer may be missing messages
+
+LINE on a computer does not always have every message. In the Windows friend chat above, 123 messages existed only on the phone, and nothing on screen showed that they were missing. That is why every backup made from a computer is marked "may be incomplete".
+
+## Speed
+
+| Method | Lines per minute (approx.) |
+|---|---|
+| Windows | 170 to 460 |
+| Android app (phone) | 400 to 700 |
+| Android with a computer, no screenshot check (emulator) | 134 |
+
+Windows gets slower as the chat gets longer. Speed on a Mac was not measured.
+
+## Known limits
+
+- Old messages that LINE has not loaded, and unsent or deleted messages, cannot be read.
+- For notes and albums, only the text on the card in the chat is saved.
+- Notices such as "someone joined" have no time on screen. The TXT file uses the time of the previous message; the JSON file leaves it out.
+- On Windows, line breaks inside a message become spaces.
+- LINE on a computer shows only the start of messages longer than about a thousand characters. The rest cannot be read, and the backup says so.
+- LINE for Mac does not say who made a call. The backup shows `[LINE 沒有說是誰]` ("LINE does not say who").
+- If many new messages arrive during a backup, some parts may not join up. The backup notes how many.
+- After a LINE update, aletsch may need an update too. This is a personal project, and updates are not guaranteed.
+
+## Tested on
+
+| Platform | Setup |
+|---|---|
+| Windows | Windows 10, LINE 26.6.0, dark theme, 100% display scale |
+| Mac | Apple silicon, macOS 27.2, LINE 26.7.0, dark theme |
+| Android phone | One Pixel, Android 17, LINE 26.20.0, dark theme |
+| Android emulator | Android 14, LINE 26.20.0 |
+
+LINE was mostly in Traditional Chinese, and in English on the emulator.
+
+On the emulator we also tried different font sizes, screen sizes, the dark theme, a tablet layout, and Chinese, Japanese and Thai. The default mode read the same chat content every time.
+
+Not yet tested: phones from other makers, real tablets, and the light theme or other display scales on Windows.

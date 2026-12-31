@@ -1,0 +1,31 @@
+# Changelog
+
+[中文](CHANGELOG.md)
+
+## 0.2.0
+
+### New
+
+- **Backups now say whether they are complete**: how far back they go and why reading stopped.
+- **Reading on Windows is about twice as fast.**
+- **Keep the chat screens** (`--keep-screens`) alongside the text, to look back at later.
+- **Android app** (experimental): back up without a computer, and read very long chats in parts. For now you need to build it yourself.
+- **Picture mode** (experimental): back up from screenshots alone, on all three platforms.
+- **Changing chat backgrounds and telling chat types apart** (experimental).
+
+### Fixed
+
+- Messages that were missing or written twice.
+- On Android, reading now stops and saves before LINE runs out of memory and crashes.
+- When the sender is unclear, the backup says that LINE did not say who, instead of guessing.
+- Long messages that LINE shows only in part are now marked.
+- A backup no longer ends when the recognition service briefly fails to respond.
+- More date and time formats in Thai and English are understood.
+
+### When upgrading
+
+The JSON format is now `aletsch-transcript/2`, and notices no longer have a `time` field. See [Backup file format](examples/README.en.md).
+
+## 0.1.0
+
+First release: back up the text of LINE chats on Windows, Mac and Android (with a computer).

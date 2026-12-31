@@ -128,31 +128,31 @@ impl Render for Backup {
         let stopping = self.job.as_ref().is_some_and(Job::stopping);
         let state = if stopping {
             self.words(
-                "正在結束，已讀到的會保留…",
-                "Ending; what was read is kept…",
+                "正在停止，已讀到的內容會存下來…",
+                "Stopping. What was read will be saved…",
             )
         } else if running {
             self.words(
                 "備份進行中，請先不要操作 LINE",
-                "Backing up. Please leave LINE alone",
+                "Backing up. Please do not use LINE until it finishes",
             )
         } else if self.settings.android.is_some() {
             self.words(
                 "在手機的 LINE 打開要備份的聊天，然後按「開始」",
-                "Open the chat to back up in LINE on the phone, then press Start",
+                "Open the chat in LINE on your phone, then press Start",
             )
         } else {
             self.words(
                 "在 LINE 打開要備份的聊天，然後按「開始」",
-                "Open the chat to back up in LINE, then press Start",
+                "Open the chat in LINE, then press Start",
             )
         };
         let progress = if running || !self.result.is_empty() {
             progress_line(self.status.progress, self.chinese)
         } else {
             self.words(
-                "只備份文字；照片、影片、檔案不備份",
-                "Text only: photos, videos and files are not backed up",
+                "只備份文字，不包含照片、影片和檔案",
+                "Text only. Photos, videos and files are not backed up",
             )
             .to_string()
         };
@@ -171,13 +171,13 @@ impl Render for Backup {
                 "{} {}",
                 if keeps { "☑" } else { "☐" },
                 self.words(
-                    "同時保留聊天畫面，之後可以對照原本的樣子",
-                    "Also keep the screens, to look at the original later",
+                    "同時保留聊天畫面，方便日後對照",
+                    "Also keep the screens, to look back at later",
                 )
             ))
             .child(div().text_xs().text_color(rgb(0x9aa0a8)).child(self.words(
-                "畫面是看得懂的聊天內容（沒有加密），存在文字檔旁邊；手機聊天每一百則約 6–7 MB，照片多的更大。不要了就刪除名稱結尾是 screens 的資料夾和同名的 .html",
-                "Screens are readable chat content (not encrypted), saved beside the text: 6–7 MB for a hundred messages of a phone, more with many photos. To be rid of them delete the folder ending in “screens” and the .html of the same name",
+                "圖片沒有加密，打開就看得到聊天內容。手機的聊天每一百則大約占 6 到 7 MB，照片多時會更大。",
+                "The images are not encrypted and show the chat in full. Expect 6 to 7 MB per hundred messages from a phone, more with many photos.",
             )));
         let keep = if running {
             keep.opacity(0.5)

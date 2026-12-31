@@ -56,31 +56,41 @@ public final class MainActivity extends Activity {
         about.setTextSize(15);
         about.setPadding(0, 24, 0, 24);
         about.setText(Words.of(
-                "把 LINE 畫面上開著的那一個聊天室讀成文字檔，全程在這支手機上完成，不需要電腦，也不連網路。\n\n"
-                        + "怎麼用：\n1. 按上面的第一個按鈕，在「無障礙」設定裡開啟 Aletsch。\n"
-                        + "2. 回到這裡按「開始」，再切到 LINE、打開要備份的聊天室。\n"
-                        + "3. 它會自己往上捲、往回讀，最多 " + ReadService.linesPerStart(this) + " 行就會自己停下（LINE 會把讀過的都留在記憶體，讀太多會當掉）。讀的時候請不要碰螢幕；離開 LINE 就會停下並存下已讀到的部分。\n"
-                        + "4. 沒有讀到開頭時，檔案和這裡都會寫明只讀到哪一天。很長的聊天要分段讀，見下面。\n\n"
-                        + "很長的聊天怎麼接著讀：把 LINE 完全關掉再打開（設定 → 應用程式 → LINE → 強制停止），回這裡按「我已經重開 LINE」；再到 LINE 打開同一個聊天室，按右上角的搜尋（放大鏡）、再按月曆，選檔案寫的「只往回讀到」的那一天，等畫面跳到那天後按左上角返回；回這裡按「從畫面上這裡繼續往回讀」，再切回 LINE。讀完會自動和先前的接成一份。\n\n"
-                        + "它只看畫面、只捲動訊息列表：不輸入、不傳送、不按 LINE 裡的任何東西。"
-                        + "讀到的內容只存在這支手機上這個 App 自己的資料夾。\n\n"
-                        + "實驗性：只有畫面樹模式，一次一個聊天室；照片、貼圖、檔案只記成 [照片] 這類標記。",
-                "Reads the one chat that is open in LINE into a text file, all on this phone: no computer, no network.\n\n"
-                        + "How:\n1. Press the first button above and switch Aletsch on under Accessibility.\n"
-                        + "2. Come back, press Start, then switch to LINE and open the chat to back up.\n"
-                        + "3. It scrolls up by itself and stops after " + ReadService.linesPerStart(this) + " lines at most (LINE keeps in memory what was read, and too much makes it crash). Do not touch the screen meanwhile; leaving LINE stops it and keeps what was read.\n"
-                        + "4. Where the beginning was not reached, the files and this page say which day it read back to. A very long chat is read in parts, see below.\n\n"
-                        + "To read on in a very long chat: close LINE completely and open it again (Settings → Apps → LINE → Force stop), come back and press \"I restarted LINE\"; open the same chat in LINE, press the search (magnifying glass) at the top right, then the calendar, choose the day the file says it read back to, and when the chat stands there press the arrow at the top left; come back, press \"Read on from here\" and switch to LINE again. The parts are joined into one by themselves.\n\n"
-                        + "It only looks at the screen and scrolls the list of messages: it types nothing, sends nothing and presses nothing in LINE. "
-                        + "What it reads stays in this app's own folder on this phone.\n\n"
-                        + "Experimental: tree mode only, one chat per run; photos, stickers and files are noted as marks like [照片]."));
+                "把 LINE 的聊天文字備份到這支手機，不需要電腦，也不連網路。\n\n"
+                        + "怎麼用\n1. 按「開啟無障礙設定」，啟用 Aletsch。\n"
+                        + "2. 回到這裡按「開始」。\n"
+                        + "3. 切換到 LINE，打開要備份的聊天。\n"
+                        + "4. 等它讀完，過程中不要碰螢幕。\n\n"
+                        + "想提早結束，離開 LINE 即可，已經讀到的內容會存下來。\n\n"
+                        + "很長的聊天\n一次最多讀 " + ReadService.linesPerStart(this) + " 行，避免 LINE 當掉。要接著備份：\n"
+                        + "1. 到「設定 → 應用程式 → LINE」按「強制停止」，再重新打開 LINE。\n"
+                        + "2. 回到這裡按「我已經重開 LINE」。\n"
+                        + "3. 在 LINE 打開同一個聊天，按右上角的搜尋，再按月曆，選擇備份檔寫的那一天，然後按左上角返回。\n"
+                        + "4. 回到這裡按「從畫面上這裡繼續往回讀」，再切回 LINE。\n"
+                        + "各段會自動接成一份。\n\n"
+                        + "Aletsch 只會捲動聊天，不打字、不傳送。備份檔只存在這支手機。\n\n"
+                        + "這是實驗版，只備份文字，照片、貼圖和檔案只會記下 [照片] 這類標記。",
+                "Back up the text of your LINE chats to this phone. No computer or network needed.\n\n"
+                        + "How to use it\n1. Tap Open Accessibility settings and turn Aletsch on.\n"
+                        + "2. Come back here and tap Start.\n"
+                        + "3. Switch to LINE and open the chat you want to back up.\n"
+                        + "4. Do not touch the screen until it finishes.\n\n"
+                        + "To stop early, leave LINE. Everything read so far is saved.\n\n"
+                        + "Very long chats\nAletsch reads at most " + ReadService.linesPerStart(this) + " lines at a time, so that LINE does not crash. To continue:\n"
+                        + "1. In Settings → Apps → LINE, tap Force stop, then open LINE again.\n"
+                        + "2. Come back here and tap I restarted LINE.\n"
+                        + "3. In LINE, open the same chat, tap search at the top right, then the calendar, pick the date noted in the backup, and tap the back arrow.\n"
+                        + "4. Come back here, tap Read on from here, then switch back to LINE.\n"
+                        + "The parts are joined automatically.\n\n"
+                        + "Aletsch only scrolls the chat. It never types or sends anything, and the backup stays on this phone.\n\n"
+                        + "This is an experimental version. It backs up text only; photos, stickers and files are noted with marks such as [照片] (photo)."));
         button(all, Words.of("開啟無障礙設定", "Open Accessibility settings"), new View.OnClickListener() {
             @Override
             public void onClick(View view) {
                 startActivity(new Intent("android.settings.ACCESSIBILITY_SETTINGS"));
             }
         });
-        start = button(all, Words.of("開始（然後切到 LINE 的聊天室）", "Start (then switch to the chat in LINE)"), new View.OnClickListener() {
+        start = button(all, Words.of("開始（按下後切換到 LINE）", "Start (then switch to LINE)"), new View.OnClickListener() {
             @Override
             public void onClick(View view) {
                 ReadService service = ReadService.running;
@@ -89,7 +99,7 @@ public final class MainActivity extends Activity {
                 }
             }
         });
-        here = button(all, Words.of("從畫面上這裡繼續往回讀（分段讀很長的聊天室）", "Read on from here (a very long chat, in parts)"), new View.OnClickListener() {
+        here = button(all, Words.of("從畫面上這裡繼續往回讀", "Read on from here"), new View.OnClickListener() {
             @Override
             public void onClick(View view) {
                 ReadService service = ReadService.running;
@@ -116,19 +126,19 @@ public final class MainActivity extends Activity {
                 }
             }
         });
-        rehearse = button(all, Words.of("試讀（不需要 LINE，讀一個編出來的聊天室）", "Rehearse (no LINE needed: reads a made-up chat)"), new View.OnClickListener() {
+        rehearse = button(all, Words.of("試讀（虛構的聊天，不需要 LINE）", "Rehearse (a made-up chat, no LINE needed)"), new View.OnClickListener() {
             @Override
             public void onClick(View view) {
                 startActivity(new Intent(MainActivity.this, RehearsalActivity.class));
             }
         });
-        saveText = button(all, Words.of("把文字檔另存到…", "Save the text file to…"), new View.OnClickListener() {
+        saveText = button(all, Words.of("另存文字檔…", "Save the text file to…"), new View.OnClickListener() {
             @Override
             public void onClick(View view) {
                 save(ReadService.savedText, "text/plain", SAVE_TEXT);
             }
         });
-        saveJson = button(all, Words.of("把 JSON 另存到…", "Save the JSON to…"), new View.OnClickListener() {
+        saveJson = button(all, Words.of("另存 JSON 檔…", "Save the JSON to…"), new View.OnClickListener() {
             @Override
             public void onClick(View view) {
                 save(ReadService.savedJson, "application/json", SAVE_JSON);
@@ -192,7 +202,7 @@ public final class MainActivity extends Activity {
             saveText.setEnabled(ReadService.savedText != null && !busy);
             saveJson.setEnabled(ReadService.savedJson != null && !busy);
             status.setText((on ? Words.of("無障礙服務：已開啟", "Accessibility service: on")
-                    : Words.of("無障礙服務：尚未開啟（請先按第一個按鈕）", "Accessibility service: off (press the first button)"))
+                    : Words.of("無障礙服務：尚未開啟（請先按「開啟無障礙設定」）", "Accessibility service: off (tap Open Accessibility settings)"))
                     + "\n\n" + ReadService.state);
             if (shown) {
                 main.postDelayed(this, 500);
