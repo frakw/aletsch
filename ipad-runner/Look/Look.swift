@@ -1,6 +1,6 @@
 // The first look at LINE on an iPad, from a Mac with Xcode: brings LINE to the front, tells the
 // shape of what it shows (never the words), takes one picture, and moves the open chat a little
-// one way and back. Nothing else: no tap, no key, no chat is opened. `check.sh` holds this file
+// one way and back with a finger that drags. Nothing else: no tap, no key, no chat is opened. `check.sh` holds this file
 // to that.
 
 import XCTest
@@ -54,19 +54,19 @@ final class Look: XCTestCase {
             told += "\nopen chat: list at \(Shape.place(list.frame))\n"
             let step = (list.frame.height / 4).rounded()
             var last = list.rows
-            for (name, distance) in [("up", 20), ("up", 40), ("up", 80), ("up", 80), ("up", 120), ("up", 160), ("down", -80), ("down", -80)] as [(String, CGFloat)] {
+            for (name, distance) in [("up", 100), ("up", 300), ("up", 500), ("up", 700), ("up", 700), ("down", -300), ("down", -700)] as [(String, CGFloat)] {
                 guard !covered, line.state == .runningForeground else { break }
                 let app = line.frame
-                line.coordinate(withNormalizedOffset: .zero)
-                    .withOffset(CGVector(dx: list.frame.midX - app.minX, dy: list.frame.midY - app.minY))
-                    .scroll(byDeltaX: 0, deltaY: distance)
-                Thread.sleep(forTimeInterval: 1)
+                let start = Date()
+                drag(in: line, list.frame, by: distance)
+                let spent = Int(Date().timeIntervalSince(start) * 1000)
+                Thread.sleep(forTimeInterval: 0.3)
                 guard let whole = try? line.snapshot(), let now = Shape.chatInView(whole) else {
                     told += "moved \(name) by \(Int(distance)): the chat was not found again\n"
                     break
                 }
                 let moved = Shape.moved(from: last, to: now.rows)
-                told += "moved \(name): asked \(Int(distance)), rows went down by "
+                told += "moved \(name) in \(spent) ms, looked after \(Int(Date().timeIntervalSince(start) * 1000)): asked \(Int(distance)), rows went down by "
                     + (moved.map { "\(Int($0.by)) (told by \($0.rows) rows)" } ?? "an unknown distance")
                     + "\n"
                 told += "  words standing once in both \(Shape.common(last, now.rows)), rows told \(now.rows.count), from \(Int(now.rows.map(\.frame.minY).min() ?? 0)) to \(Int(now.rows.map(\.frame.maxY).max() ?? 0))\n"
@@ -81,6 +81,20 @@ final class Look: XCTestCase {
         text.name = "shape"
         text.lifetime = .keepAlways
         add(text)
+    }
+
+    /// Moves the chat as a finger does: down and off at once, slowly, and held still at the end
+    /// so that the list does not glide on. The only touch there is, and never one in place.
+    private func drag(in line: XCUIApplication, _ list: CGRect, by distance: CGFloat) {
+        guard abs(distance) >= 50, abs(distance) < list.height - 100 else { return }
+        let app = line.frame
+        let from = distance > 0 ? list.minY + 60 : list.maxY - 60
+        let point = { (y: CGFloat) in
+            line.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: list.midX - app.minX, dy: y - app.minY))
+        }
+        point(from).press(forDuration: 0, thenDragTo: point(from + distance),
+                          withVelocity: XCUIGestureVelocity(1200), thenHoldForDuration: 0.2)
     }
 
     private func stop(_ why: String) {
