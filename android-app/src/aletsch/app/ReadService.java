@@ -278,7 +278,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         nodes = 0;
         title = null;
         int held = LINE.equals(target) ? held(this) : 0;
-        if (LINE.equals(target) && most > 0 && most - held < most / 10) {
+        if (LINE.equals(target) && full(most, held)) {
             phase = LINE_IS_FULL;
             say(Words.of("還沒有開始備份，請回到 Aletsch 看說明。", "The backup did not start. See Aletsch for what to do."));
             return;
@@ -413,6 +413,20 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         } catch (Exception none) {
             return 0;
         }
+    }
+
+    /** Whether too little may still be read before LINE is restarted. */
+    static boolean full(int most, int held) {
+        return most > 0 && most - held < most / 10;
+    }
+
+    /** Asked before the user is sent to LINE: whether it has to be restarted first. Then the app's screen says so. */
+    static boolean refuses(android.content.Context context) {
+        if (reading || !full(linesPerStart(context), held(context))) {
+            return false;
+        }
+        phase = LINE_IS_FULL;
+        return true;
     }
 
     private static void hold(android.content.Context context, int lines) {

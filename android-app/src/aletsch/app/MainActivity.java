@@ -131,7 +131,7 @@ public final class MainActivity extends Activity {
             ReadService service = ReadService.running;
             if (service == null) {
                 say(STARTING);
-            } else if (toLine()) {
+            } else if (!ReadService.refuses(MainActivity.this) && toLine()) {
                 service.start(ReadService.LINE, null);
             }
         }
