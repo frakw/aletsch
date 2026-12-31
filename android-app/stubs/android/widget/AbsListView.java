@@ -4,4 +4,5 @@ public abstract class AbsListView extends AdapterView<ListAdapter> {
         public LayoutParams(int w, int h) { super(w, h); }
     }
     public AbsListView(android.content.Context context) { super(context); }
+    public void setFastScrollEnabled(boolean enabled) { throw new RuntimeException("outline"); }
 }

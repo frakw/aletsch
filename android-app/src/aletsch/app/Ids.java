@@ -18,6 +18,8 @@ final class Ids {
     static final int CHAT_UI_ROW_TIMESTAMP = 0x7f010009;
     static final int CHAT_UI_ROW_SYSTEM_MSG_TEXT = 0x7f01000a;
     static final int CHAT_UI_ROW_IMAGE = 0x7f01000b;
+    /** `@drawable/logo` */
+    static final int LOGO = 0x7f030000;
 
     private Ids() {}
 }
