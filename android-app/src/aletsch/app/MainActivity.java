@@ -37,7 +37,9 @@ public final class MainActivity extends Activity {
     private static final int SAVE_JSON = 2;
     private static final int[] MINUTES = {0, 5, 10, 20, 30, 60};
 
-    private static final String STARTING = Words.of("無障礙服務正在啟動，請再按一次。", "The accessibility service is starting. Please tap again.");
+    private static String starting() {
+        return Words.of("無障礙服務正在啟動，請再按一次。", "The accessibility service is starting. Please tap again.");
+    }
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private Look look;
@@ -61,6 +63,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        Settings.language(this);
         look = new Look(this);
         dress(this, look);
         LinearLayout all = look.column();
@@ -130,7 +133,7 @@ public final class MainActivity extends Activity {
         public void onClick(View view) {
             ReadService service = ReadService.running;
             if (service == null) {
-                say(STARTING);
+                say(starting());
             } else if (!ReadService.refuses(MainActivity.this) && toLine()) {
                 service.start(ReadService.LINE, null);
             }
@@ -326,7 +329,7 @@ public final class MainActivity extends Activity {
                 public void onClick(View view) {
                     ReadService service = ReadService.running;
                     if (service == null) {
-                        say(STARTING);
+                        say(starting());
                     } else if (toLine()) {
                         service.startFromHere();
                     }
@@ -461,6 +464,20 @@ public final class MainActivity extends Activity {
                         Settings.awake(MainActivity.this, on);
                     }
                 });
+        // Each language by its own name, for whoever does not read the other.
+        LinearLayout tongues = look.row();
+        for (final boolean chinese : new boolean[] {true, false}) {
+            tongues.addView(look.button(chinese ? "中文" : "English", chinese == Words.chinese(), new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    if (chinese != Words.chinese()) {
+                        Settings.language(MainActivity.this, chinese);
+                        recreate();
+                    }
+                }
+            }), look.part(chinese ? 0 : 10));
+        }
+        put(card, tongues, 18);
     }
 
     private void rule(LinearLayout card) {

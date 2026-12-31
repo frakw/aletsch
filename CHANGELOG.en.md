@@ -6,7 +6,8 @@
 
 - **The same backup screen on Windows and Mac**: LINE's window is covered during a backup so you cannot click it by accident. The cover shows the progress and a Stop button.
 - **You can hide the cover and watch**: the backup keeps running. Turn off **Cover LINE while reading** or add `--watch` to start that way.
-- **Background backup on a Mac** (experimental, `--in-background`): other windows can cover LINE while you use the computer.
+- **On a Mac, backups now run in the background**: other windows can cover LINE while you use the computer. To keep the screens or check the text against screenshots, use the foreground (`--in-foreground`).
+- **Switch between Chinese and English** in the settings of the window and the Android app.
 - **Background backup for Android phones** (experimental, `--in-background`): LINE is read on an invisible screen while you use other apps. Needs Android 11 or later.
 - **The window has a new look** that matches the Android app and supports dark mode.
 - **The window can back up an Android phone** and lets you choose foreground or background.

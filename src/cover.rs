@@ -38,8 +38,13 @@ use windows::core::{PCWSTR, w};
 
 /// The words on the cover, in the language of this Windows, and the font they are in.
 fn words() -> (&'static helper::Words, PCWSTR) {
-    // SAFETY: a plain call without arguments.
-    match unsafe { GetUserDefaultUILanguage() } & 0x3ff {
+    let language = match crate::lang::chosen() {
+        Some("zh") => 0x04,
+        Some(_) => 0x09,
+        // SAFETY: a plain call without arguments.
+        None => (unsafe { GetUserDefaultUILanguage() }) & 0x3ff,
+    };
+    match language {
         0x04 => (helper::words("zh"), w!("Microsoft JhengHei UI")),
         0x11 => (helper::words("ja"), w!("Yu Gothic UI")),
         0x1e => (helper::words("th"), w!("Leelawadee UI")),

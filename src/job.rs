@@ -810,6 +810,9 @@ pub fn progress_line(progress: Progress, chinese: bool) -> String {
 
 /// Whether the user reads Chinese first.
 pub fn chinese() -> bool {
+    if let Some(language) = crate::lang::chosen() {
+        return language == "zh";
+    }
     #[cfg(target_os = "macos")]
     {
         crate::macpanel::reads_chinese()

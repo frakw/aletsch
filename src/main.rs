@@ -54,10 +54,15 @@ struct Cli {
     /// Keep LINE visible during the backup: show only a small bar instead of the cover
     #[arg(global = true, long, conflicts_with = "no_panel")]
     watch: bool,
-    /// Experimental: back up while you use other apps. On a Mac, LINE's window can stay behind
-    /// the others. With `--android`, LINE runs on an invisible screen (Android 11 or later)
+    /// Back up while you use other apps. On a Mac, LINE's window can stay behind the others;
+    /// this is what happens by itself there. Experimental with `--android`: LINE runs on an
+    /// invisible screen (Android 11 or later)
     #[arg(global = true, long)]
     in_background: bool,
+    /// On a Mac: bring LINE to the front during the backup, and check the text against
+    /// screenshots. Happens by itself where another option needs it, such as `--keep-screens`
+    #[arg(global = true, long, conflicts_with = "in_background")]
+    in_foreground: bool,
     /// Experimental, with `--source picture`: if the chat background is not a single color,
     /// change it in LINE first. Takes `auto` or a color number. The old background is not restored
     #[arg(global = true, long, value_name = "COLOUR", num_args = 0..=1, default_missing_value = "auto")]
@@ -219,8 +224,19 @@ fn settings(cli: &Cli) -> Result<Settings> {
         keep_screens: cli.keep_screens,
         no_panel: cli.no_panel,
         watch: cli.watch,
-        background: cli.in_background,
+        background: cli.in_background || (!cli.in_foreground && goes_behind(cli)),
     })
+}
+
+/// Whether LINE is read behind other windows though nobody asked for either: on a Mac, unless
+/// something else that was asked for needs LINE in front.
+fn goes_behind(cli: &Cli) -> bool {
+    let needs_front = cli.keep_screens
+        || cli.watch
+        || cli.chat_kind
+        || cli.no_official
+        || !matches!(cli.source.trim().to_lowercase().as_str(), "tree" | "");
+    cfg!(target_os = "macos") && cli.android.is_none() && !needs_front
 }
 
 /// See [`Command::Background`].

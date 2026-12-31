@@ -16,6 +16,7 @@ pub mod control;
 pub mod helper;
 pub mod job;
 pub mod keep;
+pub mod lang;
 pub mod line;
 pub mod ocr;
 pub mod plain;

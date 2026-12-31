@@ -16,6 +16,7 @@ public final class BackupActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        Settings.language(this);
         final Look look = new Look(this);
         MainActivity.dress(this, look);
         final Settings.Last last = Settings.last(this);

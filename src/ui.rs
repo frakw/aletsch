@@ -134,6 +134,12 @@ pub trait Screen {
         true
     }
 
+    /// Whether the rows of the list stand edge to edge, so that room between two of them is a
+    /// row that told nothing.
+    fn rows_touch(&self) -> bool {
+        false
+    }
+
     /// Whether the screen itself saw that another chat was opened.
     fn elsewhere(&self) -> bool {
         false

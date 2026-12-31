@@ -105,6 +105,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
     @Override
     protected void onServiceConnected() {
         running = this;
+        Settings.language(this);
     }
 
     @Override

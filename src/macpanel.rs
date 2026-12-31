@@ -432,7 +432,7 @@ impl Panel {
                 window,
                 view,
                 control,
-                words: helper::words(&language()),
+                words: helper::words(&crate::lang::chosen().map_or_else(language, str::to_string)),
                 line: None,
                 shown: None,
                 rect: Rect::default(),

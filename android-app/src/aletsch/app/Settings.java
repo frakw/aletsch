@@ -36,6 +36,16 @@ final class Settings {
         return all;
     }
 
+    /** Take up the language the user chose: before anything is said. */
+    static void language(Context context) {
+        Words.chosen = kept(context).getString("language", "");
+    }
+
+    static void language(Context context, boolean chinese) {
+        kept(context).edit().putString("language", chinese ? "zh" : "en").apply();
+        language(context);
+    }
+
     static LocalDate day(String text) {
         try {
             return LocalDate.parse(text);

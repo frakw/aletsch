@@ -207,6 +207,8 @@ fn role_of(native: &str) -> Role {
 
 /// How often a look at a list is taken again because the list moved meanwhile.
 const LOOKS_AT_REST: usize = 25;
+/// And how often because a row told nothing.
+const LOOKS_AT_SILENT: usize = 12;
 
 /// How far apart the points are at which a list is asked for its rows; less than a row is high.
 const ROW_PROBE_STEP: f64 = 12.0;
@@ -233,6 +235,8 @@ pub struct MacLine {
     reach: Reach,
     /// Set where LINE's window stays behind others: see [`behind`].
     behind: Option<behind::Behind>,
+    /// In how many looks a row told nothing however long it was waited for.
+    wordless: usize,
 }
 
 /// How far LINE's list goes for a turn of the wheel is LINE's matter (LINE 26 goes half as
@@ -306,12 +310,13 @@ fn window_number(pid: i32) -> Option<i64> {
     }
 }
 
-/// Room between two rows of a look that no row told of: LINE's rows stand edge to edge, so a
-/// row there did not answer.
-fn hole_between(rows: &[Node]) -> Option<f64> {
-    rows.windows(2)
-        .map(|two| two[1].frame.y - two[0].frame.bottom())
-        .find(|high| *high > 4.0)
+/// Whether every row of a look has words, and there is no room between two of them, where a
+/// row did not answer: LINE's rows stand edge to edge.
+fn tells_all(rows: &[Node]) -> bool {
+    rows.iter().all(|row| crate::line::row_text(row).is_some())
+        && rows
+            .windows(2)
+            .all(|two| two[1].frame.y - two[0].frame.bottom() <= 4.0)
 }
 
 /// The app that has the keyboard, unless it is the given process.
@@ -374,6 +379,7 @@ impl MacLine {
             ways: Vec::new(),
             reach: Reach::default(),
             behind: None,
+            wordless: 0,
         })
     }
 
@@ -518,22 +524,37 @@ impl MacLine {
         // The list glides on for a while after the wheel, and its rows are asked one after the
         // other: a look at a list that moves meanwhile can hold one row twice, at two heights,
         // or miss one. So a look counts only if every row still stands where it was found.
+        // And a row that LINE has just put there may have its place before it has its words:
+        // it gets some time, less where rows without words are usual (then they stay so).
+        let trace = std::env::var_os("ALETSCH_TRACE").is_some();
+        let patience = if self.wordless < 3 {
+            LOOKS_AT_SILENT
+        } else {
+            2
+        };
+        let mut silent = 0;
         let mut rows = self.rows_now(list);
         for _ in 0..LOOKS_AT_REST {
-            let stands = rows.iter().all(|row| self.stands(row));
-            let hole = hole_between(&rows);
-            if stands && hole.is_none() {
-                break;
-            }
-            if std::env::var_os("ALETSCH_TRACE").is_some() {
-                match hole {
-                    Some(high) if stands => {
-                        eprintln!("  {high:.0} between two rows say nothing: again");
-                    }
-                    _ => eprintln!("  the list moved while it was looked at: again"),
+            if !rows.iter().all(|row| self.stands(row)) {
+                if trace {
+                    eprintln!("  the list moved while it was looked at: again");
                 }
+                std::thread::sleep(std::time::Duration::from_millis(80));
+            } else if tells_all(&rows) {
+                break;
+            } else if silent == patience {
+                self.wordless += 1;
+                if trace {
+                    eprintln!("  a row goes on telling nothing");
+                }
+                break;
+            } else {
+                silent += 1;
+                if trace {
+                    eprintln!("  a row tells nothing yet: again");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
             }
-            std::thread::sleep(std::time::Duration::from_millis(80));
             rows = self.rows_now(list);
         }
         rows
@@ -734,6 +755,10 @@ impl Screen for MacLine {
 
     fn reading_chat(&mut self, title: &str) {
         self.reading_behind(title);
+    }
+
+    fn rows_touch(&self) -> bool {
+        true
     }
 
     fn elsewhere(&self) -> bool {

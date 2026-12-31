@@ -170,6 +170,7 @@ public final class RehearsalActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        Settings.language(this);
         look = new Look(this);
         MainActivity.dress(this, look);
         makeUp();

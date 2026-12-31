@@ -79,7 +79,7 @@ impl<'a> Window<'a> {
 }
 
 /// What a row of the message list says.
-fn row_text(row: &Node) -> Option<&str> {
+pub(crate) fn row_text(row: &Node) -> Option<&str> {
     row.walk()
         .into_iter()
         .find(|n| n.role == Role::Text && !n.text().is_empty())
@@ -494,9 +494,17 @@ struct Strip {
     newest: bool,
     /// The screens that are kept, by the places of the rows.
     shots: Shots,
+    /// Whether rows stand edge to edge ([`Screen::rows_touch`]).
+    touch: bool,
+    /// Where a row was that told nothing when it was looked at: its upper and lower edge in
+    /// the chat, and the stretch.
+    silent: Vec<(f64, f64, usize)>,
 }
 
 const SAME_PLACE: f64 = 3.0;
+
+/// Between rows that stand edge to edge: from here on it is room for a row.
+const LEAST_ROOM: f64 = 4.0;
 
 /// How far a row may be from where it should be when one near it went away, came in or
 /// changed its height. (On LINE for Android 136 were seen: a sign that went.)
@@ -771,6 +779,9 @@ impl Strip {
         for told in self.told.iter_mut().filter(|told| told.1 == here) {
             told.1 = other;
             told.2 += shift;
+        }
+        for silent in self.silent.iter_mut().filter(|silent| silent.2 == here) {
+            *silent = (silent.0 + shift, silent.1 + shift, other);
         }
         self.shots.laid(Some(here), other, shift);
         self.offset += shift;
@@ -1372,9 +1383,37 @@ impl Strip {
                 }
             }
         }
+        if self.touch {
+            for two in now.windows(2) {
+                let (above, below) = (two[0].top + two[0].height, two[1].top);
+                if below - above > LEAST_ROOM {
+                    self.silent
+                        .push((above + self.offset, below + self.offset, self.stretch));
+                }
+            }
+        }
         self.last_ids = ids;
         self.last = now;
         (moved, gained)
+    }
+
+    /// How many places there are where a row told nothing in any look that had it.
+    fn silent_places(&self) -> usize {
+        let mut open: Vec<(f64, f64, usize)> = Vec::new();
+        for &(top, bottom, stretch) in &self.silent {
+            let shares = |from: f64, to: f64| to.min(bottom) - from.max(top) > (bottom - top) / 2.0;
+            let told = self
+                .rows
+                .iter()
+                .any(|row| row.stretch == stretch && shares(row.at, row.at + row.height));
+            let known = open
+                .iter()
+                .any(|place| place.2 == stretch && shares(place.0, place.1));
+            if !told && !known {
+                open.push((top, bottom, stretch));
+            }
+        }
+        open.len()
     }
 
     /// The rows in the order of the chat. Messages that were only seen in parts are put
@@ -2514,7 +2553,10 @@ impl<'a> Reader<'a> {
         // Then back in time, a part of a screen at a time, until the app has nothing older.
         let full_step = (list.height * 0.5).round();
         let mut step = full_step;
-        let mut strip = Strip::default();
+        let mut strip = Strip {
+            touch: self.screen.rows_touch(),
+            ..Strip::default()
+        };
         let mut asked = 0.0;
         // How far the device says the list has moved since the last look that was taken in.
         let mut told = Some(0.0);
@@ -2798,7 +2840,12 @@ impl<'a> Reader<'a> {
             }
         }
 
-        let mut gaps = strip.gaps + self.screen.lost() + usize::from(ended == Ended::Words);
+        let silent = strip.silent_places();
+        if trace && silent > 0 {
+            eprintln!("{silent} rows told nothing whenever they were looked at");
+        }
+        let mut gaps =
+            strip.gaps + self.screen.lost() + usize::from(ended == Ended::Words) + silent;
         let read = strip.rows.len();
         let shots = std::mem::take(&mut strip.shots);
         let (mut entries, mut rooms, loose) = strip.oldest_first_placed();
@@ -4852,6 +4899,8 @@ mod tests {
         /// Once it is gone, the last of its rows are still told.
         lingers: bool,
         scrolls_elsewhere: std::rc::Rc<std::cell::Cell<usize>>,
+        /// A row that has no words yet, and up to which look.
+        wordless: (usize, usize),
     }
 
     /// The same chat asked beside its screen: whether it is in front, and LINE's memory.
@@ -4920,6 +4969,8 @@ mod tests {
                         width: 400.0,
                         height: 60.0,
                     };
+                    let silent = row == self.wordless.0 && self.looks < self.wordless.1;
+                    let text = if silent { "" } else { text.as_str() };
                     let words = made(Role::Text, "", text, frame, vec![]);
                     made(Role::Row, "", "", frame, vec![words])
                 })
@@ -4939,6 +4990,9 @@ mod tests {
             Ok(true)
         }
         fn waits_for_rest(&self) -> bool {
+            true
+        }
+        fn rows_touch(&self) -> bool {
             true
         }
         fn today(&self) -> NaiveDate {
@@ -4971,6 +5025,7 @@ mod tests {
             gone_at,
             lingers: false,
             scrolls_elsewhere: elsewhere.clone(),
+            wordless: (0, 0),
         };
         let front = std::rc::Rc::new(std::cell::Cell::new(gone_at == 0));
         let control = Arc::new(Control::default());
@@ -4986,6 +5041,50 @@ mod tests {
     }
 
     #[test]
+    fn a_row_that_never_told_its_words_is_told_as_a_gap() {
+        // Without words for good, or only the first time it is looked at.
+        for (until, gaps, lines) in [(usize::MAX, 1, 59), (0, 0, 60)] {
+            let mut screen = Fake {
+                at: 0.0,
+                rows: std::iter::once("2026年12月30日".to_string())
+                    .chain((0..60).map(|n| format!("Alice, 30 {n}, 上午 9:{n:02}")))
+                    .collect(),
+                looks: 0,
+                breaks_at: 0,
+                gone_at: 0,
+                lingers: false,
+                scrolls_elsewhere: std::rc::Rc::default(),
+                wordless: (31, until),
+            };
+            let control = Arc::new(Control::default());
+            let mut reader = Reader::new(&mut screen, "line-mac", Options::default(), control);
+            let transcript = reader.read_open_chat().unwrap();
+            assert_eq!((transcript.gaps, transcript.lines.len()), (gaps, lines));
+        }
+        // A row looked at twice, the first time without its words.
+        let row = |top: f64, text: &str| Seen {
+            text: text.to_string(),
+            top,
+            height: 60.0,
+            entry: Entry::Sentence(text.to_string()),
+        };
+        let mut strip = Strip {
+            touch: true,
+            ..Strip::default()
+        };
+        strip.add(vec![row(0.0, "a"), row(120.0, "c"), row(180.0, "d")], 0.0);
+        assert_eq!(strip.silent_places(), 1);
+        let whole = ["z", "a", "b", "c", "d"];
+        let rows = whole
+            .iter()
+            .zip(0..)
+            .map(|(text, n)| row(f64::from(n) * 60.0, text));
+        strip.add(rows.collect(), 60.0);
+        assert_eq!(strip.silent_places(), 0);
+        assert_eq!(strip.rows.len(), 5);
+    }
+
+    #[test]
     fn a_chat_that_left_and_is_still_told_is_not_taken_for_its_beginning() {
         let mut screen = Fake {
             at: 0.0,
@@ -4997,6 +5096,7 @@ mod tests {
             gone_at: 6,
             lingers: true,
             scrolls_elsewhere: std::rc::Rc::default(),
+            wordless: (0, 0),
         };
         let front = std::rc::Rc::new(std::cell::Cell::new(false));
         let mut reader = Reader::new(

@@ -95,7 +95,7 @@ impl MacLine {
     pub fn behind(mut self) -> Result<Self> {
         set_window_location().context(
             "This version of macOS does not let LINE be read in the background. Try again \
-             without --in-background",
+             with --in-foreground",
         )?;
         self.behind = Some(Behind::default());
         Ok(self)

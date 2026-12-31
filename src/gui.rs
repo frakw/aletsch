@@ -461,6 +461,10 @@ impl Render for Backup {
                 one
             } else {
                 one.on_click(cx.listener(move |this, _, _, cx| {
+                    if on_phone != this.settings.android.is_some() {
+                        // The usual way of each: behind other windows here, in front there.
+                        this.settings.background = !on_phone && cfg!(target_os = "macos");
+                    }
                     this.settings.android = on_phone.then(|| this.serial.clone());
                     cx.notify();
                 }))
@@ -472,7 +476,11 @@ impl Render for Backup {
                 ("front", self.words("前景", "Foreground"), false),
                 (
                     "back",
-                    self.words("背景（實驗性）", "Background (experimental)"),
+                    if phone {
+                        self.words("背景（實驗性）", "Background (experimental)")
+                    } else {
+                        self.words("背景", "Background")
+                    },
                     true,
                 ),
             ] {
@@ -564,6 +572,18 @@ impl Render for Backup {
                 cx.notify();
             }))
         };
+        // Each language by its own name, for whoever does not read the other.
+        let mut tongues = look.choices();
+        for (id, label, chinese) in [("zh", "中文", true), ("en", "English", false)] {
+            tongues = tongues.child(
+                look.choice(id, label, self.chinese == chinese, true)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.chinese = chinese;
+                        aletsch::lang::choose(chinese);
+                        cx.notify();
+                    })),
+            );
+        }
         let folder =
             std::path::absolute(&self.settings.out).unwrap_or_else(|_| self.settings.out.clone());
         let settings = look
@@ -577,7 +597,9 @@ impl Render for Backup {
             .children(ground)
             .children(watch)
             .child(div().h(px(1.0)).bg(rgb(look.line)))
-            .child(keep);
+            .child(keep)
+            .child(div().h(px(1.0)).bg(rgb(look.line)))
+            .child(tongues);
 
         div()
             .id("page")
@@ -607,6 +629,7 @@ impl Render for Backup {
 
 /// Open the window and stay until it is closed.
 pub fn run(settings: Settings) {
+    aletsch::lang::recall();
     let chinese = chinese();
     application().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(520.0), px(720.0)), cx);
