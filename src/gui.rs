@@ -113,6 +113,10 @@ fn hint(error: &str) -> Option<&'static str> {
             "more than one device",
             "接了不只一支手機，請只留下要備份的那一支。",
         ),
+        (
+            "needs Android 11",
+            "背景備份需要 Android 11 以上，請改用「前景」。",
+        ),
         ("second screen", "這支手機不能背景備份，請改用「前景」。"),
         ("LINE is not installed", "手機上沒有安裝 LINE。"),
         (
@@ -128,7 +132,11 @@ fn hint(error: &str) -> Option<&'static str> {
             "LINE 沒有開啟。請先打開 LINE 並登入，視窗不要縮小。",
         ),
         (
-            "LINE has no",
+            "LINE has no window",
+            "找不到 LINE 的視窗。請打開 LINE，視窗不要縮小。",
+        ),
+        (
+            "LINE has no open window",
             "找不到 LINE 的視窗。請打開 LINE，視窗不要縮小。",
         ),
         ("screen of this Mac", "Mac 的螢幕鎖住了，請解鎖後再試一次。"),
