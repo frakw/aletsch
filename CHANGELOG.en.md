@@ -9,6 +9,8 @@
 - **Background backup for Android phones** (experimental, `--second-screen`): LINE is read on an invisible screen while you use other apps. Needs Android 11 or later.
 - **The window has a new look** that matches the Android app and supports dark mode.
 - **The window can back up an Android phone** and lets you choose foreground or background.
+- **The Android app has a new look**: it tells you what to do next, can start from a day you choose, and covers LINE while reading (you can hide the cover).
+- Fixed: messages could be missing or doubled in chats that repeat the same short texts with expired photos in between.
 - Fixed: if the chat was left during a backup, the file could wrongly say that the beginning was reached.
 - `--no-panel` now works on Windows too.
 

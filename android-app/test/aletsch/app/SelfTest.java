@@ -713,7 +713,7 @@ public final class SelfTest {
         private final java.util.Set<Integer> falling = new java.util.HashSet<Integer>();
 
         /** Two people who answer each other with the same two texts day after day, photos between. */
-        FakeChat(long seed, int days) {
+        FakeChat(long seed, int days, boolean longOnes) {
             random = new Random(seed);
             tells = true;
             lively = false;
@@ -727,6 +727,10 @@ public final class SelfTest {
                     if (random.nextInt(2) == 0) {
                         say(day, minute, random.nextInt(4) == 0, null);
                     }
+                    if (longOnes && random.nextInt(4) == 0) {
+                        // Higher than what is left of the list beside a photo: often cut in two.
+                        say(day, minute, random.nextInt(2) == 0, LONG[random.nextInt(3)], 200 + random.nextInt(5) * 110);
+                    }
                     say(day, minute, false, "tell me when done");
                     minute += random.nextInt(3) == 0 ? 0 : random.nextInt(4);
                     say(day, minute, true, "done now");
@@ -736,7 +740,17 @@ public final class SelfTest {
             position = Math.max(0, total - HEIGHT);
         }
 
+        static final String[] LONG = {
+            "the first of the long ones, which takes several lines on a phone",
+            "another long one, which is said more than once in a year as well",
+            "and a third, so that two of them can stand near each other",
+        };
+
         private void say(LocalDate day, int minute, boolean own, String text) {
+            say(day, minute, own, text, 106);
+        }
+
+        private void say(LocalDate day, int minute, boolean own, String text, int height) {
             Transcript.Line line = new Transcript.Line();
             line.date = day;
             line.time = String.format("%02d:%02d", minute / 60, minute % 60);
@@ -753,7 +767,7 @@ public final class SelfTest {
             if (text == null && random.nextInt(3) > 0) {
                 expired.add(rows.size());
             }
-            add(text != null ? 106 : 278 + FALLS, node("", "FrameLayout", "", "[0,%d][1080,%d]",
+            add(text != null ? height : 278 + FALLS, node("", "FrameLayout", "", "[0,%d][1080,%d]",
                     node("chat_ui_row_swipeable_framelayout", "FrameLayout", "", "[0,%d][1080,%d]", head + body + stamp)));
         }
 
@@ -1031,7 +1045,7 @@ public final class SelfTest {
     }
 
     /** Chats of two texts said by turns, with expired photos, on screens of several heights. */
-    private static void alike() throws Exception {
+    private static void alike(boolean longOnes) throws Exception {
         double height = FakeChat.HEIGHT;
         int lines = 0;
         int lost = 0;
@@ -1045,7 +1059,7 @@ public final class SelfTest {
             for (double high : new double[] {1200.0, 1500.0, 1930.0, 2400.0}) {
                 FakeChat.HEIGHT = high;
                 for (int seed = 1; seed <= chats; seed++) {
-                    FakeChat chat = new FakeChat(5000 + seed, 90);
+                    FakeChat chat = new FakeChat(5000 + seed, 90, longOnes);
                     Transcript read = new Reader(chat, LocalDate.of(2026, 12, 27), 0).read();
                     List<String> left = new ArrayList<String>();
                     List<String> got = new ArrayList<String>();
@@ -1082,7 +1096,7 @@ public final class SelfTest {
         } finally {
             FakeChat.HEIGHT = height;
         }
-        System.out.println("chats of the same two texts, expired photos between: " + 4 * chats + ", lines " + lines + ", lost " + lost
+        System.out.println("chats of the same two texts, " + (longOnes ? "long ones and " : "") + "expired photos between: " + 4 * chats + ", lines " + lines + ", lost " + lost
                 + ", too many " + twice + ", gaps " + gaps + ", line for line " + same + ", read to the beginning " + begun + ", looks " + looks);
         check("the same two texts: nothing lost", lost, 0);
         check("the same two texts: nothing twice", twice, 0);
@@ -1142,7 +1156,8 @@ public final class SelfTest {
         phone();
         chats();
         strange();
-        alike();
+        alike(false);
+        alike(true);
         lively(0);
         lively(6);
         System.out.println("made-up chats not read line for line where the device does not tell: " + inexact);

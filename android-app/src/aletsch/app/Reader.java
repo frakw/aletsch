@@ -432,7 +432,8 @@ final class Reader {
                 if (barren >= 6 && still == 0) {
                     // Expired photos that fall together can throw the list back to where it was,
                     // each time the same way: steps of other lengths get over them.
-                    step = Math.round(fullStep * (1.0 - 0.12 * (barren % 5)));
+                    // (Longer ones too: a photo that falls together stays in view only then.)
+                    step = Math.round(fullStep * new double[] {1.0, 1.3, 0.76, 1.55, 0.52}[barren % 5]);
                 }
                 asked = step;
                 scroll(step);

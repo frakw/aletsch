@@ -816,7 +816,7 @@ impl Strip {
             // (After a way back every row in view is known already: one that is not found again
             // there is no reason to believe the told way, by which it would be written twice.)
             return if run.none {
-                (run.told || expected >= 0.0 && !self.hidden(now, expected)).then_some(expected)
+                (run.told || expected >= 0.0 && !self.hidden(now, expected)).then_some(run.shift)
             } else {
                 (!run.open).then_some(run.shift)
             };
@@ -2768,8 +2768,10 @@ impl<'a> Reader<'a> {
             if strip.sure && !strip.read && still == 0 {
                 // Expired photos that fall together can throw the list back to where it was,
                 // each time the same way: steps of other lengths get over them.
+                // (Longer ones too: a photo that falls together stays in view only then.)
                 if barren >= 6 {
-                    step = (full_step * (1.0 - 0.12 * f64::from(barren % 5))).round();
+                    let part = [1.0, 1.3, 0.76, 1.55, 0.52][barren % 5];
+                    step = (full_step * part).round();
                 }
                 if barren >= 40 {
                     strip.gaps += 1;

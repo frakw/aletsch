@@ -893,8 +893,10 @@ final class Strip {
         boolean open;
         /** The looks share no whole row, as is to be expected of so long a way. */
         boolean none;
-        /** And a row cut off in one of them stands just where it was told. */
+        /** And a row cut off in one of them stands just where it was told, or shows how far it went. */
         boolean told;
+        /** How far that is, where no whole row is shared. */
+        double went;
     }
 
     /** Whether two whole rows can be the same: a mark such as [照片] may become another when the picture comes. */
@@ -914,8 +916,11 @@ final class Strip {
             return null;
         }
         Run run = runOfLast(now, expected);
+        if (run == null) {
+            run = byPart(now, expected);
+        }
         if (run == null || run.open || run.none && !run.told) {
-            Run known = runOfKnown(now);
+            Run known = runOfKnown(now, expected);
             return known != null && (run == null || !known.open) ? known : run;
         }
         return run;
@@ -929,7 +934,7 @@ final class Strip {
      * that fall together carry it further than was asked. Only a run that can stand nowhere
      * else counts here.
      */
-    private Run runOfKnown(List<Seen> now) {
+    private Run runOfKnown(List<Seen> now, double expected) {
         double from = Double.POSITIVE_INFINITY;
         double to = Double.NEGATIVE_INFINITY;
         for (Seen row : last) {
@@ -965,6 +970,15 @@ final class Strip {
         }
         // (Two rows of two minutes may read the same on another day.)
         best.open = !dated(best) || best.says < 6 || next * 2.0 >= best.says;
+        // The same few words at the same minutes of another day: that the list was thrown back
+        // by screens is believed only where a day is seen.
+        Seen low = last.get(last.size() - 1);
+        boolean thrown = Math.abs(expected - shift(best)) > 2.0 * (low.top + low.height - last.get(0).top);
+        boolean day = false;
+        for (Seen[] pair : best.pairs) {
+            day |= dayRow(pair[0]);
+        }
+        best.open |= thrown && !day;
         return best;
     }
 
@@ -1072,6 +1086,92 @@ final class Strip {
         return false;
     }
 
+    private static int sender(Seen row) {
+        return row.whole() ? row.item.sender : row.piece.sender;
+    }
+
+    private static java.time.LocalTime time(Seen row) {
+        return row.whole() ? row.item.time : row.piece.time;
+    }
+
+    /**
+     * Whether this look can be `by` rows ahead of the last one. Each look shows one unbroken run
+     * of the chat: every row both of them show then has to be the same, whole or in part.
+     */
+    private boolean inOrder(List<Seen> now, int by) {
+        for (int i = Math.max(0, -by); i < last.size() && i + by < now.size(); i++) {
+            Seen old = last.get(i);
+            Seen fresh = now.get(i + by);
+            String a = words(old);
+            String b = words(fresh);
+            if (a == null || b == null) {
+                if (!old.whole() || !fresh.whole() || !old.text.equals(fresh.text)) {
+                    return false;
+                }
+                continue;
+            }
+            // (The mark of a picture may become another when the picture comes.)
+            boolean said = a.equals(b) || a.startsWith("[") && b.startsWith("[");
+            boolean sent = sender(old) == sender(fresh) || sender(old) == Item.UNNAMED || sender(fresh) == Item.UNNAMED;
+            boolean at = time(old) == null || time(fresh) == null || time(old).equals(time(fresh));
+            if (!said || !sent || !at) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * How far a message went that is cut off in one of the looks, where it is all they share and
+     * went less far than told: something between fell together. It is believed if it was off by
+     * just what fell together before, or says a lot, and if no other one could be it.
+     */
+    private Run byPart(List<Seen> now, double expected) {
+        if (expected <= 0.0 || asTold(now, expected) != null) {
+            return null;
+        }
+        List<Double> fell = new ArrayList<Double>();
+        List<Double> far = new ArrayList<Double>();
+        boolean asTold = false;
+        for (Seen old : last) {
+            for (Seen fresh : now) {
+                String words = words(old);
+                if (words == null || words.startsWith("[") || !words.equals(words(fresh))) {
+                    continue;
+                }
+                boolean two = sender(old) != sender(fresh) && sender(old) != Item.UNNAMED && sender(fresh) != Item.UNNAMED;
+                if (!two && !old.whole() && !old.upper && !fresh.whole() && fresh.upper) {
+                    // The two ends of one message, as high as it has to be if it went as told.
+                    double high = old.top + old.height + expected - fresh.top;
+                    asTold |= high > Math.max(old.height, fresh.height) - SAME_PLACE;
+                }
+                if (two || old.whole() && fresh.whole() || unlike(old, fresh)) {
+                    continue;
+                }
+                Double way = way(old, fresh);
+                if (way == null || way >= expected + SAME_PLACE || !inOrder(now, now.indexOf(fresh) - last.indexOf(old))) {
+                    continue;
+                }
+                // (Two photos may have fallen at once.)
+                if (fallen(expected - way) || fallen((expected - way) / 2.0)) {
+                    fell.add(way);
+                }
+                // (Short ones are said again and again: they say nothing against it.)
+                if (words.codePointCount(0, words.length()) >= 40) {
+                    far.add(way);
+                }
+            }
+        }
+        if (fell.size() != 1 && (asTold || far.size() != 1)) {
+            return null;
+        }
+        Run run = new Run();
+        run.none = true;
+        run.told = true;
+        run.went = fell.size() == 1 ? fell.get(0) : far.get(0);
+        return run;
+    }
+
     private Run runOfLast(List<Seen> now, double expected) {
         List<Seen> old = new ArrayList<Seen>();
         List<Seen> fresh = new ArrayList<Seen>();
@@ -1129,9 +1229,15 @@ final class Strip {
         }
         // (One mark or notice that reads like another says nothing against the told way.)
         if (best == null || best.off >= 200.0 && far && (best.says < 2 || told != null)) {
+            // A long message of which only a part is left in view shows how far it went itself.
+            Run part = told == null ? byPart(now, expected) : null;
+            if (part != null) {
+                return part;
+            }
             Run none = new Run();
             none.none = far;
             none.told = told != null;
+            none.went = expected;
             return far ? none : null;
         }
         // Where photos were seen to fall together, the told way is off by all that fell or by
@@ -1281,7 +1387,7 @@ final class Strip {
         }
         Run run = run(now, expected);
         if (run != null && run.none) {
-            return !run.told && (expected < 0.0 || hidden(now, expected)) ? null : Double.valueOf(expected);
+            return !run.told && (expected < 0.0 || hidden(now, expected)) ? null : Double.valueOf(run.went);
         }
         if (run != null) {
             return run.open ? null : Double.valueOf(shift(run));
@@ -1316,11 +1422,11 @@ final class Strip {
     Double add(List<Seen> now, double expected) {
         Run run = begun ? run(now, expected) : null;
         if (run != null && run.none && (run.told || expected >= 0.0 && !hidden(now, expected))) {
-            offset -= expected;
+            offset -= run.went;
             gained = 0;
             put(now);
             last = now;
-            return expected;
+            return run.went;
         }
         if (run != null && !run.none) {
             // Where nothing told which run it is even after going back, the best one is taken,

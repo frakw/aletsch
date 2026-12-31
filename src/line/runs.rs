@@ -6,7 +6,9 @@
 //! out high and falls together a moment later, which Android does not tell as scrolling), and
 //! where two people send each other the same few words day after day.
 
-use super::{Entry, Item, Placed, SAME_PLACE, SHIFT, Seen, Strip, is_day, parse, unlike, way};
+use super::{
+    Entry, Item, Placed, SAME_PLACE, SHIFT, Seen, Sender, Strip, is_day, parse, unlike, way,
+};
 use chrono::NaiveTime;
 use std::collections::HashMap;
 
@@ -38,6 +40,14 @@ pub(super) struct Run {
     pub(super) none: bool,
     /// And a row cut off in one of them stands just where it was told.
     pub(super) told: bool,
+}
+
+fn sender(row: &Seen) -> Sender {
+    match &row.entry {
+        Entry::Item(Item::Message { sender, .. }) => sender.clone(),
+        Entry::Piece { piece, .. } => piece.sender.clone(),
+        _ => Sender::Unnamed,
+    }
 }
 
 fn mark(entry: &Entry) -> bool {
@@ -129,19 +139,21 @@ impl Strip {
         }
         let (from, to) = self.last_places()?;
         let known = self.whole_rows(from - NEAR, to + NEAR);
-        let run = self.run_of_last(now, expected, &known);
+        let run = self
+            .run_of_last(now, expected, &known)
+            .or_else(|| self.by_part(now, expected));
         let certain = |run: &Run| !run.open && (!run.none || run.told);
         if run.as_ref().is_some_and(certain) {
             return run;
         }
         // After steps back the list may stand beyond the last look, at rows of earlier ones.
-        match self.run_of_known(now, &known) {
+        match self.run_of_known(now, expected, &known) {
             Some(other) if run.is_none() || !other.open => Some(other),
             _ => run,
         }
     }
 
-    fn run_of_known(&self, now: &[Seen], known: &[&Placed]) -> Option<Run> {
+    fn run_of_known(&self, now: &[Seen], expected: f64, known: &[&Placed]) -> Option<Run> {
         // (A photo higher than the list may be known by its two ends only: they are left out.)
         let old: Vec<&&Placed> = known.iter().filter(|row| !mark(&row.entry)).collect();
         let fresh: Vec<usize> = (0..now.len())
@@ -180,6 +192,11 @@ impl Strip {
         // (Two rows of two minutes may read the same on another day.)
         best.open = !best.dated() || best.says < 6.0 || next * 2.0 >= best.says;
         best.shift = self.shift(&best, now)?;
+        // The same few words at the same minutes of another day: that the list was thrown back
+        // by screens is believed only where a day is seen.
+        let span = self.last.first().zip(self.last.last())?;
+        let span = span.1.top + span.1.height - span.0.top;
+        best.open |= !best.day && (expected - best.shift).abs() > 2.0 * span;
         Some(best)
     }
 
@@ -256,6 +273,12 @@ impl Strip {
             !(far && runs[*at].off >= SHIFT && (runs[*at].says < 2.0 || told.is_some()))
         });
         let Some(at) = best else {
+            // A long message of which only a part is left in view shows how far it went itself.
+            if told.is_none()
+                && let Some(part) = self.by_part(now, expected)
+            {
+                return Some(part);
+            }
             return far.then(|| Run {
                 none: true,
                 told: told.is_some(),
@@ -312,6 +335,84 @@ impl Strip {
             }
         }
         None
+    }
+
+    /// Whether this look can be `by` rows ahead of the last one. Each look shows one unbroken
+    /// run of the chat: every row both of them show then has to be the same, whole or in part.
+    fn in_order(&self, now: &[Seen], by: isize) -> bool {
+        let time = |row: &Seen| match &row.entry {
+            Entry::Item(Item::Message { time, .. }) => Some(*time),
+            Entry::Piece { piece, .. } => piece.time,
+            _ => None,
+        };
+        self.last.iter().enumerate().all(|(i, old)| {
+            let at = usize::try_from(i as isize + by).ok();
+            let Some(new) = at.and_then(|at| now.get(at)) else {
+                return true;
+            };
+            let (Some(a), Some(b)) = (old.words(), new.words()) else {
+                return old.entry == new.entry;
+            };
+            // (The mark of a picture may become another when the picture comes.)
+            let said = a == b || a.starts_with('[') && b.starts_with('[');
+            let (from, to) = (sender(old), sender(new));
+            let sent = from == to || from == Sender::Unnamed || to == Sender::Unnamed;
+            said && sent && time(old).zip(time(new)).is_none_or(|(a, b)| a == b)
+        })
+    }
+
+    /// How far a message went that is cut off in one of the looks, where it is all they share
+    /// and went less far than told: something between fell together. It is believed if it was
+    /// off by just what fell together before, or says a lot, and if no other one could be it.
+    fn by_part(&self, now: &[Seen], expected: f64) -> Option<Run> {
+        if self.as_told(now, expected).is_some() {
+            return None;
+        }
+        // How far each could have gone, and how much it says.
+        let mut ways: Vec<(f64, usize)> = Vec::new();
+        let mut as_told = false;
+        for (i, old) in self.last.iter().enumerate() {
+            for (j, new) in now.iter().enumerate() {
+                let same = old.words().filter(|words| new.words() == Some(words));
+                let Some(words) = same.filter(|words| !words.starts_with('[')) else {
+                    continue;
+                };
+                let (a, b) = (sender(old), sender(new));
+                let two = a != b && a != Sender::Unnamed && b != Sender::Unnamed;
+                if let (Entry::Piece { upper: false, .. }, Entry::Piece { upper: true, .. }) =
+                    (&old.entry, &new.entry)
+                    && !two
+                {
+                    // The two ends of one message, as high as it has to be if it went as told.
+                    let high = old.top + old.height + expected - new.top;
+                    as_told |= high > old.height.max(new.height) - SAME_PLACE;
+                }
+                if two || old.whole() && new.whole() || unlike(&old.entry, &new.entry) {
+                    continue;
+                }
+                let within = |way: &f64| expected > 0.0 && *way < expected + SAME_PLACE;
+                if let Some(way) = way(old, new).filter(within)
+                    && self.in_order(now, j as isize - i as isize)
+                {
+                    ways.push((way, words.chars().count()));
+                }
+            }
+        }
+        let only = |ways: Vec<f64>| (ways.len() == 1).then(|| ways[0]);
+        let fell = ways.iter().map(|(way, _)| *way);
+        // (Two photos may have fallen at once.)
+        let fits = |by: f64| self.fallen(by) || self.fallen(by / 2.0);
+        let shift = only(fell.filter(|way| fits(expected - way)).collect()).or_else(|| {
+            // (Short ones are said again and again: they say nothing against it.)
+            let long = ways.iter().filter(|(_, long)| *long >= 40);
+            only(long.map(|(way, _)| *way).collect()).filter(|_| !as_told)
+        })?;
+        Some(Run {
+            none: true,
+            told: true,
+            shift,
+            ..Run::default()
+        })
     }
 
     /// Lays the known rows as this look shows them. A row that changed its height moves what
@@ -499,13 +600,25 @@ mod tests {
     }
 
     const FALLS: f64 = 451.0;
+    const LONG: [&str; 3] = [
+        "the first of the long ones, which takes several lines on a phone",
+        "another long one, which is said more than once in a year as well",
+        "and a third, so that two of them can stand near each other",
+    ];
 
     /// The chats read on each height of the list.
     const CHATS: u64 = 3;
     const HEIGHTS: [f64; 4] = [1200.0, 1500.0, 1930.0, 2400.0];
 
     impl Alike {
-        fn new(seed: u64, days: usize, height: f64, tells: bool, expires: bool) -> Self {
+        fn new(
+            seed: u64,
+            days: usize,
+            height: f64,
+            tells: bool,
+            expires: bool,
+            long: bool,
+        ) -> Self {
             let mut chat = Alike {
                 rows: Vec::new(),
                 fallen: Vec::new(),
@@ -536,6 +649,14 @@ mod tests {
                         let expired = expires && chat.any(3) > 0;
                         let photo = Kind::Said(own, None, minute);
                         chat.rows.push((photo, 278.0 + FALLS, expired));
+                    }
+                    if long && chat.any(4) == 0 {
+                        // Higher than what is left of the list beside a photo: often cut in two.
+                        let text = LONG[chat.any(3) as usize];
+                        let height = 200.0 + f64::from(chat.any(5)) * 110.0;
+                        let own = chat.any(2) == 0;
+                        chat.rows
+                            .push((Kind::Said(own, Some(text), minute), height, false));
                     }
                     let asks = Kind::Said(false, Some("tell me when done"), minute);
                     chat.rows.push((asks, 106.0, false));
@@ -788,13 +909,13 @@ mod tests {
 
     /// How many lines such chats have, how many are lost and how many too many, how many gaps
     /// are told, and how many chats came out line for line.
-    fn read(chats: u64, heights: &[f64], tells: bool, expires: bool) -> [usize; 5] {
+    fn read(chats: u64, heights: &[f64], tells: bool, expires: bool, long: bool) -> [usize; 5] {
         let work: Vec<(u64, f64)> = heights
             .iter()
             .flat_map(|height| (1..=chats).map(move |seed| (seed, *height)))
             .collect();
         let one = |&(seed, height): &(u64, f64)| {
-            let mut screen = Alike::new(seed, 60, height, tells, expires);
+            let mut screen = Alike::new(seed, 60, height, tells, expires, long);
             let truth = screen.truth();
             let mut reader = Reader::new(
                 &mut screen,
@@ -850,7 +971,15 @@ mod tests {
 
     #[test]
     fn chats_of_the_same_two_texts_with_expired_photos_are_read_line_for_line() {
-        let found = read(CHATS, &HEIGHTS, true, true);
+        let found = read(CHATS, &HEIGHTS, true, true, false);
+        println!("lines, lost, too many, gaps, whole: {found:?}");
+        assert_eq!((found[1], found[2]), (0, 0));
+        assert_eq!(found[4], CHATS as usize * HEIGHTS.len());
+    }
+
+    #[test]
+    fn long_texts_cut_in_two_beside_photos_that_fall_are_read_once() {
+        let found = read(CHATS, &HEIGHTS, true, true, true);
         println!("lines, lost, too many, gaps, whole: {found:?}");
         assert_eq!((found[1], found[2]), (0, 0));
         assert_eq!(found[4], CHATS as usize * HEIGHTS.len());
@@ -860,7 +989,7 @@ mod tests {
     /// chats like these: they are read to their beginning, and all but a few lines are right.
     #[test]
     fn chats_of_the_same_two_texts_are_read_where_only_the_rows_tell_the_way() {
-        let found = read(CHATS, &HEIGHTS, false, false);
+        let found = read(CHATS, &HEIGHTS, false, false, false);
         println!("lines, lost, too many, gaps, whole: {found:?}");
         assert!((found[1] + found[2]) * 100 < found[0], "{found:?}");
     }
@@ -869,7 +998,7 @@ mod tests {
     #[test]
     fn lists_of_the_same_two_texts_are_laid_over_each_other_by_their_order() {
         for seed in 1..=40 {
-            let chat = Alike::new(seed, 60, 1500.0, true, false);
+            let chat = Alike::new(seed, 60, 1500.0, true, false, false);
             let all: Vec<String> = (0..chat.rows.len())
                 .map(|at| match &chat.rows[at].0 {
                     Kind::Day(day) => day.to_string(),
