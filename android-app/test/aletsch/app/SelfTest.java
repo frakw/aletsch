@@ -355,6 +355,39 @@ public final class SelfTest {
                 + ", nothing older is here (as many lines were read as are safe at one time).");
         check("and the JSON", some.json().contains("\"ended\": \"lines\",\n  \"read_back_to\": \"" + some.lines.get(0).date + "\""), true);
         check("lines a phone can bear", Reader.linesFor(512) + " " + Reader.linesFor(256) + " " + Reader.linesFor(0) + " " + Reader.linesFor(128), "3600 1400 3000 300");
+        // Only from a day on: that day as a whole and nothing older, as `--since` of the command line.
+        LocalDate asked = whole.truth.get(whole.truth.size() / 2).date;
+        reader = new Reader(new FakeChat(7, 200, true, false), LocalDate.of(2026, 12, 27), 0);
+        reader.since = asked;
+        Transcript recent = reader.read();
+        List<String> wanted = new ArrayList<String>();
+        for (Transcript.Line line : whole.truth) {
+            if (!line.date.isBefore(asked)) {
+                wanted.add(key(line));
+            }
+        }
+        List<String> given = new ArrayList<String>();
+        for (Transcript.Line line : recent.lines) {
+            given.add(key(line));
+        }
+        check("since a day", given.equals(wanted) + " " + recent.ended + " " + recent.gaps + " " + recent.reachedStart, "true SINCE 0 false");
+        check("since a day says so", recent.export("我").split("\n", 3)[1], "不完整：只往回讀到 " + asked
+                + "，更早的訊息不在這裡（只要求讀到這一天）。Incomplete: read back to " + asked + ", nothing older is here (that day was asked for).");
+        check("since a day read back", Transcript.fromJson(recent.json()).ended + " " + recent.json().contains("\"ended\": \"since\""), "SINCE true");
+        check("since a day, joined to the whole", Transcript.kept(recent, all).lines.size() + " " + Transcript.kept(recent, all).ended, truth.size() + " BEGINNING");
+        reader = new Reader(new FakeChat(7, 200, true, false), LocalDate.of(2026, 12, 27), 0);
+        reader.since = whole.truth.get(0).date;
+        Transcript first = reader.read();
+        check("since the first day", first.lines.size() + " " + first.ended, truth.size() + " BEGINNING");
+        reader = new Reader(new FakeChat(7, 200, true, false), LocalDate.of(2026, 12, 27), 0);
+        reader.since = LocalDate.of(2027, 1, 1);
+        Transcript none = reader.read();
+        check("since a day to come", none.lines.size() + " " + none.ended + " " + none.note().startsWith("不完整：沒有讀到訊息（只要求讀到這一天）"), "0 SINCE true");
+        // The time allowed: what was read by then, and why there is no more.
+        reader = new Reader(new FakeChat(7, 200, true, false), LocalDate.of(2026, 12, 27), 1);
+        reader.stepPart = 0.1;
+        Transcript timed = reader.read();
+        check("the time allowed", timed.ended + " " + timed.note().contains("設定的時間到了") + " " + (timed.lines.size() < truth.size()), "TIME true true");
         // Read on from where the chat stands: nothing newer, everything older, and it says so.
         reader = new Reader(new FakeChat(7, 200, true, false), LocalDate.of(2026, 12, 27), 0);
         reader.fromHere = true;
