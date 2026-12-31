@@ -53,8 +53,8 @@ final class Look: XCTestCase {
         if let list = Shape.chatInView(before) {
             told += "\nopen chat: list at \(Shape.place(list.frame))\n"
             let step = (list.frame.height / 4).rounded()
-            var last: XCUIElementSnapshot = list
-            for (name, distance) in [("one way", step), ("the other way", -step)] {
+            var last = list.rows
+            for (name, distance) in [("up", 20), ("up", 40), ("up", 80), ("up", 80), ("up", 120), ("up", 160), ("down", -80), ("down", -80)] as [(String, CGFloat)] {
                 guard !covered, line.state == .runningForeground else { break }
                 let app = line.frame
                 line.coordinate(withNormalizedOffset: .zero)
@@ -65,14 +65,15 @@ final class Look: XCTestCase {
                     told += "moved \(name) by \(Int(distance)): the chat was not found again\n"
                     break
                 }
-                let moved = Shape.moved(from: last, to: now)
+                let moved = Shape.moved(from: last, to: now.rows)
                 told += "moved \(name): asked \(Int(distance)), rows went down by "
                     + (moved.map { "\(Int($0.by)) (told by \($0.rows) rows)" } ?? "an unknown distance")
                     + "\n"
-                last = now
+                told += "  words standing once in both \(Shape.common(last, now.rows)), rows told \(now.rows.count), from \(Int(now.rows.map(\.frame.minY).min() ?? 0)) to \(Int(now.rows.map(\.frame.maxY).max() ?? 0))\n"
+                last = now.rows
             }
         } else {
-            told += "\nno open chat seen (a list with a field to write in under it): nothing was moved\n"
+            told += "\nno open chat seen: nothing was moved\n"
         }
         if covered { told += "something came over LINE: the run stopped there\n" }
 
@@ -134,33 +135,38 @@ enum Shape {
         return "\(Int(frame.minX)),\(Int(frame.minY)) \(Int(frame.width))x\(Int(frame.height))"
     }
 
-    /// The list of the open chat: the largest list with a field to write in right under it, in
-    /// the same column. The list of chats beside it has a search field over it, not under it.
-    static func chatInView(_ root: XCUIElementSnapshot) -> XCUIElementSnapshot? {
-        let all = flat(root)
-        let fields = all.filter { [.textView, .textField].contains($0.elementType) }.map(\.frame)
-        return all.filter { node in
-            let list = node.frame
-            return lists.contains(node.elementType) && list.width > 200 && list.height > 200
-                && fields.contains { field in
-                    field.midX > list.minX && field.midX < list.maxX
-                        && field.midY > list.midY && field.width > list.width * 0.3
-                        && field.height < list.height * 0.5
-                }
+    /// The rows of the open chat and the part of the screen they stand in: the cells of a
+    /// collection, right of the list of chats where that is there (its rows stand in a table).
+    static func chatInView(_ root: XCUIElementSnapshot) -> (rows: [XCUIElementSnapshot], frame: CGRect)? {
+        var best: [XCUIElementSnapshot] = []
+        for list in flat(root) where list.elementType == .collectionView {
+            let cells = flat(list).filter { $0.elementType == .cell && $0.frame.width > 250 }
+            if cells.count > best.count { best = cells }
         }
-        .max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
+        guard let first = best.first else { return nil }
+        let column = CGRect(x: first.frame.minX, y: root.frame.minY + 90,
+                            width: first.frame.width, height: root.frame.height - 170)
+        return (best, column)
     }
 
     /// How far down the rows went between two looks, by the texts that stand once in both.
-    static func moved(from: XCUIElementSnapshot, to: XCUIElementSnapshot) -> (by: CGFloat, rows: Int)? {
+    static func moved(from: [XCUIElementSnapshot], to: [XCUIElementSnapshot]) -> (by: CGFloat, rows: Int)? {
         let (old, new) = (once(from), once(to))
         let steps = old.compactMap { text, y in new[text].map { $0 - y } }.sorted()
         return steps.isEmpty ? nil : (steps[steps.count / 2], steps.count)
     }
 
-    private static func once(_ list: XCUIElementSnapshot) -> [String: CGFloat] {
+    static func common(_ a: [XCUIElementSnapshot], _ b: [XCUIElementSnapshot]) -> Int {
+        let (old, new) = (once(a), once(b))
+        return old.keys.filter { new[$0] != nil }.count
+    }
+
+    private static func once(_ rows: [XCUIElementSnapshot]) -> [String: CGFloat] {
         var seen: [String: [CGFloat]] = [:]
-        for node in flat(list) where !node.label.isEmpty { seen[node.label, default: []].append(node.frame.minY) }
+        for row in rows {
+            let words = flat(row).map(\.label).filter { !$0.isEmpty }.joined(separator: "|")
+            if !words.isEmpty { seen[words, default: []].append(row.frame.minY) }
+        }
         return seen.compactMapValues { $0.count == 1 ? $0[0] : nil }
     }
 
