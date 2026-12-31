@@ -42,6 +42,10 @@ pub struct Settings {
     /// Keep the screens the chat was read from beside the transcript, with a page to look
     /// at both.
     pub keep_screens: bool,
+    /// Show nothing over LINE's window while it is read (LINE on this computer).
+    pub no_panel: bool,
+    /// Begin with the cover over LINE shrunk to its bar, so that the reading can be watched.
+    pub watch: bool,
 }
 
 impl Default for Settings {
@@ -60,6 +64,8 @@ impl Default for Settings {
             no_official: false,
             with_official: false,
             keep_screens: false,
+            no_panel: false,
+            watch: false,
         }
     }
 }
@@ -530,6 +536,10 @@ pub struct Job {
 impl Job {
     pub fn start(settings: Settings) -> Self {
         let control = Arc::new(Control::default());
+        control.hide_cover(settings.watch);
+        if settings.no_panel {
+            control.without_cover();
+        }
         let status = Arc::new(Mutex::new(Status::default()));
         let worker = {
             let (control, status) = (Arc::clone(&control), Arc::clone(&status));
@@ -540,6 +550,11 @@ impl Job {
             status,
             worker: Some(worker),
         }
+    }
+
+    /// What the cover over LINE shows, and what its buttons act on.
+    pub fn control(&self) -> Arc<Control> {
+        Arc::clone(&self.control)
     }
 
     /// End the run; what was read is kept and written.
@@ -724,38 +739,6 @@ pub fn progress_line(progress: Progress, chinese: bool) -> String {
         format!(
             "{} rows read, back to {oldest}, {} checked against the screen",
             progress.rows, progress.checked
-        )
-    }
-}
-
-/// What the panel over LINE says while a run goes (Mac).
-pub fn panel_text(
-    progress: Progress,
-    chinese: bool,
-    ending: bool,
-    stop_hint: (&str, &str),
-) -> String {
-    let oldest = progress
-        .oldest
-        .map(|day| day.format("%Y-%m-%d").to_string())
-        .unwrap_or_else(|| "…".to_string());
-    if chinese {
-        format!(
-            "aletsch 正在備份這個聊天\n請先不要操作 LINE\n\n已讀 {} 列　讀到 {oldest}\n已對照畫面 {} 列\n\n{}",
-            progress.rows,
-            progress.checked,
-            if ending {
-                "正在結束…"
-            } else {
-                stop_hint.0
-            }
-        )
-    } else {
-        format!(
-            "aletsch is backing up this chat\nPlease leave LINE alone\n\n{} rows, back to {oldest}\n{} checked against the screen\n\n{}",
-            progress.rows,
-            progress.checked,
-            if ending { "Ending…" } else { stop_hint.1 }
         )
     }
 }

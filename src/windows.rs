@@ -783,6 +783,7 @@ impl Screen for WinLine {
         if self.cover.is_none()
             && std::env::var_os("ALETSCH_NO_COVER").is_none()
             && let Some(control) = &self.control
+            && control.shows_cover()
         {
             self.cover = crate::cover::Cover::over(self.hwnd, std::sync::Arc::clone(control));
         }

@@ -99,6 +99,18 @@ enum Entry {
     },
 }
 
+impl Entry {
+    /// Whether it counts as a message where the user is told how many are read: days and
+    /// notices do not.
+    fn is_message(&self) -> bool {
+        match self {
+            Entry::Sentence(text) => parse::parse_date(text).is_none(),
+            Entry::Item(Item::Message { .. } | Item::Untimed { .. }) | Entry::Piece { .. } => true,
+            Entry::Item(_) => false,
+        }
+    }
+}
+
 /// A row as it was seen in one look at a list.
 #[derive(Debug, Clone, PartialEq)]
 struct Seen {
@@ -2189,7 +2201,8 @@ impl<'a> Reader<'a> {
         Ok(rows)
     }
 
-    fn tell(&mut self, rows: usize, oldest: Option<NaiveDate>) {
+    fn tell(&mut self, rows: usize, messages: usize, oldest: Option<NaiveDate>) {
+        self.control.set_read(messages, oldest.or(self.told.oldest));
         let now = Progress {
             rows,
             oldest: oldest.or(self.told.oldest),
@@ -2208,6 +2221,7 @@ impl<'a> Reader<'a> {
     /// Read the chat LINE shows.
     pub fn read_open_chat(&mut self) -> Result<Transcript> {
         self.screen.attach(Arc::clone(&self.control));
+        self.control.begin();
         self.screen.begin()?;
         self.today = self.screen.today();
         let outcome = self.read_chat();
@@ -2368,7 +2382,8 @@ impl<'a> Reader<'a> {
                 if !joined {
                     gaps += 1;
                 }
-                self.tell(all.len(), oldest_day);
+                let messages = all.iter().filter(|row| row.entry.is_message()).count();
+                self.tell(all.len(), messages, oldest_day);
                 if let (Some(since), Some(day)) = (self.options.since, oldest_day)
                     && day < since
                 {
@@ -2589,7 +2604,12 @@ impl<'a> Reader<'a> {
             if gained > 0 {
                 astray = 0;
             }
-            self.tell(strip.rows.len(), oldest_day_in_view);
+            let messages = strip
+                .rows
+                .iter()
+                .filter(|row| row.entry.is_message())
+                .count();
+            self.tell(strip.rows.len(), messages, oldest_day_in_view);
             if let (Some(since), Some(day)) = (self.options.since, oldest_day_in_view)
                 && day < since
             {

@@ -33,15 +33,16 @@ impl Backup {
         self.result.clear();
         self.failed = None;
         self.status = Status::default();
-        self.job = Some(Job::start(self.settings.clone()));
+        let job = Job::start(self.settings.clone());
         #[cfg(target_os = "macos")]
-        if self.settings.android.is_none() {
-            self.panel = aletsch::macpanel::Panel::within_app();
+        if self.settings.android.is_none() && !self.settings.no_panel {
+            self.panel = aletsch::macpanel::Panel::within_app(job.control());
         }
+        self.job = Some(job);
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(200))
+                    .timer(Duration::from_millis(100))
                     .await;
                 let going = this.update(cx, |this, cx| {
                     this.look();
@@ -67,28 +68,13 @@ impl Backup {
     /// Take in where the run stands, and what it came to once it is done.
     fn look(&mut self) {
         let Some(job) = &mut self.job else { return };
-        let before = self.status.window;
         self.status = job.status();
         #[cfg(target_os = "macos")]
-        if let Some(panel) = &mut self.panel {
-            if let Some((window, messages)) = self.status.window
-                && before != self.status.window
-            {
-                panel.place(window, messages);
-            }
-            let hint = (
-                "要停止：按 aletsch 視窗的「停止」",
-                "To stop: Stop in aletsch's window",
-            );
-            panel.say(&aletsch::job::panel_text(
-                self.status.progress,
-                self.chinese,
-                job.stopping(),
-                hint,
-            ));
+        if self.status.window.is_some()
+            && let Some(panel) = &mut self.panel
+        {
+            panel.look();
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = before;
         if job.finished() {
             match job.outcome() {
                 Ok(outcome) => self.result = report(&outcome, self.chinese),
@@ -188,6 +174,28 @@ impl Render for Backup {
                     cx.notify();
                 }))
         };
+        // A bar over LINE in place of the cover; what is ticked follows the cover's own buttons.
+        let watches = match &self.job {
+            Some(job) => job.control().cover_hidden(),
+            None => self.settings.watch,
+        };
+        let watch = (self.settings.android.is_none() && !self.settings.no_panel).then(|| {
+            div()
+                .id("watch")
+                .cursor_pointer()
+                .child(format!(
+                    "{} {}",
+                    if watches { "☑" } else { "☐" },
+                    self.words("讀取時顯示 LINE 畫面", "Show LINE while reading")
+                ))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings.watch = !watches;
+                    if let Some(job) = &this.job {
+                        job.control().hide_cover(!watches);
+                    }
+                    cx.notify();
+                }))
+        });
         let mut page = div()
             .size_full()
             .flex()
@@ -213,6 +221,7 @@ impl Render for Backup {
                             .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
                     ),
             )
+            .children(watch)
             .child(keep)
             .child(div().text_xs().text_color(rgb(0x9aa0a8)).child(folder));
         if let Some(failed) = &self.failed {

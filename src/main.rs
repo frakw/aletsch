@@ -1,7 +1,5 @@
 //! aletsch: back up the text of the chat LINE is showing.
 
-#[cfg(target_os = "macos")]
-use aletsch::job::panel_text;
 use aletsch::job::{Job, Settings, chinese, progress_line, report};
 use anyhow::Result;
 use chrono::NaiveDate;
@@ -50,9 +48,12 @@ struct Cli {
     /// Stop after this many minutes and keep what was read
     #[arg(global = true, long)]
     minutes: Option<u64>,
-    /// Do not show the progress panel over LINE
+    /// Do not cover LINE's window during the backup, and show no progress over it
     #[arg(global = true, long)]
     no_panel: bool,
+    /// Keep LINE visible during the backup: show only a small bar instead of the cover
+    #[arg(global = true, long, conflicts_with = "no_panel")]
+    watch: bool,
     /// Experimental, with `--source picture`: if the chat background is not a single color,
     /// change it in LINE first. Takes `auto` or a color number. The old background is not restored
     #[arg(global = true, long, value_name = "COLOUR", num_args = 0..=1, default_missing_value = "auto")]
@@ -212,6 +213,8 @@ fn settings(cli: &Cli) -> Result<Settings> {
         minutes: cli.minutes,
         source: cli.source.clone(),
         keep_screens: cli.keep_screens,
+        no_panel: cli.no_panel,
+        watch: cli.watch,
     })
 }
 
@@ -236,35 +239,26 @@ fn background(cli: &Cli, colour: &str) -> Result<()> {
 fn run(cli: Cli) -> Result<()> {
     listen_for_interrupt();
     let chinese = chinese();
-    let with_panel = !cli.no_panel && cli.android.is_none();
     let mut job = Job::start(settings(&cli)?);
     #[cfg(target_os = "macos")]
-    let mut panel = with_panel.then(aletsch::macpanel::Panel::new).flatten();
-    #[cfg(target_os = "macos")]
-    let mut placed = None;
-    #[cfg(not(target_os = "macos"))]
-    let _ = with_panel;
+    let mut panel = (!cli.no_panel && cli.android.is_none())
+        .then(|| aletsch::macpanel::Panel::new(job.control()))
+        .flatten();
     let mut shown = String::new();
     while !job.finished() {
-        let ending = INTERRUPTED.load(Ordering::SeqCst);
-        if ending {
+        if INTERRUPTED.load(Ordering::SeqCst) {
             job.stop();
         }
         let status = job.status();
         #[cfg(target_os = "macos")]
         if let Some(panel) = &mut panel {
-            if let Some((window, messages)) = status.window
-                && placed != status.window
-            {
-                panel.place(window, messages);
-                placed = status.window;
+            for _ in 0..4 {
+                // Not before LINE's window and a chat in it were found.
+                if status.window.is_some() {
+                    panel.look();
+                }
+                panel.turn(0.05);
             }
-            let hint = (
-                "要停止：在終端機按 Ctrl-C",
-                "To stop: Ctrl-C in the terminal",
-            );
-            panel.say(&panel_text(status.progress, chinese, ending, hint));
-            panel.turn(0.2);
         } else {
             std::thread::sleep(Duration::from_millis(200));
         }
