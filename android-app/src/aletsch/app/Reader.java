@@ -344,6 +344,7 @@ final class Reader {
                     asked -= back;
                     continue;
                 }
+                boolean wentBack = lost > 0;
                 lost = 0;
                 LocalDate oldest = oldestDay(now, today);
                 joining = System.nanoTime();
@@ -388,7 +389,8 @@ final class Reader {
                 // At the beginning LINE may still be fetching older messages: give it a few tries.
                 // The list gives a little there and springs back (some 40 points of 1800 on LINE for
                 // Android 17), so a small part of what was asked for counts as not having moved.
-                double give = Math.max(1.0, Math.min(asked * 0.3, listHeight * 0.04));
+                // (Not after going back: there a short way is what was wanted.)
+                double give = wentBack ? 1.0 : Math.max(1.0, Math.min(asked * 0.3, listHeight * 0.04));
                 still = strip.gained == 0 && moved != null && Math.abs(moved) < give ? still + 1 : 0;
                 if (still <= 1) {
                     stillSince = System.currentTimeMillis();
