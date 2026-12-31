@@ -31,6 +31,11 @@ impl Backup {
         if self.chinese { chinese } else { english }
     }
 
+    /// Whether LINE is read where it does not draw its window: behind others on a Mac.
+    fn draws_nothing(&self) -> bool {
+        cfg!(target_os = "macos") && self.settings.android.is_none() && self.settings.background
+    }
+
     fn start(&mut self, cx: &mut Context<Self>) {
         if self.job.is_some() {
             return;
@@ -38,9 +43,11 @@ impl Backup {
         self.result.clear();
         self.failed = None;
         self.status = Status::default();
-        let job = Job::start(self.settings.clone());
+        let mut settings = self.settings.clone();
+        settings.keep_screens &= !self.draws_nothing();
+        let job = Job::start(settings);
         #[cfg(target_os = "macos")]
-        if self.settings.android.is_none() && !self.settings.no_panel {
+        if self.settings.android.is_none() && self.settings.covers() {
             self.panel = aletsch::macpanel::Panel::within_app(job.control());
         }
         self.job = Some(job);
@@ -116,6 +123,10 @@ fn hint(error: &str) -> Option<&'static str> {
         (
             "needs Android 11",
             "背景備份需要 Android 11 以上，請改用「前景」。",
+        ),
+        (
+            "in the background. Try again",
+            "這個版本的 macOS 不能背景備份，請改用「前景」。",
         ),
         ("second screen", "這支手機不能背景備份，請改用「前景」。"),
         ("LINE is not installed", "手機上沒有安裝 LINE。"),
@@ -321,7 +332,9 @@ impl Render for Backup {
         let running = self.job.is_some();
         let stopping = self.job.as_ref().is_some_and(Job::stopping);
         let phone = self.settings.android.is_some();
-        let second = phone && self.settings.second_screen;
+        // LINE for Windows is read behind other windows as it is.
+        let grounds = phone || cfg!(target_os = "macos");
+        let background = grounds && self.settings.background;
         let done = !running && !self.result.is_empty();
         let title = if stopping {
             self.words("正在停止", "Stopping")
@@ -336,7 +349,12 @@ impl Render for Backup {
         };
         let next = if stopping {
             self.words("已讀到的內容會存下來。", "What was read will be saved.")
-        } else if running && second {
+        } else if running && background && !phone {
+            self.words(
+                "電腦可以照常使用，但請不要縮小或關閉 LINE，也不要切換聊天。",
+                "You can use the computer, but please do not minimize or close LINE, or open another chat in it.",
+            )
+        } else if running && background {
             self.words(
                 "手機可以照常使用，但請先不要打開 LINE。",
                 "You can use the phone, but please do not open LINE.",
@@ -448,9 +466,9 @@ impl Render for Backup {
                 }))
             });
         }
-        let ground = phone.then(|| {
+        let ground = grounds.then(|| {
             let mut both = look.choices();
-            for (id, label, background) in [
+            for (id, label, behind) in [
                 ("front", self.words("前景", "Foreground"), false),
                 (
                     "back",
@@ -458,12 +476,12 @@ impl Render for Backup {
                     true,
                 ),
             ] {
-                let one = look.choice(id, label, second == background, !running);
+                let one = look.choice(id, label, background == behind, !running);
                 both = both.child(if running {
                     one
                 } else {
                     one.on_click(cx.listener(move |this, _, _, cx| {
-                        this.settings.second_screen = background;
+                        this.settings.background = behind;
                         cx.notify();
                     }))
                 });
@@ -473,7 +491,17 @@ impl Render for Backup {
                 .flex_col()
                 .gap_2()
                 .child(both)
-                .child(look.small(if second {
+                .child(look.small(if background && !phone {
+                    self.words(
+                        "LINE 可以被其他視窗蓋住，備份時電腦可以照常使用。切換聊天會讓備份停下，已讀到的內容會存下來。",
+                        "Other windows can cover LINE, and you can use the computer meanwhile. Opening another chat ends the backup and saves what was read.",
+                    )
+                } else if !phone {
+                    self.words(
+                        "LINE 會移到最前面，備份時請不要操作 LINE。",
+                        "LINE comes to the front. Please do not use it meanwhile.",
+                    )
+                } else if background {
                     self.words(
                         "備份時手機可以用其他 App。途中打開 LINE 會讓備份停下，已讀到的內容會存下來。需要 Android 11 以上。",
                         "You can use other apps on the phone meanwhile. Opening LINE ends the backup and saves what was read. Needs Android 11 or later.",
@@ -491,7 +519,7 @@ impl Render for Backup {
             Some(job) => job.control().cover_hidden(),
             None => self.settings.watch,
         };
-        let watch = (!phone && !self.settings.no_panel).then(|| {
+        let watch = (!phone && self.settings.covers()).then(|| {
             look.switch(
                 "cover",
                 self.words("讀取時顯示遮罩", "Cover LINE while reading"),
@@ -510,17 +538,25 @@ impl Render for Backup {
                 cx.notify();
             }))
         });
+        let drawn = !self.draws_nothing();
         let keep = look.switch(
             "keep",
             self.words("同時保留聊天畫面", "Also keep the screens"),
-            self.words(
-                "方便日後對照。圖片沒有加密，每一百則約占 6 到 7 MB，照片多時會更大。",
-                "To look back at later. The images are not encrypted. Expect 6 to 7 MB per hundred messages, more with many photos.",
-            ),
-            self.settings.keep_screens,
-            !running,
+            if drawn {
+                self.words(
+                    "方便日後對照。圖片沒有加密，每一百則約占 6 到 7 MB，照片多時會更大。",
+                    "To look back at later. The images are not encrypted. Expect 6 to 7 MB per hundred messages, more with many photos.",
+                )
+            } else {
+                self.words(
+                    "背景備份不能保留畫面，需要時請改用「前景」。",
+                    "Not possible in the background. Choose Foreground for this.",
+                )
+            },
+            self.settings.keep_screens && drawn,
+            !running && drawn,
         );
-        let keep = if running {
+        let keep = if running || !drawn {
             keep
         } else {
             keep.on_click(cx.listener(|this, _, _, cx| {

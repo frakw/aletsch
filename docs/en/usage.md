@@ -16,10 +16,16 @@ If Windows says it protected your PC, click **More info**, then **Run anyway**.
 1. Download `aletsch-macos-arm64.tar.gz` and unpack it.
 2. Open `Aletsch.app`. It is not signed by an Apple developer account, so macOS blocks it the first time. Go to System Settings → Privacy & Security, scroll down and click **Open Anyway**.
 3. In System Settings → Privacy & Security, allow Aletsch to use **Accessibility** and **Screen & System Audio Recording**.
-4. Open the chat in LINE, then go back to aletsch and press **Start backup**.
+4. Open the chat in LINE, then go back to aletsch, choose **Foreground** or **Background**, and press **Start backup**.
 5. The backup is saved to the `aletsch` folder in Documents.
 
-Keep the screen unlocked during the backup.
+**Foreground**: LINE comes to the front. Please do not use it during the backup.
+
+**Background (experimental)**: other windows can cover LINE, or it can stay on another desktop, and you can use the computer meanwhile. Please do not close LINE's window. If you minimize or hide it, it comes back by itself. Opening another chat in LINE ends the backup, and what was read is saved.
+
+Background backup does not check the text against screenshots and cannot keep the screens. It has been tested on one Mac.
+
+Either way, keep the screen unlocked during the backup.
 
 If the app still does not open, run this in [Terminal](#using-the-terminal) and try again. Make sure you got the files from the [official download page](https://github.com/frakw/aletsch/releases/latest).
 
@@ -80,7 +86,8 @@ When run this way, aletsch saves the backup to the current folder, not to the `a
 |---|---|
 | `aletsch` | Back up the chat open in LINE on this computer |
 | `aletsch --android` | Back up the chat open on the phone |
-| `aletsch --android --second-screen` | Back up in the background while you use other apps on the phone |
+| `aletsch --in-background` | Back up in the background while you use the Mac |
+| `aletsch --android --in-background` | Back up in the background while you use other apps on the phone |
 | `aletsch -o FOLDER` | Save to another folder |
 | `aletsch --since 2026-01-01` | Only back up messages from this date on |
 | `aletsch --minutes 10` | Read for ten minutes at most |

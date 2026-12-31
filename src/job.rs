@@ -46,9 +46,9 @@ pub struct Settings {
     pub no_panel: bool,
     /// Begin with the cover over LINE shrunk to its bar, so that the reading can be watched.
     pub watch: bool,
-    /// Read LINE on a second screen of the Android device that nobody sees, so that the phone
-    /// can be used meanwhile.
-    pub second_screen: bool,
+    /// Read LINE where it is in nobody's way: on a second screen of the Android device that
+    /// nobody sees, or in its window behind the others on a Mac.
+    pub background: bool,
 }
 
 impl Default for Settings {
@@ -69,8 +69,16 @@ impl Default for Settings {
             keep_screens: false,
             no_panel: false,
             watch: false,
-            second_screen: false,
+            background: false,
         }
+    }
+}
+
+impl Settings {
+    /// Whether the reading shows itself over LINE's window: not where that is behind others.
+    pub fn covers(&self) -> bool {
+        let behind = self.background && self.android.is_none();
+        !self.no_panel && !behind
     }
 }
 
@@ -238,11 +246,30 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
              screen) or `picture` (pictures of the screen alone)"
         ),
     };
-    if cli.second_screen && (cli.android.is_none() || by_sight) {
-        anyhow::bail!("--second-screen works with --android and `--source tree` only");
+    if cli.background && by_sight {
+        anyhow::bail!("--in-background works with `--source tree` only");
     }
-    let second = cli
-        .second_screen
+    if cli.background && cli.android.is_none() {
+        if cfg!(not(target_os = "macos")) {
+            anyhow::bail!(
+                "--in-background is for --android and for LINE for Mac. LINE for Windows is \
+                 read behind other windows as it is"
+            );
+        }
+        if cli.keep_screens {
+            anyhow::bail!(
+                "--keep-screens does not work with --in-background on a Mac: LINE does not \
+                 draw its window while others cover it"
+            );
+        }
+        if asks_kind(cli, false) {
+            anyhow::bail!(
+                "--in-background cannot tell the kind of the chat on a Mac: for that LINE's \
+                 window has to come to the front"
+            );
+        }
+    }
+    let second = (cli.background && cli.android.is_some())
         .then(|| Arc::new(std::sync::atomic::AtomicI32::new(0)));
     let no_reader = "`--source picture` reads the chat from pictures of the screen, and \
                      needs a recognition service to read them: --ocr http://host:port";
@@ -321,7 +348,10 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
                 (screen, source, None)
             }
             None => {
-                let (screen, source) = desktop()?;
+                let (screen, source) = desktop(cli.background)?;
+                // LINE does not draw a window that is covered: a picture of it would show
+                // what was there before.
+                let recognizer = recognizer.filter(|_| !cli.background);
                 (screen, source, recognizer)
             }
         };
@@ -430,10 +460,16 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     })
 }
 
-fn desktop() -> Result<(Box<dyn Screen>, &'static str)> {
+fn desktop(background: bool) -> Result<(Box<dyn Screen>, &'static str)> {
+    #[cfg(not(target_os = "macos"))]
+    let _ = background;
     #[cfg(target_os = "macos")]
     {
-        Ok((Box::new(crate::macos::MacLine::connect()?), "line-mac"))
+        let mut line = crate::macos::MacLine::connect()?;
+        if background {
+            line = line.behind()?;
+        }
+        Ok((Box::new(line), "line-mac"))
     }
     #[cfg(windows)]
     {
@@ -556,7 +592,7 @@ impl Job {
     pub fn start(settings: Settings) -> Self {
         let control = Arc::new(Control::default());
         control.hide_cover(settings.watch);
-        if settings.no_panel {
+        if !settings.covers() {
             control.without_cover();
         }
         let status = Arc::new(Mutex::new(Status::default()));

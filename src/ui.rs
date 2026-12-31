@@ -134,6 +134,11 @@ pub trait Screen {
         true
     }
 
+    /// Whether the screen itself saw that another chat was opened.
+    fn elsewhere(&self) -> bool {
+        false
+    }
+
     /// A picture of a part of the screen as the app draws it right now, for a device that
     /// can take one without anything else in it. `Ok(None)` where it cannot.
     fn picture(&mut self, _part: Frame) -> Result<Option<Picture>> {

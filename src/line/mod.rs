@@ -29,7 +29,7 @@ pub struct Window<'a> {
 static RE_TITLE_COUNT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?s)(.+?), [\d,]+ ?(?:人|名|members?)?$").unwrap());
 
-fn strip_member_count(label: &str) -> String {
+pub(crate) fn strip_member_count(label: &str) -> String {
     match RE_TITLE_COUNT.captures(label) {
         Some(c) => c[1].to_string(),
         None => label.to_string(),
@@ -2101,9 +2101,11 @@ impl<'a> Reader<'a> {
 
     /// Whether the chat is certainly not on screen any more.
     fn left(&mut self) -> bool {
-        self.beside
-            .as_mut()
-            .is_some_and(|beside| beside.chat_in_front() == Some(false))
+        self.screen.elsewhere()
+            || self
+                .beside
+                .as_mut()
+                .is_some_and(|beside| beside.chat_in_front() == Some(false))
     }
 
     /// Lay the picture of the screen against what the app tells of each row.

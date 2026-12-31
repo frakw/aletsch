@@ -54,10 +54,10 @@ struct Cli {
     /// Keep LINE visible during the backup: show only a small bar instead of the cover
     #[arg(global = true, long, conflicts_with = "no_panel")]
     watch: bool,
-    /// Experimental, with `--android`: read LINE on a second, invisible screen, so that you can
-    /// use other apps on the phone meanwhile. Needs Android 11 or later
-    #[arg(global = true, long, requires = "android")]
-    second_screen: bool,
+    /// Experimental: back up while you use other apps. On a Mac, LINE's window can stay behind
+    /// the others. With `--android`, LINE runs on an invisible screen (Android 11 or later)
+    #[arg(global = true, long)]
+    in_background: bool,
     /// Experimental, with `--source picture`: if the chat background is not a single color,
     /// change it in LINE first. Takes `auto` or a color number. The old background is not restored
     #[arg(global = true, long, value_name = "COLOUR", num_args = 0..=1, default_missing_value = "auto")]
@@ -219,7 +219,7 @@ fn settings(cli: &Cli) -> Result<Settings> {
         keep_screens: cli.keep_screens,
         no_panel: cli.no_panel,
         watch: cli.watch,
-        second_screen: cli.second_screen,
+        background: cli.in_background,
     })
 }
 
@@ -244,9 +244,12 @@ fn background(cli: &Cli, colour: &str) -> Result<()> {
 fn run(cli: Cli) -> Result<()> {
     listen_for_interrupt();
     let chinese = chinese();
-    let mut job = Job::start(settings(&cli)?);
+    let settings = settings(&cli)?;
     #[cfg(target_os = "macos")]
-    let mut panel = (!cli.no_panel && cli.android.is_none())
+    let covers = settings.covers() && settings.android.is_none();
+    let mut job = Job::start(settings);
+    #[cfg(target_os = "macos")]
+    let mut panel = covers
         .then(|| aletsch::macpanel::Panel::new(job.control()))
         .flatten();
     let mut shown = String::new();

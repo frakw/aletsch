@@ -171,7 +171,7 @@ impl AndroidLine {
     fn open_second_screen(&mut self, number: &AtomicI32) -> Result<()> {
         let version = self.shell("getprop ro.build.version.sdk")?;
         if version.trim().parse::<u32>().unwrap_or(0) < 30 {
-            bail!("--second-screen needs Android 11 or later");
+            bail!("--in-background needs Android 11 or later");
         }
         let (width, height) = last_size(&self.shell("wm size")?)
             .context("the device did not tell the size of its screen")?;
@@ -186,7 +186,7 @@ impl AndroidLine {
             .filter(|number| *number > 0)
             .context(
                 "This phone did not open a second screen for LINE. Try again without \
-                 --second-screen",
+                 --in-background",
             )?;
         number.store(opened, Ordering::SeqCst);
         match task_of_line(&self.shell("am stack list")?) {
@@ -206,7 +206,7 @@ impl AndroidLine {
                 return Ok(());
             }
         }
-        bail!("LINE did not move to the second screen. Try again without --second-screen")
+        bail!("LINE did not move to the second screen. Try again without --in-background")
     }
 
     /// What Android says of the screen in front on the screen that is read.

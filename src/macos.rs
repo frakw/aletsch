@@ -9,6 +9,7 @@ use anyhow::{Context, Result, bail};
 use std::ffi::{CString, c_char, c_void};
 use std::process::Command;
 
+mod behind;
 mod plain;
 
 type CfRef = *const c_void;
@@ -99,6 +100,12 @@ struct Cf(CfRef);
 impl Cf {
     fn new(raw: CfRef) -> Option<Self> {
         (!raw.is_null()).then(|| Self(raw))
+    }
+
+    /// The same object under a reference of its own.
+    fn again(&self) -> Option<Self> {
+        // SAFETY: the object is live; retaining gives a reference the new owner releases.
+        Self::new(unsafe { CFRetain(self.0) })
     }
 
     fn string(text: &str) -> Self {
@@ -224,6 +231,8 @@ pub struct MacLine {
     ways: Vec<(f64, bool)>,
     /// How far the wheel is turned for each unit the list is to go: see [`Reach`].
     reach: Reach,
+    /// Set where LINE's window stays behind others: see [`behind`].
+    behind: Option<behind::Behind>,
 }
 
 /// How far LINE's list goes for a turn of the wheel is LINE's matter (LINE 26 goes half as
@@ -297,6 +306,14 @@ fn window_number(pid: i32) -> Option<i64> {
     }
 }
 
+/// Room between two rows of a look that no row told of: LINE's rows stand edge to edge, so a
+/// row there did not answer.
+fn hole_between(rows: &[Node]) -> Option<f64> {
+    rows.windows(2)
+        .map(|two| two[1].frame.y - two[0].frame.bottom())
+        .find(|high| *high > 4.0)
+}
+
 /// The app that has the keyboard, unless it is the given process.
 fn app_in_front(except: i32) -> Option<Cf> {
     // SAFETY: creates an owned reference to the system-wide accessibility object.
@@ -356,10 +373,14 @@ impl MacLine {
             was_in_front: None,
             ways: Vec::new(),
             reach: Reach::default(),
+            behind: None,
         })
     }
 
     fn main_window(&self) -> Result<Cf> {
+        if let Some(window) = self.window_behind() {
+            return Ok(window);
+        }
         if let Some(window) = attribute(self.app.0, "AXMainWindow") {
             return Ok(window);
         }
@@ -490,6 +511,32 @@ impl MacLine {
             let top = pair_attribute(element.0, "AXPosition", AX_VALUE_POINT).b;
             (top - row.frame.y).abs() < 0.5
         })
+    }
+
+    /// The rows of a list, once it stands still.
+    fn rows_at_rest(&mut self, list: Frame) -> Vec<Node> {
+        // The list glides on for a while after the wheel, and its rows are asked one after the
+        // other: a look at a list that moves meanwhile can hold one row twice, at two heights,
+        // or miss one. So a look counts only if every row still stands where it was found.
+        let mut rows = self.rows_now(list);
+        for _ in 0..LOOKS_AT_REST {
+            let stands = rows.iter().all(|row| self.stands(row));
+            let hole = hole_between(&rows);
+            if stands && hole.is_none() {
+                break;
+            }
+            if std::env::var_os("ALETSCH_TRACE").is_some() {
+                match hole {
+                    Some(high) if stands => {
+                        eprintln!("  {high:.0} between two rows say nothing: again");
+                    }
+                    _ => eprintln!("  the list moved while it was looked at: again"),
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            rows = self.rows_now(list);
+        }
+        rows
     }
 
     /// The rows of a list as they are found right now, at rest or not.
@@ -624,6 +671,10 @@ impl Screen for MacLine {
         // would move the selection. So the wheel is turned for them, in an event that tells
         // where the middle of the list is: the pointer stays where it is. An event sent
         // straight to LINE's process moves nothing.
+        if self.behind.is_some() {
+            let pixels = self.reach.turn(pixels);
+            return self.turn(list, pixels.round() as i32);
+        }
         let Some(window) = window_number(self.pid) else {
             return Ok(false);
         };
@@ -675,27 +726,27 @@ impl Screen for MacLine {
     }
 
     fn rows_in_view(&mut self, list: Frame) -> Result<Vec<Node>> {
-        // The list glides on for a while after the wheel, and its rows are asked one after the
-        // other: a look at a list that moves meanwhile can hold one row twice, at two heights,
-        // or miss one. So a look counts only if every row still stands where it was found.
-        let mut rows = self.rows_now(list);
-        for _ in 0..LOOKS_AT_REST {
-            if rows.iter().all(|row| self.stands(row)) {
-                break;
-            }
-            if std::env::var_os("ALETSCH_TRACE").is_some() {
-                eprintln!("  the list moved while it was looked at: again");
-            }
-            std::thread::sleep(std::time::Duration::from_millis(80));
-            rows = self.rows_now(list);
+        if self.behind.is_some() {
+            return self.rows_behind(list);
         }
-        Ok(rows)
+        Ok(self.rows_at_rest(list))
+    }
+
+    fn reading_chat(&mut self, title: &str) {
+        self.reading_behind(title);
+    }
+
+    fn elsewhere(&self) -> bool {
+        self.behind.as_ref().is_some_and(|behind| behind.left)
     }
 
     fn begin(&mut self) -> Result<()> {
         // The screen may have locked since the reader found LINE.
         if screen_is_locked() {
             bail!("The screen of this Mac is locked; LINE cannot be read until it is unlocked");
+        }
+        if self.behind.is_some() {
+            return self.begin_behind();
         }
         // LINE only fills in its lists while its window is being drawn, and macOS stops the
         // drawing of a window that is covered completely. So LINE comes to the front for the
@@ -721,6 +772,10 @@ impl Screen for MacLine {
     }
 
     fn in_place(&mut self) -> bool {
+        if self.behind.is_some() {
+            // A window that is gone altogether is told by the next look at the rows.
+            return self.bring_back().unwrap_or(false);
+        }
         let in_front = attribute(self.app.0, "AXFrontmost")
             // SAFETY: the value is a boolean of the system, alive as long as `value`.
             .is_some_and(|value| unsafe { CFBooleanGetValue(value.0) } != 0);
@@ -747,12 +802,18 @@ impl Screen for MacLine {
     }
 
     fn picture(&mut self, part: Frame) -> Result<Option<Picture>> {
+        if self.behind.is_some() {
+            return Ok(None);
+        }
         picture_in_window(self.pid, part).map(Some)
     }
 
     /// A picture of LINE's window alone, not of that part of the screen: a notification or
     /// another window over it is not in it.
     fn shown(&mut self, list: Frame) -> Result<Option<crate::keep::Shown>> {
+        if self.behind.is_some() {
+            return Ok(None);
+        }
         let Some((window, place)) = window_on_screen(self.pid) else {
             return Ok(None);
         };
@@ -862,10 +923,19 @@ impl OnScreen {
 pub(crate) fn windows_on_screen() -> Vec<OnScreen> {
     /// `kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements`
     const ON_SCREEN: u32 = 1 | 16;
+    windows(ON_SCREEN)
+}
+
+/// All windows, also those on another desktop.
+fn all_windows() -> Vec<OnScreen> {
+    windows(0)
+}
+
+fn windows(which: u32) -> Vec<OnScreen> {
     // SAFETY: as in `window_number`; the bounds are a dictionary the system made for a
     // rectangle, read into a rectangle of four numbers.
     unsafe {
-        let Some(list) = Cf::new(CGWindowListCopyWindowInfo(ON_SCREEN, 0)) else {
+        let Some(list) = Cf::new(CGWindowListCopyWindowInfo(which, 0)) else {
             return Vec::new();
         };
         let number = |dictionary: CfRef, key: CfRef| {

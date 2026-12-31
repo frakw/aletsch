@@ -16,10 +16,16 @@
 1. 下載 `aletsch-macos-arm64.tar.gz`，解壓縮。
 2. 打開 `Aletsch.app`。程式沒有 Apple 的開發者簽章，第一次會被系統擋下。請到「系統設定 → 隱私權與安全性」，往下捲，按「強制打開」。
 3. 到「系統設定 → 隱私權與安全性」，允許 Aletsch 使用「輔助使用」和「螢幕與系統錄音」。
-4. 在 LINE 打開要備份的聊天，再回到 aletsch 按「開始備份」。
+4. 在 LINE 打開要備份的聊天，再回到 aletsch，選「前景」或「背景」，按「開始備份」。
 5. 備份檔會存到「文件」裡的 `aletsch` 資料夾。
 
-備份時螢幕不能鎖定。
+**前景**：LINE 會移到最前面，備份時請不要操作 LINE。
+
+**背景（實驗性）**：LINE 可以被其他視窗蓋住，或留在另一個桌面，備份時電腦可以照常使用。請不要關閉 LINE 的視窗；縮小或隱藏的話，它會自己回來。途中在 LINE 切換聊天會讓備份停下，已經讀到的內容會存下來。
+
+背景備份不會用截圖核對文字，也不能保留聊天畫面。目前只在一台 Mac 上測試過。
+
+兩種方式備份時，螢幕都不能鎖定。
 
 如果還是打不開，可以在[終端機](#在終端機使用)執行下面這行，再試一次。請確定檔案是從[官方下載頁](https://github.com/frakw/aletsch/releases/latest)取得的。
 
@@ -80,7 +86,8 @@ xattr -dr com.apple.quarantine Aletsch.app aletsch
 |---|---|
 | `aletsch` | 備份這台電腦上 LINE 開著的聊天 |
 | `aletsch --android` | 備份手機上 LINE 開著的聊天 |
-| `aletsch --android --second-screen` | 背景備份，手機可以用其他 App |
+| `aletsch --in-background` | 背景備份，Mac 可以照常使用 |
+| `aletsch --android --in-background` | 背景備份，手機可以用其他 App |
 | `aletsch -o 資料夾` | 存到指定的資料夾 |
 | `aletsch --since 2026-01-01` | 只備份這一天以後的訊息 |
 | `aletsch --minutes 10` | 最多讀十分鐘 |
