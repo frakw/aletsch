@@ -8,4 +8,8 @@ public class Intent {
     public android.net.Uri getData() { throw new RuntimeException("outline"); }
     public Intent setFlags(int flags) { throw new RuntimeException("outline"); }
     public Intent setData(android.net.Uri data) { throw new RuntimeException("outline"); }
+
+    public Intent addFlags(int flags) {
+        throw new RuntimeException("stub");
+    }
 }

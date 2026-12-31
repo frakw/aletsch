@@ -14,7 +14,8 @@ import android.widget.TextView;
 
 /**
  * What lies over LINE while a chat is read: how far it is, Stop, and Hide cover. Hidden, a small
- * bar is left at the top and LINE is seen at work.
+ * bar is left at the top and LINE is seen at work. When the reading ends, the bar says how, until
+ * it is closed: a cover that only went away would look as if the backup had broken off.
  *
  * Either way a touch does not reach LINE, but the reader's own finger has to. So the picture
  * itself takes no touch at all; two windows with nothing in them but the buttons take them, left
@@ -275,10 +276,32 @@ final class Cover {
         }
     };
 
+    /** The reading ended: LINE is given back, and a bar at the top says what came of it. */
+    void finish(String title, boolean good, String words, View.OnClickListener open, View.OnClickListener close) {
+        remove();
+        LinearLayout all = look.column();
+        all.setPadding(look.dp(16), look.dp(12), look.dp(16), look.dp(12));
+        all.setBackground(look.shape(look.card, 0, look.line));
+        all.setClickable(true);
+        all.addView(look.text(title, 19, good ? look.good : look.terra, true), look.under(0));
+        all.addView(look.text(words, 15, look.ink, false), look.under(4));
+        LinearLayout row = look.row();
+        row.addView(look.button(Words.of("查看結果", "See the result"), true, open), look.part(0));
+        row.addView(look.button(Words.of("關閉", "Close"), false, close), look.part(8));
+        all.addView(row, look.under(10));
+        windows.addView(all, place(0, Look.MATCH, Look.WRAP, 0));
+        bar = all;
+    }
+
     void remove() {
         gone = true;
         main.removeCallbacks(tick);
-        for (View view : new View[] {bar, right, left, picture}) {
+        View[] there = {bar, right, left, picture};
+        bar = null;
+        right = null;
+        left = null;
+        picture = null;
+        for (View view : there) {
             try {
                 if (view != null) {
                     windows.removeViewImmediate(view);

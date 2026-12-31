@@ -153,6 +153,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         }
         reading = true;
         stop = false;
+        uncover();
         linesRead = 0;
         back = null;
         state = "";
@@ -176,7 +177,11 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
                 } catch (Throwable error) {
                     none(Words.of("出錯了：", "Something went wrong: ") + error);
                 } finally {
-                    uncover();
+                    if (expected == null && (phase == DONE || phase == FAILED)) {
+                        showEnd();
+                    } else {
+                        uncover();
+                    }
                     fromHere = false;
                     reading = false;
                 }
@@ -235,6 +240,46 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
                 }
             }
         });
+    }
+
+    /** Says over LINE how the backup ended. (A short notice is not shown where the user turned the app's notices off.) */
+    private void showEnd() {
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                if (cover == null) {
+                    return;
+                }
+                Settings.Last kept = phase == DONE ? Settings.last(ReadService.this) : null;
+                boolean good = kept != null && MainActivity.good(kept);
+                String more = state.isEmpty() ? "" : "\n" + state;
+                try {
+                    cover.finish(kept == null ? Words.of("這次沒有備份", "Nothing was backed up") : MainActivity.title(good), good,
+                            kept == null ? state : MainActivity.result(kept) + more,
+                            new android.view.View.OnClickListener() {
+                                @Override
+                                public void onClick(android.view.View view) {
+                                    uncover();
+                                    startActivity(new Intent(ReadService.this, MainActivity.class).addFlags(0x10000000));
+                                }
+                            }, new android.view.View.OnClickListener() {
+                                @Override
+                                public void onClick(android.view.View view) {
+                                    uncover();
+                                }
+                            });
+                } catch (RuntimeException none) {
+                    uncover();
+                }
+            }
+        });
+    }
+
+    /** Takes away what says how the last backup ended. */
+    void closeEnd() {
+        if (!reading) {
+            uncover();
+        }
     }
 
     private void uncover() {

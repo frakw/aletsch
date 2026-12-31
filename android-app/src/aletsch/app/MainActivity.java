@@ -229,8 +229,8 @@ public final class MainActivity extends Activity {
                             + number(ReadService.linesPerStart(this)) + Words.of(" 行。請照下面的步驟做。", " lines before a restart. Follow the steps below."));
         } else {
             if (phase == ReadService.DONE && kept != null) {
-                boolean good = kept.gaps == 0 && (kept.whole() || kept.ended == Transcript.Ended.SINCE);
-                tell(card, good ? Words.of("備份完成", "Backup complete") : Words.of("備份了一部分", "Partly backed up"),
+                boolean good = good(kept);
+                tell(card, title(good),
                         good ? look.good : look.terra, result(kept) + (ReadService.state.isEmpty() ? "" : "\n" + ReadService.state));
             } else if (phase == ReadService.FAILED) {
                 tell(card, Words.of("這次沒有備份", "Nothing was backed up"), look.terra, ReadService.state);
@@ -252,8 +252,16 @@ public final class MainActivity extends Activity {
         put(card, look.text(words, 16, look.ink, false), 6);
     }
 
+    static boolean good(Settings.Last kept) {
+        return kept.gaps == 0 && (kept.whole() || kept.ended == Transcript.Ended.SINCE);
+    }
+
+    static String title(boolean good) {
+        return good ? Words.of("備份完成", "Backup complete") : Words.of("備份了一部分", "Partly backed up");
+    }
+
     /** How far a backup goes and what it lacks. */
-    private static String result(Settings.Last kept) {
+    static String result(Settings.Last kept) {
         if (kept.from == null) {
             return Words.of("沒有讀到訊息：", "No message was read: ") + Words.of(kept.ended.chinese, kept.ended.english) + Words.of("。", ".");
         }
@@ -626,6 +634,11 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         shown = true;
+        ReadService service = ReadService.running;
+        if (service != null) {
+            // What it says stands on this screen.
+            service.closeEnd();
+        }
         main.post(again);
     }
 
