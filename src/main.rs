@@ -54,6 +54,10 @@ struct Cli {
     /// Keep LINE visible during the backup: show only a small bar instead of the cover
     #[arg(global = true, long, conflicts_with = "no_panel")]
     watch: bool,
+    /// Experimental, with `--android`: read LINE on a second, invisible screen, so that you can
+    /// use other apps on the phone meanwhile. Needs Android 11 or later
+    #[arg(global = true, long, requires = "android")]
+    second_screen: bool,
     /// Experimental, with `--source picture`: if the chat background is not a single color,
     /// change it in LINE first. Takes `auto` or a color number. The old background is not restored
     #[arg(global = true, long, value_name = "COLOUR", num_args = 0..=1, default_missing_value = "auto")]
@@ -215,6 +219,7 @@ fn settings(cli: &Cli) -> Result<Settings> {
         keep_screens: cli.keep_screens,
         no_panel: cli.no_panel,
         watch: cli.watch,
+        second_screen: cli.second_screen,
     })
 }
 

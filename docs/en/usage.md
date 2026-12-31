@@ -35,7 +35,7 @@ The phone needs no root and no extra app.
 
 1. Download the Windows or Mac version of aletsch and unzip it.
 2. Download [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) and unzip it.
-3. Move `aletsch.exe` (`aletsch` on a Mac) into the `platform-tools` folder.
+3. Move `aletsch.exe` (`Aletsch.app` on a Mac) into the `platform-tools` folder.
 
 **Prepare the phone**
 
@@ -46,16 +46,22 @@ The phone needs no root and no extra app.
 **Start the backup**
 
 1. Open the chat in LINE on the phone and keep the screen on.
-2. On the computer, [open a terminal](#using-the-terminal) in the `platform-tools` folder and run:
+2. Open aletsch on the computer and choose **Connected Android phone**.
+3. Choose **Foreground** or **Background** and press **Start**.
 
-   ```
-   aletsch --android                    # Windows
-   ALETSCH_ADB=./adb ./aletsch --android    # Mac
-   ```
+The backup is saved to the `aletsch` folder in Documents.
 
-If your Mac blocks `aletsch`, run `xattr -d com.apple.quarantine aletsch` and try again.
+### Foreground and background
 
-The backup is saved in the same folder.
+| | Foreground | Background (experimental) |
+|---|---|---|
+| Phone screen | Shows LINE scrolling | LINE runs on an invisible screen |
+| Using the phone | Please do not | You can use other apps |
+| Needs | Any version | Android 11 or later |
+
+If you open LINE on the phone during a background backup, it returns to the phone's screen and the backup ends. What was read is saved, and the backup says how far back it goes.
+
+Background backup has been tested on one phone with Android 17. Older versions may interfere with your typing. If your phone does not support it, use the foreground.
 
 If the phone is not found, run `adb devices` (`./adb devices` on a Mac). `unauthorized` means you have not tapped **Allow** yet.
 
@@ -74,6 +80,7 @@ When run this way, aletsch saves the backup to the current folder, not to the `a
 |---|---|
 | `aletsch` | Back up the chat open in LINE on this computer |
 | `aletsch --android` | Back up the chat open on the phone |
+| `aletsch --android --second-screen` | Back up in the background while you use other apps on the phone |
 | `aletsch -o FOLDER` | Save to another folder |
 | `aletsch --since 2026-01-01` | Only back up messages from this date on |
 | `aletsch --minutes 10` | Read for ten minutes at most |

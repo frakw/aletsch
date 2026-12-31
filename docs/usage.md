@@ -35,7 +35,7 @@ xattr -dr com.apple.quarantine Aletsch.app aletsch
 
 1. 下載 Windows 或 Mac 版的 aletsch，解壓縮。
 2. 下載 [Android 的 platform-tools](https://developer.android.com/tools/releases/platform-tools)，解壓縮。
-3. 把 `aletsch.exe`（Mac 是 `aletsch`）放進 `platform-tools` 資料夾。
+3. 把 `aletsch.exe`（Mac 是 `Aletsch.app`）放進 `platform-tools` 資料夾。
 
 **準備手機**
 
@@ -46,16 +46,22 @@ xattr -dr com.apple.quarantine Aletsch.app aletsch
 **開始備份**
 
 1. 在手機的 LINE 打開要備份的聊天，讓螢幕保持亮著。
-2. 在電腦的 `platform-tools` 資料夾[打開終端機](#在終端機使用)，執行：
+2. 在電腦打開 aletsch，選「接著電腦的 Android 手機」。
+3. 選「前景」或「背景」，按「開始」。
 
-   ```
-   aletsch --android                    # Windows
-   ALETSCH_ADB=./adb ./aletsch --android    # Mac
-   ```
+備份檔會存到「文件」裡的 `aletsch` 資料夾。
 
-Mac 如果擋下 `aletsch`，先執行 `xattr -d com.apple.quarantine aletsch` 再試一次。
+### 前景和背景
 
-備份檔會存在同一個資料夾。
+| | 前景 | 背景（實驗性） |
+|---|---|---|
+| 手機畫面 | 看得到 LINE 捲動 | LINE 在看不見的螢幕上執行 |
+| 備份時使用手機 | 請不要使用 | 可以用其他 App |
+| 需要的版本 | 不限 | Android 11 以上 |
+
+背景備份時，如果在手機上打開 LINE，它會回到手機畫面，備份也會停下。已經讀到的內容會存下來，備份檔會寫明讀到哪一天。
+
+背景備份目前只在一支 Android 17 手機上測試過。較舊的 Android 可能會影響你打字；如果手機不支援，請改用前景。
 
 如果電腦找不到手機，執行 `adb devices`（Mac 是 `./adb devices`）。看到 `unauthorized` 代表手機上還沒按「允許」。
 
@@ -74,6 +80,7 @@ Mac 如果擋下 `aletsch`，先執行 `xattr -d com.apple.quarantine aletsch` �
 |---|---|
 | `aletsch` | 備份這台電腦上 LINE 開著的聊天 |
 | `aletsch --android` | 備份手機上 LINE 開著的聊天 |
+| `aletsch --android --second-screen` | 背景備份，手機可以用其他 App |
 | `aletsch -o 資料夾` | 存到指定的資料夾 |
 | `aletsch --since 2026-01-01` | 只備份這一天以後的訊息 |
 | `aletsch --minutes 10` | 最多讀十分鐘 |

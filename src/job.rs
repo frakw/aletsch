@@ -46,6 +46,9 @@ pub struct Settings {
     pub no_panel: bool,
     /// Begin with the cover over LINE shrunk to its bar, so that the reading can be watched.
     pub watch: bool,
+    /// Read LINE on a second screen of the Android device that nobody sees, so that the phone
+    /// can be used meanwhile.
+    pub second_screen: bool,
 }
 
 impl Default for Settings {
@@ -66,6 +69,7 @@ impl Default for Settings {
             keep_screens: false,
             no_panel: false,
             watch: false,
+            second_screen: false,
         }
     }
 }
@@ -234,6 +238,12 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
              screen) or `picture` (pictures of the screen alone)"
         ),
     };
+    if cli.second_screen && (cli.android.is_none() || by_sight) {
+        anyhow::bail!("--second-screen works with --android and `--source tree` only");
+    }
+    let second = cli
+        .second_screen
+        .then(|| Arc::new(std::sync::atomic::AtomicI32::new(0)));
     let no_reader = "`--source picture` reads the chat from pictures of the screen, and \
                      needs a recognition service to read them: --ocr http://host:port";
     let kept = if by_sight { kept_pictures()? } else { None };
@@ -284,7 +294,10 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
             }
             Some(serial) => {
                 let serial = (!serial.is_empty()).then(|| serial.clone());
-                let phone = crate::android::AndroidLine::connect(serial)?;
+                let mut phone = crate::android::AndroidLine::connect(serial)?;
+                if let Some(second) = &second {
+                    phone = phone.on_second_screen(Arc::clone(second));
+                }
                 match recognizer {
                     // The pictures alone: nothing the app tells of its screen is asked for.
                     Some(recognizer) if by_sight => (
@@ -342,7 +355,11 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     }
     let device = cli.android.as_ref().filter(|_| !replayed);
     if let Some(beside) = watched(device, |serial| {
-        Ok(Box::new(crate::android::AndroidLine::connect(serial)?))
+        let phone = crate::android::AndroidLine::connect(serial)?;
+        Ok(match &second {
+            Some(second) => Box::new(phone.on_second_screen(Arc::clone(second))),
+            None => Box::new(phone),
+        })
     }) {
         reader = reader.beside(beside);
     }
@@ -369,7 +386,9 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     };
     transcript.kind = kind;
     if let Some(trouble) = reader.trouble() {
-        eprintln!("aletsch: the reading broke off, and what was read until then is kept: {trouble:#}");
+        eprintln!(
+            "aletsch: the reading broke off, and what was read until then is kept: {trouble:#}"
+        );
     }
     // Pictures that showed nothing readable are no sign of an empty chat: a chat read from
     // them with nothing found was not understood, and is not written as if it were whole.
