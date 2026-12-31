@@ -28,7 +28,7 @@ More than 90% of the difference in the two communities comes from photos sent to
 
 ## Android app
 
-The test in the table was read in five parts. LINE on that phone had already loaded those messages before. When old messages were loaded for the first time, an earlier version missed or misread a few of them. The causes are fixed, and we are testing again.
+The test in the table was read in five parts. LINE on that phone had already loaded those messages before. When old messages were loaded for the first time, an earlier version missed or misread a few of them. The causes are fixed. We then tested two chats again. One was compared with the file LINE exports: all 451 messages were correct. The other repeats the same short texts with expired photos in between: the app and the computer read the same 664 lines.
 
 This is the result of one phone and one chat. For important chats, we suggest also keeping a copy made with LINE's own chat history feature.
 
