@@ -13,7 +13,8 @@
 - **The window can back up an Android phone** and lets you choose foreground or background.
 - **The Android app has a new look**: it tells you what to do next, can start from a day you choose, and covers LINE while reading (you can hide the cover).
 - Fixed: messages could be missing or doubled in chats that repeat the same short texts with expired photos in between.
-- Android app: when a backup ends, the result is shown at the top of the screen. Before, the cover just went away.
+- Android app: when a backup ends, the result is shown at the top of the screen. Before, the cover just went away. If a backup does not begin, the reason is shown there too.
+- Android app: after you tap Start, it waits three minutes for you to open a chat instead of one.
 - Fixed: if the chat was left during a backup, the file could wrongly say that the beginning was reached.
 - `--no-panel` now works on Windows too.
 

@@ -178,7 +178,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
                 } catch (Throwable error) {
                     none(Words.of("出錯了：", "Something went wrong: ") + error);
                 } finally {
-                    if (expected == null && (phase == DONE || phase == FAILED)) {
+                    if (expected == null && (phase == DONE || phase == FAILED || phase == LINE_IS_FULL)) {
                         showEnd();
                     } else {
                         uncover();
@@ -207,32 +207,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
                 if (!reading || cover != null) {
                     return;
                 }
-                cover = new Cover(ReadService.this, middle, settings.awake, new Cover.Run() {
-                    @Override
-                    public int lines() {
-                        return linesRead;
-                    }
-
-                    @Override
-                    public String day() {
-                        return back == null ? null : back.toString();
-                    }
-
-                    @Override
-                    public long seconds() {
-                        return (SystemClock.uptimeMillis() - since) / 1000;
-                    }
-
-                    @Override
-                    public boolean stopping() {
-                        return stop;
-                    }
-
-                    @Override
-                    public void stop() {
-                        ReadService.this.stop();
-                    }
-                });
+                cover = cover(middle, settings.awake);
                 try {
                     cover.show(settings.cover);
                 } catch (RuntimeException none) {
@@ -243,19 +218,63 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         });
     }
 
-    /** Says over LINE how the backup ended. (A short notice is not shown where the user turned the app's notices off.) */
+    private Cover cover(double middle, boolean awake) {
+        return new Cover(this, middle, awake, new Cover.Run() {
+            @Override
+            public int lines() {
+                return linesRead;
+            }
+
+            @Override
+            public String day() {
+                return back == null ? null : back.toString();
+            }
+
+            @Override
+            public long seconds() {
+                return (SystemClock.uptimeMillis() - since) / 1000;
+            }
+
+            @Override
+            public boolean stopping() {
+                return stop;
+            }
+
+            @Override
+            public void stop() {
+                ReadService.this.stop();
+            }
+        });
+    }
+
+    /** Whether the app that is read is what the user has before them. */
+    private boolean inFront() {
+        try {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            return root != null && target.contentEquals(root.getPackageName());
+        } catch (RuntimeException unknown) {
+            return false;
+        }
+    }
+
+    /** Says over LINE how the backup ended, or why it did not begin. (A short notice is not shown where the user turned the app's notices off.) */
     private void showEnd() {
         main.post(new Runnable() {
             @Override
             public void run() {
                 if (cover == null) {
-                    return;
+                    // It never came to a reading. In this app its own screen says why.
+                    if (!inFront()) {
+                        return;
+                    }
+                    cover = cover(0, false);
                 }
                 Settings.Last kept = phase == DONE ? Settings.last(ReadService.this) : null;
                 boolean good = kept != null && MainActivity.good(kept);
                 String more = state.isEmpty() ? "" : "\n" + state;
                 try {
-                    cover.finish(kept == null ? Words.of("這次沒有備份", "Nothing was backed up") : MainActivity.title(good), good,
+                    cover.finish(phase == LINE_IS_FULL ? Words.of("請先重開 LINE", "Restart LINE first")
+                                    : kept == null ? Words.of("這次沒有備份", "Nothing was backed up") : MainActivity.title(good), good,
                             kept == null ? state : MainActivity.result(kept) + more,
                             new android.view.View.OnClickListener() {
                                 @Override
@@ -301,8 +320,8 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         double middle = 0;
         int seen = 0;
         for (int waited = 0; seen < 2; waited++) {
-            if (stop || waited > 120) {
-                none(stop ? Words.of("已停止。", "Stopped.") : Words.of("等了一分鐘，沒有看到聊天。", "No chat was opened within a minute."));
+            if (stop || waited > 360) {
+                none(stop ? Words.of("已停止。", "Stopped.") : Words.of("等了三分鐘，沒有看到聊天。", "No chat was opened within three minutes."));
                 return;
             }
             Node root = look();
@@ -326,7 +345,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         int held = LINE.equals(target) ? held(this) : 0;
         if (LINE.equals(target) && full(most, held)) {
             phase = LINE_IS_FULL;
-            say(Words.of("還沒有開始備份，請回到 Aletsch 看說明。", "The backup did not start. See Aletsch for what to do."));
+            state = Words.of("還沒有開始備份，請回到 Aletsch 看說明。", "The backup did not start. See Aletsch for what to do.");
             return;
         }
         if (most <= 0) {
