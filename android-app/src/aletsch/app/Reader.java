@@ -336,8 +336,10 @@ final class Reader {
                                 .append(" rows=").append(now.size()).append('\n');
                     }
                     step = Math.max(Math.round(step / 2.0), Math.round(listHeight * 0.15));
-                    scroll(-Math.round(listHeight * 0.3));
-                    asked = 0.0;
+                    double back = Math.round(listHeight * 0.3);
+                    scroll(-back);
+                    // From the last look taken in to the next one the list goes this far.
+                    asked -= back;
                     continue;
                 }
                 lost = 0;
