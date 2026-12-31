@@ -935,6 +935,9 @@ final class Strip {
      * else counts here.
      */
     private Run runOfKnown(List<Seen> now, double expected) {
+        if (last.isEmpty()) {
+            return null;
+        }
         double from = Double.POSITIVE_INFINITY;
         double to = Double.NEGATIVE_INFINITY;
         for (Seen row : last) {
@@ -1127,12 +1130,14 @@ final class Strip {
      * just what fell together before, or says a lot, and if no other one could be it.
      */
     private Run byPart(List<Seen> now, double expected) {
-        if (expected <= 0.0 || asTold(now, expected) != null) {
+        if (last.isEmpty() || expected <= 0.0 || asTold(now, expected) != null) {
             return null;
         }
         List<Double> fell = new ArrayList<Double>();
         List<Double> far = new ArrayList<Double>();
         boolean asTold = false;
+        Seen low = last.get(last.size() - 1);
+        double span = low.top + low.height - last.get(0).top;
         for (Seen old : last) {
             for (Seen fresh : now) {
                 String words = words(old);
@@ -1152,8 +1157,8 @@ final class Strip {
                 if (way == null || way >= expected + SAME_PLACE || !inOrder(now, now.indexOf(fresh) - last.indexOf(old))) {
                     continue;
                 }
-                // (Two photos may have fallen at once.)
-                if (fallen(expected - way) || fallen((expected - way) / 2.0)) {
+                // (Two photos may have fallen at once, but no more than was in view.)
+                if (expected - way <= span && fallen(expected - way) || expected - way <= span && fallen((expected - way) / 2.0)) {
                     fell.add(way);
                 }
                 // (Short ones are said again and again: they say nothing against it.)

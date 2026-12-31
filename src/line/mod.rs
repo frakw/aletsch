@@ -2690,7 +2690,10 @@ impl<'a> Reader<'a> {
                 break;
             }
             // At the beginning LINE may still be fetching older messages: give it a few tries.
-            still = if gained == 0 && moved.is_some_and(|m| m.abs() < 1.0) {
+            // (Where the device tells that the list went, it is not its beginning, though a photo
+            // that fell together may make it look just as it did before.)
+            let went = strip.sure && !strip.read && expected.abs() > list.height * 0.1;
+            still = if gained == 0 && !went && moved.is_some_and(|m| m.abs() < 1.0) {
                 still + 1
             } else {
                 0

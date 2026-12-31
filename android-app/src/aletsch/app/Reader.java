@@ -391,7 +391,10 @@ final class Reader {
                 // Android 17), so a small part of what was asked for counts as not having moved.
                 // (Not after going back: there a short way is what was wanted.)
                 double give = wentBack ? 1.0 : Math.max(1.0, Math.min(asked * 0.3, listHeight * 0.04));
-                still = strip.gained == 0 && moved != null && Math.abs(moved) < give ? still + 1 : 0;
+                // (Where the device tells that the list went, it is not its beginning, though a photo
+                // that fell together may make it look just as it did before.)
+                boolean went = strip.sure && Math.abs(expected) > listHeight * 0.1;
+                still = strip.gained == 0 && moved != null && Math.abs(moved) < give && !went ? still + 1 : 0;
                 if (still <= 1) {
                     stillSince = System.currentTimeMillis();
                 }

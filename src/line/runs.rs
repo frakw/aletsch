@@ -400,8 +400,10 @@ impl Strip {
         }
         let only = |ways: Vec<f64>| (ways.len() == 1).then(|| ways[0]);
         let fell = ways.iter().map(|(way, _)| *way);
-        // (Two photos may have fallen at once.)
-        let fits = |by: f64| self.fallen(by) || self.fallen(by / 2.0);
+        // (Two photos may have fallen at once, but no more than was in view.)
+        let (top, low) = self.last.first().zip(self.last.last())?;
+        let span = low.top + low.height - top.top;
+        let fits = |by: f64| by <= span && (self.fallen(by) || self.fallen(by / 2.0));
         let shift = only(fell.filter(|way| fits(expected - way)).collect()).or_else(|| {
             // (Short ones are said again and again: they say nothing against it.)
             let long = ways.iter().filter(|(_, long)| *long >= 40);
