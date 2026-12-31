@@ -228,6 +228,17 @@ pub trait Screen {
         false
     }
 
+    /// How often the list may be moved without waiting, where it only has to get to its end.
+    fn turns_at_once(&self) -> usize {
+        1
+    }
+
+    /// Wait after the list was moved until it has come to rest, `most` at the longest, for a
+    /// screen that can tell. `false`, at once, where it cannot: then somebody has to wait.
+    fn rests(&mut self, _most: std::time::Duration) -> bool {
+        false
+    }
+
     /// How many minutes the clock of the device is ahead of world time, where the app runs on
     /// another device than this program: the times it shows and writes are that device's.
     fn utc_offset_minutes(&self) -> Option<i32> {

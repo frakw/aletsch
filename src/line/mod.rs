@@ -2382,15 +2382,35 @@ impl<'a> Reader<'a> {
             self.screen.press(button.handle)?;
             self.settle();
         }
+        // Far back in a long chat that takes many turns of the wheel.
         let mut before = Vec::new();
-        for _ in 0..200 {
+        let mut same = 0;
+        let mut arrived = false;
+        // Two looks of a picture that are read the same are rare enough to be believed at once.
+        let (most, enough) = if self.screen.reads_pictures() {
+            (200, 1)
+        } else {
+            (3000, 2)
+        };
+        for _ in 0..most {
             let now = seen(&self.screen.rows_in_view(list)?, view, both);
-            if now == before || self.control.stopping() {
+            // Once may be a list that had not begun to move, or LINE fetching what comes next.
+            same = if now == before { same + 1 } else { 0 };
+            arrived = same >= enough;
+            if arrived || self.control.stopping() {
                 break;
             }
             before = now;
-            self.screen.scroll(list, -list.height * 3.0)?;
+            for _ in 0..self.screen.turns_at_once() {
+                self.screen.scroll(list, -list.height * 3.0)?;
+            }
             self.settle();
+        }
+        if !arrived && !self.control.stopping() && !self.screen.reads_pictures() {
+            anyhow::bail!(
+                "The newest message of the chat was not reached. Scroll the chat to its newest \
+                 message, and read it again"
+            );
         }
 
         // The time allowed is for reading: getting to the newest message is not counted.
@@ -2952,8 +2972,8 @@ impl<'a> Reader<'a> {
 
     /// Give a list that was moved the time to come to rest, unless the screen waits for that
     /// itself before it is looked at.
-    fn settle(&self) {
-        if !self.screen.waits_for_rest() {
+    fn settle(&mut self) {
+        if !self.screen.waits_for_rest() && !self.screen.rests(SETTLE) {
             sleep(SETTLE);
         }
     }
@@ -5132,8 +5152,8 @@ mod tests {
             (Ended::Time, read_fake(0, 0, vec![10], short, false)),
             (Ended::Stopped, read_fake(0, 0, vec![10], none(), true)),
             (Ended::Memory, read_fake(0, 0, vec![71], none(), false)),
-            (Ended::Left, read_fake(0, 5, vec![10], none(), false)),
-            (Ended::Failed, read_fake(5, 0, vec![10], none(), false)),
+            (Ended::Left, read_fake(0, 6, vec![10], none(), false)),
+            (Ended::Failed, read_fake(6, 0, vec![10], none(), false)),
         ] {
             assert_eq!(transcript.ended, ended);
             let whole = ended == Ended::Beginning;

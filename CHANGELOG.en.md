@@ -7,6 +7,7 @@
 - **The same backup screen on Windows and Mac**: LINE's window is covered during a backup so you cannot click it by accident. The cover shows the progress and a Stop button.
 - **You can hide the cover and watch**: the backup keeps running. Turn off **Cover LINE while reading** or add `--watch` to start that way.
 - **On a Mac, backups now run in the background**: other windows can cover LINE while you use the computer. To keep the screens or check the text against screenshots, use the foreground (`--in-foreground`).
+- **Reading on a Mac is about five times as fast**: a chat of more than 14,000 lines now takes 12 minutes instead of 59.
 - **Switch between Chinese and English** in the settings of the window and the Android app.
 - **Background backup for Android phones** (experimental, `--in-background`): LINE is read on an invisible screen while you use other apps. Needs Android 11 or later.
 - **The window has a new look** that matches the Android app and supports dark mode.
@@ -15,6 +16,8 @@
 - Fixed: messages could be missing or doubled in chats that repeat the same short texts with expired photos in between.
 - Android app: when a backup ends, the result is shown at the top of the screen. Before, the cover just went away. If a backup does not begin, the reason is shown there too.
 - Android app: after you tap Start, it waits three minutes for you to open a chat instead of one.
+- Fixed: on a Mac, a chat standing far back was sometimes not read from its newest message.
+- Fixed: LINE sometimes shows the place of a message without its text. Such messages were left out without notice. They are now waited for, and otherwise marked as a possible gap.
 - Fixed: if the chat was left during a backup, the file could wrongly say that the beginning was reached.
 - `--no-panel` now works on Windows too.
 

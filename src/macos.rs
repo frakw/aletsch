@@ -8,6 +8,7 @@ use crate::ui::{Frame, Node, Picture, Role, Screen};
 use anyhow::{Context, Result, bail};
 use std::ffi::{CString, c_char, c_void};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 mod behind;
 mod plain;
@@ -212,6 +213,10 @@ const LOOKS_AT_SILENT: usize = 12;
 
 /// How far apart the points are at which a list is asked for its rows; less than a row is high.
 const ROW_PROBE_STEP: f64 = 12.0;
+/// How often a list that was moved is asked where its rows are.
+const LOOK_FOR_REST: Duration = Duration::from_millis(8);
+/// How long its rows have to stay where they are to count as at rest.
+const CALM: Duration = Duration::from_millis(50);
 /// How far across the list a row is asked for, as parts of its width.
 const PROBE_ACROSS: [f64; 3] = [0.4, 0.85, 0.12];
 
@@ -237,6 +242,9 @@ pub struct MacLine {
     behind: Option<behind::Behind>,
     /// In how many looks a row told nothing however long it was waited for.
     wordless: usize,
+    /// Some rows of the latest look and where they stood: whether the list moves is told by
+    /// them.
+    stood: Vec<(Cf, f64)>,
 }
 
 /// How far LINE's list goes for a turn of the wheel is LINE's matter (LINE 26 goes half as
@@ -310,6 +318,10 @@ fn window_number(pid: i32) -> Option<i64> {
     }
 }
 
+fn top_of(element: &Cf) -> f64 {
+    pair_attribute(element.0, "AXPosition", AX_VALUE_POINT).b
+}
+
 /// Whether every row of a look has words, and there is no room between two of them, where a
 /// row did not answer: LINE's rows stand edge to edge.
 fn tells_all(rows: &[Node]) -> bool {
@@ -380,6 +392,7 @@ impl MacLine {
             reach: Reach::default(),
             behind: None,
             wordless: 0,
+            stood: Vec::new(),
         })
     }
 
@@ -513,10 +526,9 @@ impl MacLine {
 
     /// Whether a row is still where it was found.
     fn stands(&self, row: &Node) -> bool {
-        self.handles.get(row.handle).is_some_and(|element| {
-            let top = pair_attribute(element.0, "AXPosition", AX_VALUE_POINT).b;
-            (top - row.frame.y).abs() < 0.5
-        })
+        self.handles
+            .get(row.handle)
+            .is_some_and(|element| (top_of(element) - row.frame.y).abs() < 0.5)
     }
 
     /// The rows of a list, once it stands still.
@@ -557,7 +569,23 @@ impl MacLine {
             }
             rows = self.rows_now(list);
         }
+        self.remember(&rows);
         rows
+    }
+
+    /// Keep a few rows, from the top to the foot of the list, to see it move by.
+    fn remember(&mut self, rows: &[Node]) {
+        let mut some = vec![0, rows.len() / 2, rows.len().saturating_sub(1)];
+        some.dedup();
+        self.stood = some
+            .into_iter()
+            .filter_map(|at| rows.get(at))
+            .filter_map(|row| self.handles.get(row.handle)?.again())
+            .map(|element| {
+                let top = top_of(&element);
+                (element, top)
+            })
+            .collect();
     }
 
     /// The rows of a list as they are found right now, at rest or not.
@@ -755,6 +783,36 @@ impl Screen for MacLine {
 
     fn reading_chat(&mut self, title: &str) {
         self.reading_behind(title);
+    }
+
+    /// (LINE goes only so far for one event, however far it is told to.)
+    fn turns_at_once(&self) -> usize {
+        20
+    }
+
+    /// The list glides after the wheel, a little later than it was turned. It rests when its
+    /// rows have left where they stood and stay where they are for a while. A list that does
+    /// not go at all is given the whole time.
+    fn rests(&mut self, most: Duration) -> bool {
+        if self.stood.is_empty() {
+            return false;
+        }
+        let began = Instant::now();
+        let places = |rows: &[(Cf, f64)]| rows.iter().map(|row| top_of(&row.0)).collect::<Vec<_>>();
+        let mut last: Vec<f64> = self.stood.iter().map(|row| row.1).collect();
+        let first = last.clone();
+        let mut since = began;
+        while began.elapsed() < most {
+            std::thread::sleep(LOOK_FOR_REST);
+            let now = places(&self.stood);
+            if now != last {
+                last = now;
+                since = Instant::now();
+            } else if last != first && since.elapsed() >= CALM {
+                break;
+            }
+        }
+        true
     }
 
     fn rows_touch(&self) -> bool {
