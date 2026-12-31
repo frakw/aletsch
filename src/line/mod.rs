@@ -2,6 +2,7 @@
 
 pub mod parse;
 pub mod phone;
+mod runs;
 
 use crate::control::Control;
 use crate::keep::{Keeper, Shots};
@@ -474,6 +475,8 @@ struct Strip {
     /// of its stretches the one of the strip it is, and what a row's place in the chat is
     /// more than its place on the screen less how far the screen says the list had gone.
     told: Vec<(u32, usize, f64)>,
+    /// By how much the list went less far than told, where the rows left no doubt.
+    falls: Vec<f64>,
     /// Whether the list is known to stand at its newest end (it would not go further that
     /// way): a look there that shares nothing with what is known is newer than all of it.
     newest: bool,
@@ -787,6 +790,15 @@ impl Strip {
         if self.exact {
             return Some(expected);
         }
+        if let Some(run) = self.run(now, expected) {
+            // (After a way back every row in view is known already: one that is not found again
+            // there is no reason to believe the told way, by which it would be written twice.)
+            return if run.none {
+                (run.told || expected >= 0.0 && !self.hidden(now, expected)).then_some(expected)
+            } else {
+                (!run.open).then_some(run.shift)
+            };
+        }
         let whole = |rows: &[Seen]| rows.iter().any(Seen::whole);
         // What shares nothing with the last look may still show rows that were taken in
         // before it (the list went back by itself): then it stands where those are.
@@ -914,9 +926,33 @@ impl Strip {
         if self.read || !self.sure {
             return false;
         }
+        self.hidden(now, expected)
+            || self.known_again(now).any(|(old, new)| {
+                way(old, new).is_some_and(|way| way > expected + SHIFT)
+                    || matches!(
+                        (&old.entry, &new.entry),
+                        (
+                            Entry::Piece { upper: false, .. },
+                            Entry::Piece { upper: true, .. }
+                        )
+                    ) && old.top + old.height + expected < new.top
+            })
+    }
+
+    /// Whether something of the last look ought to be in view by the told distance, and is not.
+    fn hidden(&self, now: &[Seen], expected: f64) -> bool {
         let gone = now.first().zip(now.last()).is_some_and(|(first, last)| {
             let view = first.top + 60.0..last.top + last.height - 60.0;
             self.last.iter().any(|old| {
+                // A whole message none of these rows may be.
+                if matches!(old.entry, Entry::Item(Item::Message { .. }))
+                    && view.contains(&(old.top + expected))
+                    && !now.iter().any(|new| {
+                        way(old, new).is_some() || !new.whole() && !unlike(&old.entry, &new.entry)
+                    })
+                {
+                    return true;
+                }
                 // Of an upper end, or a part that does not show its words, too little is known.
                 let says = !matches!(
                     &old.entry,
@@ -956,19 +992,7 @@ impl Strip {
             matches!(old.entry, Entry::Piece { upper: false, .. })
                 && now.iter().any(|new| begins(new) && room.contains(&new.top))
         });
-        gone || below
-            || inside
-            || self.photo_gone(now, expected)
-            || self.known_again(now).any(|(old, new)| {
-                way(old, new).is_some_and(|way| way > expected + SHIFT)
-                    || matches!(
-                        (&old.entry, &new.entry),
-                        (
-                            Entry::Piece { upper: false, .. },
-                            Entry::Piece { upper: true, .. }
-                        )
-                    ) && old.top + old.height + expected < new.top
-            })
+        gone || below || inside || self.photo_gone(now, expected)
     }
 
     /// Whether a photo (or the like) that ought to stand in this look has none of its minute
@@ -1127,7 +1151,20 @@ impl Strip {
         // that changed its height, where little else is in view.
         let found = found.filter(|found| self.read || !self.parted(&now, *found));
         let mut settled = false;
+        let mut again = std::collections::HashMap::new();
+        if let Some(mut run) = self.run(&now, expected)
+            && (!run.none || moved.is_some())
+        {
+            settled = true;
+            if !run.none {
+                // Where nothing told which run it is even after going back, the best one is
+                // taken, so that no known row is written anew, and that is told as a gap.
+                again = self.lay(&mut run, &now, expected);
+                moved = Some(run.shift);
+            }
+        }
         if self.begun
+            && !settled
             && !self.read
             && found.is_none()
             && let Some(by) = moved
@@ -1230,7 +1267,11 @@ impl Strip {
         self.last_offset = self.offset;
         let mut gained = 0;
         let mut ids = Vec::with_capacity(now.len());
-        for row in &now {
+        for (place, row) in now.iter().enumerate() {
+            if let Some(id) = again.get(&place) {
+                ids.push(*id);
+                continue;
+            }
             // A lower part is put just above its lower end: after everything above the row
             // and before everything below it, wherever the row begins. Not so near the end
             // that it would be taken for the row that follows.
@@ -2453,6 +2494,8 @@ impl<'a> Reader<'a> {
         let mut blank = 0;
         // How many looks could not be joined since the last one that brought new rows.
         let mut astray = 0;
+        // How many looks in a row were joined and brought no new row.
+        let mut barren = 0;
         // The list stands at its end now, so the row at its lower edge is whole.
         let mut edges = Edges {
             top: false,
@@ -2536,7 +2579,10 @@ impl<'a> Reader<'a> {
                 ended = Ended::Left;
                 break;
             }
-            if apart && lost < 6 && !strip.newest {
+            // (Where an app tells its rows and the way, rows known from before join too, and going
+            // back always comes to such.)
+            let tries = if strip.sure && !strip.read { 20 } else { 6 };
+            if apart && lost < tries && !strip.newest {
                 lost += 1;
                 astray += 1;
                 step = (step / 2.0).round().max((list.height * 0.15).round());
@@ -2589,6 +2635,7 @@ impl<'a> Reader<'a> {
             if gained > 0 {
                 astray = 0;
             }
+            barren = if gained > 0 { 0 } else { barren + 1 };
             self.tell(strip.rows.len(), oldest_day_in_view);
             if let (Some(since), Some(day)) = (self.options.since, oldest_day_in_view)
                 && day < since
@@ -2666,6 +2713,18 @@ impl<'a> Reader<'a> {
             }
             if moved.is_some() {
                 step = (step * 1.5).round().min(full_step);
+            }
+            if strip.sure && !strip.read && still == 0 {
+                // Expired photos that fall together can throw the list back to where it was,
+                // each time the same way: steps of other lengths get over them.
+                if barren >= 6 {
+                    step = (full_step * (1.0 - 0.12 * f64::from(barren % 5))).round();
+                }
+                if barren >= 40 {
+                    strip.gaps += 1;
+                    ended = Ended::Stuck;
+                    break;
+                }
             }
             asked = step;
             if let Err(error) = self.screen.scroll(list, step) {
