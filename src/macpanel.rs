@@ -12,11 +12,11 @@
 use crate::control::Control;
 use crate::helper::{self, Area, Part, Picture, Shown, Words};
 use crate::macos::{OnScreen, windows_on_screen};
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow};
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::sync::atomic::{AtomicI64, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicPtr, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Id = *mut c_void;
 type Sel = *const c_void;
@@ -305,6 +305,9 @@ unsafe extern "C" fn from_the_top(_: Id, _: Sel) -> i8 {
 unsafe extern "C" fn nothing(_: Id, _: Sel, _: Id) {}
 
 unsafe extern "C" fn released(_: Id, _: Sel, event: Id) {
+    if OPEN.load(Ordering::SeqCst) {
+        return;
+    }
     let guard = FACE.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(face) = guard.as_ref() else { return };
     // SAFETY: AppKit hands in the event; the view is its own.
@@ -606,6 +609,7 @@ impl Panel {
 impl Drop for Panel {
     fn drop(&mut self) {
         WINDOW.store(std::ptr::null_mut(), Ordering::SeqCst);
+        OPEN.store(false, Ordering::SeqCst);
         NUMBER.store(0, Ordering::SeqCst);
         *FACE.lock().unwrap_or_else(PoisonError::into_inner) = None;
         // SAFETY: the window is live until here.
@@ -620,56 +624,71 @@ impl Drop for Panel {
     }
 }
 
-/// What the first thread is asked to do with the cover.
-struct Ask {
-    /// The place of the screen the mouse is to be let through at; none: nowhere any more.
-    open: Option<(f64, f64)>,
-    /// Told whether it is so.
-    tell: mpsc::Sender<bool>,
+/// Whether the cover lets the mouse through right now, for an event of this program. A click
+/// that reaches the cover all the same is not the user's then.
+static OPEN: AtomicBool = AtomicBool::new(false);
+
+/// What the first thread is asked about the cover.
+enum Ask {
+    /// To let the mouse through, or to take it again.
+    Open(bool),
+    /// Whether the mouse goes past the cover at this place of the screen.
+    Free(f64, f64),
 }
 
-unsafe extern "C" fn answer(ask: *mut c_void) {
+unsafe extern "C" fn answer(asked: *mut c_void) {
     // SAFETY: `ask` hands a box over, once; this runs on the first thread, where the window
     // is made and let go, so it is live if it is there.
     unsafe {
-        let ask = Box::from_raw(ask.cast::<Ask>());
+        let asked = Box::from_raw(asked.cast::<(Ask, mpsc::Sender<bool>)>());
+        let (what, tell) = *asked;
         let window = WINDOW.load(Ordering::SeqCst);
-        if window.is_null() {
-            let _ = ask.tell.send(true);
-            return;
-        }
-        send!((); window, c"setIgnoresMouseEvents:", i8::from(ask.open.is_some()) => i8);
-        let mut done = true;
-        if let Some((x, y)) = ask.open {
-            // The window server is asked what a click there would hit, until it is no more
-            // the cover.
-            let place = Pair {
-                a: x,
-                b: CGDisplayBounds(CGMainDisplayID()).height - y,
-            };
-            let mine = send!(isize; window, c"windowNumber");
-            let class = objc_getClass(c"NSWindow".as_ptr());
-            for _ in 0..50 {
-                let hit = send!(isize; class, c"windowNumberAtPoint:belowWindowWithWindowNumber:",
-                    place => Pair, 0 => isize);
-                done = hit != mine;
-                if done {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(2));
+        let yes = match what {
+            _ if window.is_null() => true,
+            Ask::Open(open) => {
+                OPEN.store(open, Ordering::SeqCst);
+                send!((); window, c"setIgnoresMouseEvents:", i8::from(open) => i8);
+                true
             }
-        }
-        let _ = ask.tell.send(done);
+            Ask::Free(x, y) => {
+                // The window server is asked what a click there would hit.
+                let place = Pair {
+                    a: x,
+                    b: CGDisplayBounds(CGMainDisplayID()).height - y,
+                };
+                let hit = send!(isize; objc_getClass(c"NSWindow".as_ptr()),
+                    c"windowNumberAtPoint:belowWindowWithWindowNumber:",
+                    place => Pair, 0 => isize);
+                hit != send!(isize; window, c"windowNumber")
+            }
+        };
+        let _ = tell.send(yes);
     }
 }
 
-/// Have the first thread open or close the cover, and wait until it is so.
-fn ask(open: Option<(f64, f64)>) -> bool {
+/// Ask the first thread, and wait for its answer.
+fn ask(what: Ask) -> bool {
     let (tell, told) = mpsc::channel();
-    let ask = Box::into_raw(Box::new(Ask { open, tell }));
+    let asked = Box::into_raw(Box::new((what, tell)));
     // SAFETY: the box is taken back by `answer`, which is called once.
-    unsafe { dispatch_async_f(&raw const _dispatch_main_q, ask.cast(), answer) };
+    unsafe { dispatch_async_f(&raw const _dispatch_main_q, asked.cast(), answer) };
     told.recv_timeout(Duration::from_secs(3)).unwrap_or(false)
+}
+
+/// Let the mouse through the cover, and wait until the window server knows. It is told only
+/// once the first thread goes on with its loop, so the asking is done a little at a time.
+fn open_at((x, y): (f64, f64)) -> bool {
+    if !ask(Ask::Open(true)) {
+        return false;
+    }
+    let began = Instant::now();
+    while began.elapsed() < Duration::from_secs(2) {
+        if ask(Ask::Free(x, y)) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(3));
+    }
+    false
 }
 
 /// The mark of the last event of this program that was seen on its way to an app, and the
@@ -747,44 +766,59 @@ fn watching() -> bool {
 
 /// Send mouse events to what lies under the cover at a place of the screen: `post` sends them,
 /// the last of them with the mark it is given in [`FIELD_MARK`]. The cover lets the mouse
-/// through only until that one is seen on its way to an app.
-pub fn past_the_cover(at: (f64, f64), post: impl FnOnce(i64) -> Result<()>) -> Result<()> {
+/// through only until that one is seen on its way to an app; if that was this program, the
+/// cover took it, and it is sent again. (Or another window of this program lies there: the
+/// reading finds out by itself that the list did not move, and brings LINE back in front.)
+pub fn past_the_cover(at: (f64, f64), post: impl Fn(i64) -> Result<()>) -> Result<()> {
     static LAST: AtomicI64 = AtomicI64::new(MARKS);
     if WINDOW.load(Ordering::SeqCst).is_null() {
         return post(0);
     }
-    let mark = LAST.fetch_add(1, Ordering::SeqCst) + 1;
     let watched = watching();
-    let began = std::time::Instant::now();
-    if !ask(Some(at)) {
-        ask(None);
-        bail!("the cover over LINE's window did not let a turn of the wheel or a click through");
-    }
-    let opened = began.elapsed();
-    let sent = post(mark);
-    let mut to = None;
-    if sent.is_ok() {
-        if watched {
-            let guard = SEEN.0.lock().unwrap_or_else(PoisonError::into_inner);
-            let (guard, _) = SEEN
-                .1
-                .wait_timeout_while(guard, Duration::from_millis(600), |seen| seen.0 != mark)
-                .unwrap_or_else(PoisonError::into_inner);
-            to = (guard.0 == mark).then_some(guard.1);
+    let own = i64::from(std::process::id());
+    let began = Instant::now();
+    let mut outcome = Err(anyhow!(
+        "the cover over LINE's window did not let a turn of the wheel or a click through"
+    ));
+    for _ in 0..3 {
+        if !open_at(at) {
+            break;
+        }
+        let opened = began.elapsed();
+        let mark = LAST.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Err(error) = post(mark) {
+            outcome = Err(error);
+            break;
+        }
+        let to = if watched {
+            seen(mark)
         } else {
             // Nothing tells when it arrived: long enough for it.
             std::thread::sleep(Duration::from_millis(100));
+            None
+        };
+        if std::env::var_os("ALETSCH_TRACE").is_some() {
+            eprintln!(
+                "past the cover: open after {} ms, on its way to {to:?} after {} ms",
+                opened.as_millis(),
+                began.elapsed().as_millis()
+            );
+        }
+        outcome = Ok(());
+        if to != Some(own) {
+            break;
         }
     }
-    let arrived = began.elapsed();
-    ask(None);
-    if std::env::var_os("ALETSCH_TRACE").is_some() {
-        eprintln!(
-            "past the cover: open after {} ms, on its way to {to:?} after {} ms, closed after {} ms",
-            opened.as_millis(),
-            arrived.as_millis(),
-            began.elapsed().as_millis()
-        );
-    }
-    sent
+    ask(Ask::Open(false));
+    outcome
+}
+
+/// The process the event with this mark went to, once it is seen; none if it is not seen.
+fn seen(mark: i64) -> Option<i64> {
+    let guard = SEEN.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let (guard, _) = SEEN
+        .1
+        .wait_timeout_while(guard, Duration::from_millis(600), |seen| seen.0 != mark)
+        .unwrap_or_else(PoisonError::into_inner);
+    (guard.0 == mark).then_some(guard.1)
 }

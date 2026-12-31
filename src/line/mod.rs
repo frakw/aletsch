@@ -1951,6 +1951,8 @@ pub struct Options {
 pub struct Progress {
     /// Rows of the chat gathered so far (messages, days, notices).
     pub rows: usize,
+    /// Those of them that are messages.
+    pub messages: usize,
     /// The oldest day reached.
     pub oldest: Option<NaiveDate>,
     /// Rows the picture of the screen was laid against.
@@ -2205,6 +2207,7 @@ impl<'a> Reader<'a> {
         self.control.set_read(messages, oldest.or(self.told.oldest));
         let now = Progress {
             rows,
+            messages,
             oldest: oldest.or(self.told.oldest),
             checked: match &self.check {
                 Some(check) => check.rows(),

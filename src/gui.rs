@@ -133,7 +133,7 @@ impl Render for Backup {
                 "Open the chat in LINE, then press Start",
             )
         };
-        let progress = if running || !self.result.is_empty() {
+        let progress = if running || self.status.progress.rows > 0 {
             progress_line(self.status.progress, self.chinese)
         } else {
             self.words(

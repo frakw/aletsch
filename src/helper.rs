@@ -242,7 +242,7 @@ pub struct Picture {
 }
 
 pub const BAR_HEIGHT: f64 = 56.0;
-const BAR_WIDTH: f64 = 470.0;
+const BAR_WIDTH: f64 = 560.0;
 const EDGE: f64 = 8.0;
 
 /// Where the cover or the bar is, in a window of this size whose uppermost part, `top` high,

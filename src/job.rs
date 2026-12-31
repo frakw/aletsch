@@ -726,19 +726,29 @@ pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
 
 /// One line of where a run stands.
 pub fn progress_line(progress: Progress, chinese: bool) -> String {
+    if progress.rows == 0 {
+        return (if chinese {
+            "正在準備…"
+        } else {
+            "Getting ready…"
+        })
+        .to_string();
+    }
     let oldest = progress
         .oldest
         .map(|day| day.format("%Y-%m-%d").to_string())
         .unwrap_or_else(|| "…".to_string());
+    let checked = match (progress.checked, chinese) {
+        (0, _) => String::new(),
+        (checked, true) => format!("，已核對 {checked} 則"),
+        (checked, false) => format!(", {checked} checked against the screen"),
+    };
     if chinese {
-        format!(
-            "已讀 {} 列，讀到 {oldest}，已對照畫面 {} 列",
-            progress.rows, progress.checked
-        )
+        format!("已讀 {} 則訊息，讀到 {oldest}{checked}", progress.messages)
     } else {
         format!(
-            "{} rows read, back to {oldest}, {} checked against the screen",
-            progress.rows, progress.checked
+            "{} messages read, back to {oldest}{checked}",
+            progress.messages
         )
     }
 }
