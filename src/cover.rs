@@ -61,8 +61,10 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// Set when the panel is to go; a close asked for by anyone else is not followed.
 static LEAVING: AtomicBool = AtomicBool::new(false);
 
-/// How much of the top of LINE's window the panel leaves free.
-static TOP: AtomicI32 = AtomicI32::new(0);
+/// How much of the top of LINE's window the panel leaves free; less than nothing: not told yet.
+static TOP: AtomicI32 = AtomicI32::new(-1);
+/// What is left free until it is told, in units of a screen at 100 %.
+const USUAL_TOP: f64 = 34.0;
 
 const TICK: u32 = 100;
 
@@ -227,8 +229,11 @@ fn place(window: HWND) {
         }
         // The strip with the window's own buttons stays free: the user can still move the
         // window and put it away.
-        let top = TOP.load(Ordering::SeqCst).clamp(0, 80);
         let scale = scale_of(window);
+        let top = match TOP.load(Ordering::SeqCst) {
+            told @ 0.. => told.min(80),
+            _ => (USUAL_TOP * scale).round() as i32,
+        };
         let units = |length: i32| f64::from(length) / scale;
         let area = helper::area(
             &shown,

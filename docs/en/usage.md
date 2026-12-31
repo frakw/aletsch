@@ -58,9 +58,21 @@ When run in a terminal, aletsch saves the backup to the current folder.
 | `aletsch --me Ann` | Set your own name in the backup (default: 我) |
 | `aletsch --ocr off` | Skip the screenshot check, which is faster |
 | `aletsch --keep-screens` | Also save the chat screens |
+| `aletsch --watch` | Keep LINE visible during the backup |
+| `aletsch --no-panel` | Do not cover LINE, and show no progress over it |
 | `aletsch gui` | Open the window |
 
 Press Ctrl-C to stop early. Everything read so far is saved. `aletsch --help` lists all options.
+
+## The cover during a backup
+
+When you back up from LINE on a computer, aletsch covers the LINE window so you cannot click it by accident. The cover shows how many messages have been read, how far back it is, and the time.
+
+- **Stop** ends the backup. Everything read so far is saved.
+- **Hide cover** shrinks it to a small bar in the top right corner, so you can watch. The backup keeps running, so please do not use LINE.
+- **Show cover** covers LINE again.
+
+To see LINE from the start, tick **Show LINE while reading** in the window, or add `--watch`.
 
 ## Very long chats
 

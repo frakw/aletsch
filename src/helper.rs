@@ -19,6 +19,8 @@ pub struct Words {
     pub careful: &'static str,
     pub paused: &'static str,
     pub resume: &'static str,
+    /// Before the first message is read.
+    ready: &'static str,
     read: fn(&str) -> String,
     chats: fn(&str) -> String,
     back_to: fn(&str) -> String,
@@ -35,6 +37,7 @@ const ZH: Words = Words {
     careful: "備份進行中，請不要操作 LINE",
     paused: "備份已暫停",
     resume: "繼續",
+    ready: "正在準備…",
     read: |n| format!("已讀 {n} 則訊息"),
     chats: |n| format!("已讀 {n} 個聊天"),
     back_to: |day| format!("讀到 {day}"),
@@ -50,6 +53,7 @@ const EN: Words = Words {
     careful: "Backing up. Please do not use LINE",
     paused: "Backup paused",
     resume: "Continue",
+    ready: "Getting ready…",
     read: |n| format!("{n} messages read"),
     chats: |n| format!("{n} chats read"),
     back_to: |day| format!("Back to {day}"),
@@ -65,6 +69,7 @@ const JA: Words = Words {
     careful: "バックアップ中です。LINE を操作しないでください",
     paused: "バックアップを一時停止中",
     resume: "再開",
+    ready: "準備しています…",
     read: |n| format!("メッセージ {n} 件"),
     chats: |n| format!("トーク {n} 件"),
     back_to: |day| format!("{day} まで"),
@@ -80,6 +85,7 @@ const TH: Words = Words {
     careful: "กำลังสำรองข้อมูล โปรดอย่าใช้งาน LINE",
     paused: "หยุดสำรองข้อมูลชั่วคราว",
     resume: "ทำต่อ",
+    ready: "กำลังเตรียม…",
     read: |n| format!("อ่านแล้ว {n} ข้อความ"),
     chats: |n| format!("อ่านแล้ว {n} แชท"),
     back_to: |day| format!("ถึงวันที่ {day}"),
@@ -141,6 +147,8 @@ impl Shown {
     fn count(&self, words: &Words) -> String {
         if self.total > 0 {
             (words.chats)(&format!("{} / {}", grouped(self.done), grouped(self.total)))
+        } else if self.messages == 0 {
+            words.ready.to_string()
         } else {
             (words.read)(&grouped(self.messages))
         }
@@ -419,6 +427,8 @@ mod tests {
     #[test]
     fn the_cover_tells_how_far_the_reading_is() {
         let control = Control::default();
+        let text = all(&Picture::of(&Shown::of(&control), &ZH, 800.0, 600.0));
+        assert!(text.contains("正在準備") && !text.contains("0 則"));
         control.set_read(1234, chrono::NaiveDate::from_ymd_opt(2026, 1, 31));
         let shown = Shown::of(&control);
         let text = all(&Picture::of(&shown, words("zh-Hant-TW"), 800.0, 600.0));

@@ -2,6 +2,12 @@
 
 [中文](CHANGELOG.md)
 
+## Unreleased
+
+- **The same backup screen on Windows and Mac**: LINE's window is covered during a backup so you cannot click it by accident. The cover shows the progress and a Stop button.
+- **You can hide the cover and watch**: the backup keeps running. Tick **Show LINE while reading** or add `--watch` to start that way.
+- `--no-panel` now works on Windows too.
+
 ## 0.2.0
 
 ### New
