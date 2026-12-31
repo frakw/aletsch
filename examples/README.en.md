@@ -28,7 +28,7 @@ One line per message: time, sender and text, separated by tabs. A date line come
 | `format` | Format version, currently `aletsch-transcript/2` |
 | `source` | `line-windows`, `line-mac`, `line-android` (with a computer) or `line-android-app` |
 | `title` | Chat name |
-| `reached_start` | Whether the start of the chat was reached. Always `false` for LINE on a computer, which may not have every message |
+| `reached_start` | Whether the start of the whole chat was definitely reached. Always `false` for LINE on a computer, which cannot tell whether the phone has older messages |
 | `ended` | Why reading stopped; see below |
 | `read_back_to` | The oldest day read, if the start was not reached |
 | `gaps` | Number of places that could not be joined, where messages may be missing |
@@ -49,7 +49,7 @@ One line per message: time, sender and text, separated by tabs. A date line come
 
 ### The check score, `seen`
 
-How much of the message was also found in the screenshot. `100` means all of it.
+How much of the message was also found in the screenshot. `100` means all of it. It is not an accuracy score for the whole backup.
 
 **A low score does not mean the text is wrong.** `text` comes from LINE and is usually correct. Low scores mostly come from recognition struggling with things like links and emoji. If there is no `seen`, the message was not checked.
 

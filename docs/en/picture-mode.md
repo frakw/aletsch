@@ -19,7 +19,7 @@ Screenshots are sent to the service you choose. Please read the [privacy notes](
 
 ## Accuracy
 
-A message counts as "readable" when at least 85% of its text matches the default mode. A program does this comparison, not a person.
+A message counts as "readable" when at least 85% of its text matches the default mode, not counting spaces, punctuation and emoji. A program does this comparison, not a person.
 
 | Platform | Tested on | Readable | Missed messages |
 |---|---|---|---|
@@ -45,6 +45,8 @@ All of these chats had a plain background, and each platform was tested on one d
 
 ## Switching to a plain background
 
+**This changes your chat background and does not change it back.** Only your own view changes; other people see no difference.
+
 With `--plain-background`, aletsch uses LINE's own menus to switch a chat to a single-color background before reading. To change the background without backing up, use `aletsch background`.
 
 ```
@@ -53,7 +55,6 @@ aletsch background                # LINE on a computer
 aletsch --android background      # Android phone
 ```
 
-- **The old background is not restored.** Only your own view changes; other people see no difference.
 - You can add a color number, for example `--plain-background 2`.
 - If a menu cannot be found, aletsch stops, explains why, and changes nothing.
 - On Windows, changing the background of a group or community requires picture mode and moves the mouse.

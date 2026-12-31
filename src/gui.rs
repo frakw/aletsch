@@ -3,14 +3,19 @@
 
 use aletsch::job::{Job, Settings, Status, chinese, progress_line, report};
 use gpui::{
-    App, Bounds, Context, Div, Stateful, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
-    prelude::*, px, rgb, size,
+    App, Bounds, Context, Div, FontWeight, Image, ImageFormat, SharedString, Stateful,
+    TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowOptions, div, img, prelude::*,
+    px, rgb, size,
 };
 use gpui_platform::application;
+use std::sync::Arc;
 use std::time::Duration;
 
 struct Backup {
     settings: Settings,
+    /// The phone that was named when the window was opened, if one was.
+    serial: String,
+    logo: Arc<Image>,
     chinese: bool,
     job: Option<Job>,
     status: Status,
@@ -33,15 +38,16 @@ impl Backup {
         self.result.clear();
         self.failed = None;
         self.status = Status::default();
-        self.job = Some(Job::start(self.settings.clone()));
+        let job = Job::start(self.settings.clone());
         #[cfg(target_os = "macos")]
-        if self.settings.android.is_none() {
-            self.panel = aletsch::macpanel::Panel::within_app();
+        if self.settings.android.is_none() && !self.settings.no_panel {
+            self.panel = aletsch::macpanel::Panel::within_app(job.control());
         }
+        self.job = Some(job);
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(200))
+                    .timer(Duration::from_millis(100))
                     .await;
                 let going = this.update(cx, |this, cx| {
                     this.look();
@@ -67,28 +73,13 @@ impl Backup {
     /// Take in where the run stands, and what it came to once it is done.
     fn look(&mut self) {
         let Some(job) = &mut self.job else { return };
-        let before = self.status.window;
         self.status = job.status();
         #[cfg(target_os = "macos")]
-        if let Some(panel) = &mut self.panel {
-            if let Some((window, messages)) = self.status.window
-                && before != self.status.window
-            {
-                panel.place(window, messages);
-            }
-            let hint = (
-                "要停止：按 aletsch 視窗的「停止」",
-                "To stop: Stop in aletsch's window",
-            );
-            panel.say(&aletsch::job::panel_text(
-                self.status.progress,
-                self.chinese,
-                job.stopping(),
-                hint,
-            ));
+        if self.status.window.is_some()
+            && let Some(panel) = &mut self.panel
+        {
+            panel.look();
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = before;
         if job.finished() {
             match job.outcome() {
                 Ok(outcome) => self.result = report(&outcome, self.chinese),
@@ -103,135 +94,478 @@ impl Backup {
     }
 }
 
-fn button(id: &'static str, label: &'static str, live: bool) -> Stateful<Div> {
-    let button = div()
-        .id(id)
-        .px_5()
-        .py_2()
-        .rounded_md()
-        .text_color(rgb(if live { 0xffffff } else { 0x8a8f98 }))
-        .bg(rgb(if live { 0x2f6fed } else { 0x2b2e35 }))
-        .child(label);
-    if live {
-        button
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(0x4a84f5)))
-            .active(|style| style.bg(rgb(0x1f57c8)))
-    } else {
-        button
-    }
+/// What to do about an error that is met often, in Chinese.
+fn hint(error: &str) -> Option<&'static str> {
+    [
+        (
+            "No Android device answers",
+            "找不到手機。請接上 USB 線、打開「USB 偵錯」，並在手機上按「允許」。",
+        ),
+        (
+            "The Android device is not ready",
+            "手機還沒準備好。請解鎖手機，並在詢問時按「允許」。",
+        ),
+        (
+            "platform-tools",
+            "找不到 Android 的 platform-tools。請把 aletsch 放進 platform-tools 資料夾。",
+        ),
+        (
+            "more than one device",
+            "接了不只一支手機，請只留下要備份的那一支。",
+        ),
+        (
+            "needs Android 11",
+            "背景備份需要 Android 11 以上，請改用「前景」。",
+        ),
+        ("second screen", "這支手機不能背景備份，請改用「前景」。"),
+        ("LINE is not installed", "手機上沒有安裝 LINE。"),
+        (
+            "LINE shows no chat",
+            "LINE 沒有開著聊天。請先打開要備份的聊天。",
+        ),
+        (
+            "LINE for Mac is not running",
+            "LINE 沒有開啟。請先打開 LINE 並登入。",
+        ),
+        (
+            "LINE's window is not open",
+            "LINE 沒有開啟。請先打開 LINE 並登入，視窗不要縮小。",
+        ),
+        (
+            "LINE has no window",
+            "找不到 LINE 的視窗。請打開 LINE，視窗不要縮小。",
+        ),
+        (
+            "LINE has no open window",
+            "找不到 LINE 的視窗。請打開 LINE，視窗不要縮小。",
+        ),
+        ("screen of this Mac", "Mac 的螢幕鎖住了，請解鎖後再試一次。"),
+    ]
+    .into_iter()
+    .find(|(told, _)| error.contains(told))
+    .map(|(_, hint)| hint)
 }
 
-impl Render for Backup {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let running = self.job.is_some();
-        let stopping = self.job.as_ref().is_some_and(Job::stopping);
-        let state = if stopping {
-            self.words(
-                "正在停止，已讀到的內容會存下來…",
-                "Stopping. What was read will be saved…",
-            )
-        } else if running {
-            self.words(
-                "備份進行中，請先不要操作 LINE",
-                "Backing up. Please do not use LINE until it finishes",
-            )
-        } else if self.settings.android.is_some() {
-            self.words(
-                "在手機的 LINE 打開要備份的聊天，然後按「開始」",
-                "Open the chat in LINE on your phone, then press Start",
-            )
-        } else {
-            self.words(
-                "在 LINE 打開要備份的聊天，然後按「開始」",
-                "Open the chat in LINE, then press Start",
-            )
-        };
-        let progress = if running || !self.result.is_empty() {
-            progress_line(self.status.progress, self.chinese)
-        } else {
-            self.words(
-                "只備份文字，不包含照片、影片和檔案",
-                "Text only. Photos, videos and files are not backed up",
-            )
-            .to_string()
-        };
-        let folder = format!(
-            "{} {}",
-            self.words("存到：", "Saved to:"),
-            self.settings.out.display()
-        );
-        let keeps = self.settings.keep_screens;
-        let keep = div()
-            .id("keep")
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(format!(
-                "{} {}",
-                if keeps { "☑" } else { "☐" },
-                self.words(
-                    "同時保留聊天畫面，方便日後對照",
-                    "Also keep the screens, to look back at later",
-                )
-            ))
-            .child(div().text_xs().text_color(rgb(0x9aa0a8)).child(self.words(
-                "圖片沒有加密，打開就看得到聊天內容。手機的聊天每一百則大約占 6 到 7 MB，照片多時會更大。",
-                "The images are not encrypted and show the chat in full. Expect 6 to 7 MB per hundred messages from a phone, more with many photos.",
-            )));
-        let keep = if running {
-            keep.opacity(0.5)
-        } else {
-            keep.cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.settings.keep_screens = !this.settings.keep_screens;
-                    cx.notify();
-                }))
-        };
-        let mut page = div()
-            .size_full()
+/// The colours of the logo, light and dark: the same as in the Android app and on the cover.
+#[derive(Clone, Copy)]
+struct Look {
+    /// Behind everything, on the cards, and on what stands on a card.
+    ground: u32,
+    card: u32,
+    well: u32,
+    ink: u32,
+    soft: u32,
+    line: u32,
+    terra: u32,
+    on_terra: u32,
+}
+
+impl Look {
+    fn of(window: &Window) -> Self {
+        match window.appearance() {
+            WindowAppearance::Dark | WindowAppearance::VibrantDark => Self {
+                ground: 0x1b1512,
+                card: 0x2a211d,
+                well: 0x3a2f29,
+                ink: 0xf5ece6,
+                soft: 0xbcaca2,
+                line: 0x43372f,
+                terra: 0xdd957a,
+                on_terra: 0x2a1610,
+            },
+            _ => Self {
+                ground: 0xf7f2ee,
+                card: 0xfffdfb,
+                well: 0xf3e9e2,
+                ink: 0x2a211d,
+                soft: 0x6f625b,
+                line: 0xe6dbd3,
+                terra: 0xb86248,
+                on_terra: 0xffffff,
+            },
+        }
+    }
+
+    fn card(self) -> Div {
+        div()
             .flex()
             .flex_col()
             .gap_3()
             .p_5()
-            .bg(rgb(0x17191d))
-            .text_color(rgb(0xe6e8eb))
-            .text_sm()
-            .child(div().text_xl().child("aletsch"))
-            .child(div().child(state))
-            .child(div().text_color(rgb(0x9aa0a8)).child(progress))
+            .rounded(px(18.0))
+            .bg(rgb(self.card))
+            .border_1()
+            .border_color(rgb(self.line))
+    }
+
+    fn small(self, words: impl Into<SharedString>) -> Div {
+        div()
+            .text_xs()
+            .text_color(rgb(self.soft))
+            .child(words.into())
+    }
+
+    /// `main` for what is to be done next, else one of the quieter ones.
+    fn button(
+        self,
+        id: &'static str,
+        label: &'static str,
+        main: bool,
+        live: bool,
+    ) -> Stateful<Div> {
+        let button = div()
+            .id(id)
+            .flex_1()
+            .py_3()
+            .rounded(px(14.0))
+            .text_center()
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(if main { self.on_terra } else { self.terra }))
+            .bg(rgb(if main { self.terra } else { self.well }))
+            .child(label);
+        if live {
+            button.cursor_pointer().hover(|style| style.opacity(0.88))
+        } else {
+            button.opacity(0.4)
+        }
+    }
+
+    /// One of two things to choose from, side by side.
+    fn choice(
+        self,
+        id: &'static str,
+        label: &'static str,
+        chosen: bool,
+        live: bool,
+    ) -> Stateful<Div> {
+        let choice = div()
+            .id(id)
+            .flex_1()
+            .py_2()
+            .rounded(px(10.0))
+            .text_center()
+            .text_color(rgb(if chosen { self.on_terra } else { self.terra }))
+            .when(chosen, |style| {
+                style.bg(rgb(self.terra)).font_weight(FontWeight::BOLD)
+            })
+            .child(label);
+        if live {
+            choice.cursor_pointer()
+        } else {
+            choice.opacity(0.5)
+        }
+    }
+
+    /// What the choices stand in.
+    fn choices(self) -> Div {
+        div()
+            .flex()
+            .gap_1()
+            .p_1()
+            .rounded(px(14.0))
+            .bg(rgb(self.well))
+    }
+
+    /// A setting that is on or off, with a word on what it does.
+    fn switch(
+        self,
+        id: &'static str,
+        label: &'static str,
+        about: &'static str,
+        on: bool,
+        live: bool,
+    ) -> Stateful<Div> {
+        let knob =
+            div()
+                .size(px(18.0))
+                .rounded_full()
+                .bg(rgb(if on { self.on_terra } else { self.card }));
+        let track = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .w(px(42.0))
+            .h(px(24.0))
+            .p(px(3.0))
+            .rounded_full()
+            .bg(rgb(if on { self.terra } else { self.line }))
+            .when(on, |style| style.justify_end())
+            .child(knob);
+        let switch = div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap_4()
             .child(
                 div()
                     .flex()
-                    .gap_3()
-                    .child(
-                        button("start", self.words("開始", "Start"), !running)
-                            .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
-                    )
-                    .child(
-                        button("stop", self.words("停止", "Stop"), running && !stopping)
-                            .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
-                    ),
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(label)
+                    .child(self.small(about)),
             )
-            .child(keep)
-            .child(div().text_xs().text_color(rgb(0x9aa0a8)).child(folder));
-        if let Some(failed) = &self.failed {
-            page = page.child(div().text_color(rgb(0xff7b72)).child(failed.clone()));
+            .child(track);
+        if live {
+            switch.cursor_pointer()
+        } else {
+            switch.opacity(0.5)
         }
-        if !self.result.is_empty() {
+    }
+}
+
+impl Render for Backup {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = Look::of(window);
+        let running = self.job.is_some();
+        let stopping = self.job.as_ref().is_some_and(Job::stopping);
+        let phone = self.settings.android.is_some();
+        let second = phone && self.settings.second_screen;
+        let done = !running && !self.result.is_empty();
+        let title = if stopping {
+            self.words("正在停止", "Stopping")
+        } else if running {
+            self.words("備份進行中", "Backing up")
+        } else if self.failed.is_some() {
+            self.words("備份沒有完成", "The backup did not finish")
+        } else if done {
+            self.words("備份結束", "The backup has ended")
+        } else {
+            self.words("打開要備份的聊天", "Open the chat to back up")
+        };
+        let next = if stopping {
+            self.words("已讀到的內容會存下來。", "What was read will be saved.")
+        } else if running && second {
+            self.words(
+                "手機可以照常使用，但請先不要打開 LINE。",
+                "You can use the phone, but please do not open LINE.",
+            )
+        } else if running {
+            self.words(
+                "請先不要操作 LINE。",
+                "Please do not use LINE until it finishes.",
+            )
+        } else if phone {
+            self.words(
+                "在手機的 LINE 打開聊天，然後按「開始備份」。",
+                "Open it in LINE on your phone, then press Start backup.",
+            )
+        } else {
+            self.words(
+                "在 LINE 打開聊天，然後按「開始備份」。",
+                "Open it in LINE, then press Start backup.",
+            )
+        };
+
+        let header = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(img(self.logo.clone()).size(px(48.0)).flex_none())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_weight(FontWeight::BOLD)
+                            .child("Aletsch"),
+                    )
+                    .child(look.small(self.words("阿萊奇備份器", "LINE chat backup"))),
+            );
+
+        let mut now = look
+            .card()
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(look.terra))
+                    .child(title),
+            )
+            .child(div().child(next));
+        if running {
+            now = now.child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .child(progress_line(self.status.progress, self.chinese)),
+            );
+        }
+        if let Some(failed) = &self.failed {
+            // In plain Chinese first where it is known what to do; what the program said stays.
+            if let Some(hint) = self.chinese.then(|| hint(failed)).flatten() {
+                now = now.child(div().child(hint));
+                now = now.child(look.small(failed.clone()));
+            } else {
+                now = now.child(div().child(failed.clone()));
+            }
+        }
+        if done {
             let mut lines = div()
                 .flex()
                 .flex_col()
                 .gap_1()
                 .p_3()
-                .rounded_md()
-                .bg(rgb(0x20232a));
+                .rounded(px(12.0))
+                .bg(rgb(look.well))
+                .text_xs();
             for line in &self.result {
                 lines = lines.child(div().child(line.clone()));
             }
-            page = page.child(lines);
+            now = now.child(lines);
         }
-        page
+        let now = now.child(div().flex().child(if running {
+            look.button("stop", self.words("停止", "Stop"), true, !stopping)
+                .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
+        } else {
+            look.button("start", self.words("開始備份", "Start backup"), true, true)
+                .on_click(cx.listener(|this, _, _, cx| this.start(cx)))
+        }));
+
+        // Where LINE is, and for a phone whether its own screen is used.
+        let mut from = look.choices();
+        for (id, label, on_phone) in [
+            (
+                "computer",
+                self.words("這台電腦的 LINE", "LINE on this computer"),
+                false,
+            ),
+            (
+                "phone",
+                self.words("接著電腦的 Android 手機", "Connected Android phone"),
+                true,
+            ),
+        ] {
+            let one = look.choice(id, label, phone == on_phone, !running);
+            from = from.child(if running {
+                one
+            } else {
+                one.on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings.android = on_phone.then(|| this.serial.clone());
+                    cx.notify();
+                }))
+            });
+        }
+        let ground = phone.then(|| {
+            let mut both = look.choices();
+            for (id, label, background) in [
+                ("front", self.words("前景", "Foreground"), false),
+                (
+                    "back",
+                    self.words("背景（實驗性）", "Background (experimental)"),
+                    true,
+                ),
+            ] {
+                let one = look.choice(id, label, second == background, !running);
+                both = both.child(if running {
+                    one
+                } else {
+                    one.on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.second_screen = background;
+                        cx.notify();
+                    }))
+                });
+            }
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(both)
+                .child(look.small(if second {
+                    self.words(
+                        "備份時手機可以用其他 App。途中打開 LINE 會讓備份停下，已讀到的內容會存下來。需要 Android 11 以上。",
+                        "You can use other apps on the phone meanwhile. Opening LINE ends the backup and saves what was read. Needs Android 11 or later.",
+                    )
+                } else {
+                    self.words(
+                        "手機會顯示 LINE 捲動的過程，備份時請不要使用手機。",
+                        "The phone shows LINE scrolling. Please do not use the phone meanwhile.",
+                    )
+                }))
+        });
+
+        // A bar over LINE in place of the cover; it follows the cover's own buttons.
+        let watches = match &self.job {
+            Some(job) => job.control().cover_hidden(),
+            None => self.settings.watch,
+        };
+        let watch = (!phone && !self.settings.no_panel).then(|| {
+            look.switch(
+                "cover",
+                self.words("讀取時顯示遮罩", "Cover LINE while reading"),
+                self.words(
+                    "關掉可以直接看讀取過程。",
+                    "Turn it off to watch the reading.",
+                ),
+                !watches,
+                true,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.settings.watch = !watches;
+                if let Some(job) = &this.job {
+                    job.control().hide_cover(!watches);
+                }
+                cx.notify();
+            }))
+        });
+        let keep = look.switch(
+            "keep",
+            self.words("同時保留聊天畫面", "Also keep the screens"),
+            self.words(
+                "方便日後對照。圖片沒有加密，每一百則約占 6 到 7 MB，照片多時會更大。",
+                "To look back at later. The images are not encrypted. Expect 6 to 7 MB per hundred messages, more with many photos.",
+            ),
+            self.settings.keep_screens,
+            !running,
+        );
+        let keep = if running {
+            keep
+        } else {
+            keep.on_click(cx.listener(|this, _, _, cx| {
+                this.settings.keep_screens = !this.settings.keep_screens;
+                cx.notify();
+            }))
+        };
+        let folder =
+            std::path::absolute(&self.settings.out).unwrap_or_else(|_| self.settings.out.clone());
+        let settings = look
+            .card()
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .child(self.words("設定", "Settings")),
+            )
+            .child(from)
+            .children(ground)
+            .children(watch)
+            .child(div().h(px(1.0)).bg(rgb(look.line)))
+            .child(keep);
+
+        div()
+            .id("page")
+            .size_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .p_5()
+            .bg(rgb(look.ground))
+            .text_color(rgb(look.ink))
+            .text_sm()
+            .child(header)
+            .child(now)
+            .child(settings)
+            .child(look.small(format!(
+                "{} {}",
+                self.words("存到：", "Saved to:"),
+                folder.display()
+            )))
+            .child(look.small(self.words(
+                "只備份文字，不包含照片、影片和檔案。",
+                "Text only. Photos, videos and files are not backed up.",
+            )))
     }
 }
 
@@ -239,12 +573,12 @@ impl Render for Backup {
 pub fn run(settings: Settings) {
     let chinese = chinese();
     application().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(580.0), px(620.0)), cx);
+        let bounds = Bounds::centered(None, size(px(520.0), px(720.0)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("aletsch".into()),
+                    title: Some("Aletsch".into()),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -252,7 +586,12 @@ pub fn run(settings: Settings) {
             move |_, cx| {
                 cx.new(|cx| {
                     let mut backup = Backup {
+                        serial: settings.android.clone().unwrap_or_default(),
                         settings,
+                        logo: Arc::new(Image::from_bytes(
+                            ImageFormat::Svg,
+                            include_bytes!("../assets/logo.svg").to_vec(),
+                        )),
                         chinese,
                         job: None,
                         status: Status::default(),

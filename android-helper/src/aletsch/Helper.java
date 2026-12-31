@@ -1,20 +1,32 @@
 package aletsch;
 
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.app.ActivityThread;
 import android.app.UiAutomation;
 import android.app.UiAutomationConnection;
+import android.content.Context;
 import android.graphics.Rect;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.media.Image;
+import android.media.ImageReader;
+import android.os.Build;
+import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -25,8 +37,11 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * It is run with `app_process` by the shell user, like `uiautomator` itself, and is spoken to
  * line by line: `dump <quiet ms> <wait ms>`, `drag <x1> <y1> <x2> <y2> <move ms> <hold ms>`,
- * `quit`. The description of the screen also says how far lists have been scrolled since the
+ * `second <width> <height> <dpi> <app>`, `picture`, `quit`. The description of the screen also says how far lists have been scrolled since the
  * last `drag`, as far as Android tells (`scrolled`, in pixels, down the list counted as more).
+ * `second` opens a screen nobody sees, for that app alone, and answers with its number: from
+ * then on that screen is what is described, touched and pictured, and the phone's own is left
+ * to its user. It is gone when the helper ends, and Android moves the app back.
  * Each answer is a line `OK <bytes>` followed by that many bytes, or `ERR <why>`.
  */
 public final class Helper {
@@ -35,7 +50,17 @@ public final class Helper {
 
     private static final int VIEW_SCROLLED = 0x1000;
 
+    private static final int RETRIEVE_INTERACTIVE_WINDOWS = 0x40;
+
     private static OutputStream out;
+    /** The screen that is worked on: 0 is the phone's own. */
+    private static int screen = 0;
+    /** The only app looked at on a screen of our own. */
+    private static String app;
+    private static VirtualDisplay display;
+    private static ImageReader pictures;
+    /** What the screen of our own showed last. */
+    private static Image shown;
     /** How far lists were scrolled since the last drag, and whether Android told at all. */
     private static final AtomicLong scrolled = new AtomicLong();
     private static volatile boolean told = false;
@@ -95,6 +120,10 @@ public final class Helper {
                         told = false;
                         drag(automation, words);
                         answer("OK 0");
+                    } else if (words[0].equals("second")) {
+                        second(automation, thread.getLooper(), words);
+                    } else if (words[0].equals("picture")) {
+                        picture();
                     } else if (words[0].equals("quit")) {
                         break;
                     } else {
@@ -105,6 +134,9 @@ public final class Helper {
                 }
             }
         } finally {
+            if (display != null) {
+                display.release();
+            }
             try {
                 automation.disconnect();
             } catch (Throwable ignored) {
@@ -131,12 +163,12 @@ public final class Helper {
         forget(automation);
         AccessibilityNodeInfo root = null;
         for (int tries = 0; tries < 10 && root == null; tries++) {
-            root = automation.getRootInActiveWindow();
+            root = screen == 0 ? automation.getRootInActiveWindow() : onOurScreen(automation);
             if (root == null) {
                 Thread.sleep(100);
             }
         }
-        if (root == null) {
+        if (root == null && screen == 0) {
             answer("ERR no window to describe");
             return;
         }
@@ -146,12 +178,114 @@ public final class Helper {
             xml.append(" scrolled=\"").append(scrolled.get()).append('"');
         }
         xml.append('>');
-        describe(root, 0, xml);
+        // The app is not on our screen any more: that it shows nothing there is the answer.
+        if (root != null) {
+            describe(root, 0, xml);
+        }
         xml.append("</hierarchy>");
         byte[] bytes = xml.toString().getBytes(StandardCharsets.UTF_8);
         out.write(("OK " + bytes.length + "\n").getBytes(StandardCharsets.UTF_8));
         out.write(bytes);
         out.flush();
+    }
+
+    /** The topmost window of the app on the screen of our own. */
+    private static AccessibilityNodeInfo onOurScreen(UiAutomation automation) {
+        List<AccessibilityWindowInfo> windows = automation.getWindowsOnAllDisplays().get(screen);
+        if (windows != null) {
+            for (AccessibilityWindowInfo window : windows) {
+                AccessibilityNodeInfo root = window.getRoot();
+                if (root != null && app.contentEquals(String.valueOf(root.getPackageName()))) {
+                    return root;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Open a screen that nobody sees. */
+    private static void second(UiAutomation automation, Looper looper, String[] words)
+            throws Exception {
+        int width = Integer.parseInt(words[1]);
+        int height = Integer.parseInt(words[2]);
+        // Public, for showing things, with what is put there and nothing else; it takes touches.
+        int flags = 1 | 2 | 8 | 64;
+        if (Build.VERSION.SDK_INT >= 33) {
+            // Trusted, awake and unlocked by itself, and without a sign of the touches.
+            flags |= 1 << 10 | 1 << 11 | 1 << 12 | 1 << 13;
+        }
+        if (Build.VERSION.SDK_INT >= 34) {
+            // It has a focus of its own and leaves the phone's screen the keyboard.
+            flags |= 1 << 14 | 1 << 16;
+        }
+        pictures = ImageReader.newInstance(width, height, 1, 3);
+        // The latest picture is held and the ones before it are given back, or Android would
+        // have nowhere to draw the next.
+        pictures.setOnImageAvailableListener(
+                new ImageReader.OnImageAvailableListener() {
+                    @Override
+                    public void onImageAvailable(ImageReader reader) {
+                        synchronized (Helper.class) {
+                            Image latest = reader.acquireLatestImage();
+                            if (latest != null) {
+                                if (shown != null) {
+                                    shown.close();
+                                }
+                                shown = latest;
+                            }
+                        }
+                    }
+                },
+                new Handler(looper));
+        // As the shell's own, which is who this program runs as.
+        // The class of the context this gives is closed to other programs, so it is not named.
+        Object system =
+                ActivityThread.class.getMethod("getSystemContext").invoke(ActivityThread.systemMain());
+        Context shell = ((Context) system).createPackageContext("com.android.shell", 0);
+        display = new DisplayManager(shell)
+                .createVirtualDisplay(
+                        "aletsch", width, height, Integer.parseInt(words[3]),
+                        pictures.getSurface(), flags);
+        if (display == null) {
+            answer("ERR Android opened no second screen");
+            return;
+        }
+        app = words[4];
+        AccessibilityServiceInfo info = automation.getServiceInfo();
+        info.flags |= RETRIEVE_INTERACTIVE_WINDOWS;
+        // What the user does on the phone's own screen neither counts as a move of the list
+        // nor holds up the look at it.
+        info.packageNames = new String[] {app};
+        automation.setServiceInfo(info);
+        screen = display.getDisplay().getDisplayId();
+        byte[] number = String.valueOf(screen).getBytes(StandardCharsets.UTF_8);
+        out.write(("OK " + number.length + "\n").getBytes(StandardCharsets.UTF_8));
+        out.write(number);
+        out.flush();
+    }
+
+    /** What the screen of our own shows, the way `screencap` writes it: its size, then its dots. */
+    private static void picture() throws Exception {
+        synchronized (Helper.class) {
+            if (shown == null) {
+                answer("ERR no picture yet");
+                return;
+            }
+            int width = shown.getWidth();
+            int height = shown.getHeight();
+            Image.Plane plane = shown.getPlanes()[0];
+            ByteBuffer from = plane.getBuffer().duplicate();
+            int stride = plane.getRowStride();
+            ByteBuffer to = ByteBuffer.allocate(16 + width * height * 4).order(ByteOrder.LITTLE_ENDIAN);
+            to.putInt(width).putInt(height).putInt(1).putInt(0);
+            for (int y = 0; y < height; y++) {
+                from.position(y * stride);
+                from.get(to.array(), 16 + y * width * 4, width * 4);
+            }
+            out.write(("OK " + to.capacity() + "\n").getBytes(StandardCharsets.UTF_8));
+            out.write(to.array());
+            out.flush();
+        }
     }
 
     /**
@@ -270,6 +404,9 @@ public final class Helper {
             UiAutomation automation, long down, int action, float x, float y, boolean wait) {
         MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0);
         event.setSource(TOUCHSCREEN);
+        if (screen != 0) {
+            event.setDisplayId(screen);
+        }
         automation.injectInputEvent(event, wait);
         event.recycle();
     }

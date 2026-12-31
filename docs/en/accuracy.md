@@ -4,23 +4,27 @@
 
 ## How aletsch reads a chat
 
-LINE provides the text, sender and time of each message on screen to screen readers. aletsch reads this same information, so the text contains no recognition errors.
+LINE provides the text, sender and time of each message on screen to screen readers. The default mode reads this same information rather than recognizing text in images, so recognition cannot introduce typos. LINE does sometimes shorten or leave out content; see [Known limits](#known-limits).
 
-aletsch also runs text recognition on screenshots to check each message. The text in the backup always comes from LINE. Recognition only points out which messages are worth a second look.
+When it runs on a computer, aletsch also runs text recognition on screenshots to point out messages worth a second look. This never changes the text in the backup. The Android app does not have this check.
+
+This page does not cover [picture mode](picture-mode.md), which relies on screenshots alone.
 
 ## Compared with LINE's own chat history
 
-We exported chats with LINE's own chat history feature on the phone and compared them with aletsch's backups, message by message:
+We exported chats with LINE's own chat history feature on the phone and compared them, message by message, with backups made by aletsch 0.2.0 and the versions leading up to it (December 2026).
+
+LINE's history counts each photo in a group sent together; aletsch counts the group as one message. A lower count does not always mean something is missing.
 
 | Platform | Chat | LINE's history | Result |
 |---|---|---|---|
-| Android app | One very long chat | 15,890 lines | No messages missing; all senders, times and order correct; 16 texts differ, mostly unnamed LINE emoji |
+| Android app | One very long chat | 15,890 messages | No messages missing; all senders, times and order correct; 16 texts differ, mostly unnamed LINE emoji |
 | Mac | Friend | 448 messages | All found, with correct senders and times |
 | Mac | Community, last 33 days | 1,373 messages | 1,278 found, 1 wrong sender (since fixed) |
 | Windows | Friend | 451 messages | LINE for Windows had only 328; all were read correctly |
 | Windows | Community, last month | 1,311 messages | 1,222 found, with correct senders and times |
 
-More than 90% of the difference in the two communities comes from photos sent together. LINE's history counts each photo; aletsch counts the group as one message.
+More than 90% of the difference in the two communities comes from photos sent together.
 
 ## Android app
 

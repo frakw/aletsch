@@ -25,8 +25,8 @@ final class Reader {
 
         void pause(long milliseconds) throws InterruptedException;
 
-        /** Told while the run goes: the rows gathered so far and the oldest day reached. */
-        void progress(int rows, LocalDate oldest);
+        /** Told while the run goes: the lines gathered so far and the oldest day in view. */
+        void progress(int lines, LocalDate oldest);
 
         /** Told now and then: all that was read so far, for a run that is cut off. */
         void soFar(Transcript transcript);
@@ -106,6 +106,8 @@ final class Reader {
         int lines = (int) ((megabytes * 0.6 - 50.0) * 1000.0 / 70.0);
         return Math.max(300, Math.min(lines / 100 * 100, 5000));
     }
+    /** The first day that is asked for: older ones are left out; null for all of the chat. */
+    LocalDate since;
     /** How many lines this run may read; 0 is no limit. */
     int mostLines;
     /** How often what was read so far is handed on. */
@@ -203,7 +205,11 @@ final class Reader {
         if (transcript.reachedStart && Transcript.undated(items) > 0) {
             transcript.gaps += 1;
         }
-        transcript.lines.addAll(Transcript.toLines(new ArrayList<Item>(items), today, transcript.title));
+        for (Transcript.Line line : Transcript.toLines(new ArrayList<Item>(items), today, transcript.title)) {
+            if (since == null || !line.date.isBefore(since)) {
+                transcript.lines.add(line);
+            }
+        }
         return items;
     }
 
@@ -332,8 +338,10 @@ final class Reader {
                                 .append(" rows=").append(now.size()).append('\n');
                     }
                     step = Math.max(Math.round(step / 2.0), Math.round(listHeight * 0.15));
-                    scroll(-Math.round(listHeight * 0.3));
-                    asked = 0.0;
+                    double back = Math.round(listHeight * 0.3);
+                    scroll(-back);
+                    // From the last look taken in to the next one the list goes this far.
+                    asked -= back;
                     continue;
                 }
                 lost = 0;
@@ -372,7 +380,11 @@ final class Reader {
                             .append(" all=").append(strip.rows.size()).append(against ? " by row " + byRow : "").append('\n');
                 }
                 told = 0.0;
-                screen.progress(strip.rows.size(), oldest);
+                screen.progress(strip.entries(), oldest);
+                if (since != null && oldest != null && oldest.isBefore(since)) {
+                    transcript.ended = Transcript.Ended.SINCE;
+                    break;
+                }
                 // At the beginning LINE may still be fetching older messages: give it a few tries.
                 // The list gives a little there and springs back (some 40 points of 1800 on LINE for
                 // Android 17), so a small part of what was asked for counts as not having moved.

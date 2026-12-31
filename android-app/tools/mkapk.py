@@ -2,7 +2,7 @@
 """Puts the app together as an APK without Android's build tools.
 
 What Android's `aapt2`, `zipalign` and `apksigner` do for a larger app is little for this one,
-and it is done here: the manifest and the one XML resource are turned into the binary form
+and it is done here: the manifest and the XML resources are turned into the binary form
 Android reads, the table of resources (`resources.arsc`) is written for the few names the app
 has, the parts are zipped, and the file is signed (APK Signature Scheme v2).
 
@@ -12,6 +12,7 @@ has, the parts are zipped, and the file is signed (APK Signature Scheme v2).
 Needs Python 3 with the `cryptography` package.
 """
 import hashlib
+import re
 import struct
 import sys
 import xml.etree.ElementTree as ET
@@ -22,13 +23,18 @@ PACKAGE = "aletsch.app"
 
 # The attributes of Android that are used, with the numbers Android knows them by.
 ATTRIBUTES = {
-    "theme": 0x01010000, "label": 0x01010001, "name": 0x01010003, "permission": 0x01010006,
+    "theme": 0x01010000, "label": 0x01010001, "icon": 0x01010002, "name": 0x01010003, "permission": 0x01010006,
     "exported": 0x01010010, "description": 0x01010020, "resource": 0x01010025,
     "minSdkVersion": 0x0101020C, "versionCode": 0x0101021B, "versionName": 0x0101021C,
     "targetSdkVersion": 0x01010270, "accessibilityEventTypes": 0x01010380,
     "packageNames": 0x01010381, "accessibilityFeedbackType": 0x01010382,
     "notificationTimeout": 0x01010383, "accessibilityFlags": 0x01010384,
     "canRetrieveWindowContent": 0x01010385, "canPerformGestures": 0x0101050D,
+    # Of drawings.
+    "height": 0x01010155, "width": 0x01010159, "drawable": 0x01010199,
+    "viewportWidth": 0x01010402, "viewportHeight": 0x01010403, "fillColor": 0x01010404,
+    "pathData": 0x01010405, "strokeColor": 0x01010406, "strokeWidth": 0x01010407,
+    "strokeLineCap": 0x0101040B, "strokeLineJoin": 0x0101040C, "fillAlpha": 0x010104CC,
 }
 # Words that stand for numbers, and what this app's and Android's own names point to.
 WORDS = {
@@ -36,10 +42,13 @@ WORDS = {
     "flagIncludeNotImportantViews": 0x2, "flagReportViewIds": 0x10,
 }
 REFERENCES = {
-    "@android:style/Theme.DeviceDefault.Light": 0x0103012B,
+    "@android:style/Theme.DeviceDefault.Light.NoActionBar": 0x0103012C,
     "@xml/reader": 0x7F020000,
+    "@drawable/logo": 0x7F030000, "@drawable/icon_front": 0x7F030001, "@drawable/icon": 0x7F030002,
 }
-NUMBERS = {"minSdkVersion", "targetSdkVersion", "versionCode", "notificationTimeout"}
+NUMBERS = {"minSdkVersion", "targetSdkVersion", "versionCode", "notificationTimeout",
+           "strokeLineCap", "strokeLineJoin"}
+FLOATS = {"viewportWidth", "viewportHeight", "strokeWidth", "fillAlpha"}
 FLAGS = {"accessibilityEventTypes", "accessibilityFeedbackType", "accessibilityFlags"}
 # The names of the parts of the rehearsal screen, in the order of `Ids.java`.
 IDS = [
@@ -49,6 +58,7 @@ IDS = [
     "chat_ui_row_timestamp", "chat_ui_row_system_msg_text", "chat_ui_row_image",
 ]
 XML_FILES = ["reader"]
+DRAWABLES = ["logo", "icon_front", "icon"]
 
 
 def chunk(kind, header, body):
@@ -125,6 +135,12 @@ def binary_xml(path):
                 kind, data = 0x11, 0
                 for word in value.split("|"):
                     data |= WORDS[word]
+            elif mine and short in FLOATS:
+                kind, data = 0x04, struct.unpack("<I", struct.pack("<f", float(value)))[0]
+            elif mine and value.startswith("#"):
+                kind, data = 0x1C, 0xFF000000 | int(value[1:], 16)
+            elif mine and re.fullmatch(r"\d+dp", value):
+                kind, data = 0x05, int(value[:-2]) << 8 | 1
             elif mine and value in ("true", "false"):
                 kind, data = 0x12, 0xFFFFFFFF if value == "true" else 0
             else:
@@ -151,10 +167,15 @@ def binary_xml(path):
     return chunk(0x0003, b"", b"".join(parts))
 
 
+def resource_files():
+    return ["res/xml/%s.xml" % name for name in XML_FILES] + [
+        "res/drawable/%s.xml" % name for name in DRAWABLES]
+
+
 def resource_table():
-    """The table of the app's resources: the names of the rehearsal's parts and one XML file."""
-    files = ["res/xml/%s.xml" % name for name in XML_FILES]
-    keys = IDS + XML_FILES
+    """The table of the app's resources: the names of the rehearsal's parts, and its files."""
+    files = resource_files()
+    keys = IDS + XML_FILES + DRAWABLES
 
     def kind(number, entries):
         """One kind of resource: (index of its name, type of value, value) for each."""
@@ -167,11 +188,13 @@ def resource_table():
         head = struct.pack("<BBHII", number, 0, 0, len(entries), 84 + len(offsets)) + config
         return spec + chunk(0x0201, head, offsets + values)
 
-    types = string_pool(["id", "xml"])
+    types = string_pool(["id", "xml", "drawable"])
     names = string_pool(keys)
     body = types + names
     body += kind(1, [(at, 0x12, 0) for at in range(len(IDS))])
     body += kind(2, [(len(IDS) + at, 0x03, at) for at in range(len(XML_FILES))])
+    before = len(IDS) + len(XML_FILES)
+    body += kind(3, [(before + at, 0x03, len(XML_FILES) + at) for at in range(len(DRAWABLES))])
     name = PACKAGE.encode("utf-16-le").ljust(256, b"\0")
     head = struct.pack("<I", 0x7F) + name + struct.pack(
         "<IIIII", 288, 2, 288 + len(types), len(keys), 0)
@@ -270,8 +293,8 @@ def main():
     manifest, res, dex, key, certificate, out = sys.argv[2:8]
     entries = [("AndroidManifest.xml", binary_xml(manifest), True),
                ("classes.dex", open(dex, "rb").read(), True)]
-    for name in XML_FILES:
-        entries.append(("res/xml/%s.xml" % name, binary_xml("%s/xml/%s.xml" % (res, name)), True))
+    for name in resource_files():
+        entries.append((name, binary_xml(res + name[len("res"):]), True))
     entries.append(("resources.arsc", resource_table(), False))
     open(out, "wb").write(signed(zipped(entries), key, certificate))
 

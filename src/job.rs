@@ -42,6 +42,13 @@ pub struct Settings {
     /// Keep the screens the chat was read from beside the transcript, with a page to look
     /// at both.
     pub keep_screens: bool,
+    /// Show nothing over LINE's window while it is read (LINE on this computer).
+    pub no_panel: bool,
+    /// Begin with the cover over LINE shrunk to its bar, so that the reading can be watched.
+    pub watch: bool,
+    /// Read LINE on a second screen of the Android device that nobody sees, so that the phone
+    /// can be used meanwhile.
+    pub second_screen: bool,
 }
 
 impl Default for Settings {
@@ -60,6 +67,9 @@ impl Default for Settings {
             no_official: false,
             with_official: false,
             keep_screens: false,
+            no_panel: false,
+            watch: false,
+            second_screen: false,
         }
     }
 }
@@ -228,6 +238,12 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
              screen) or `picture` (pictures of the screen alone)"
         ),
     };
+    if cli.second_screen && (cli.android.is_none() || by_sight) {
+        anyhow::bail!("--second-screen works with --android and `--source tree` only");
+    }
+    let second = cli
+        .second_screen
+        .then(|| Arc::new(std::sync::atomic::AtomicI32::new(0)));
     let no_reader = "`--source picture` reads the chat from pictures of the screen, and \
                      needs a recognition service to read them: --ocr http://host:port";
     let kept = if by_sight { kept_pictures()? } else { None };
@@ -278,7 +294,10 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
             }
             Some(serial) => {
                 let serial = (!serial.is_empty()).then(|| serial.clone());
-                let phone = crate::android::AndroidLine::connect(serial)?;
+                let mut phone = crate::android::AndroidLine::connect(serial)?;
+                if let Some(second) = &second {
+                    phone = phone.on_second_screen(Arc::clone(second));
+                }
                 match recognizer {
                     // The pictures alone: nothing the app tells of its screen is asked for.
                     Some(recognizer) if by_sight => (
@@ -336,7 +355,11 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     }
     let device = cli.android.as_ref().filter(|_| !replayed);
     if let Some(beside) = watched(device, |serial| {
-        Ok(Box::new(crate::android::AndroidLine::connect(serial)?))
+        let phone = crate::android::AndroidLine::connect(serial)?;
+        Ok(match &second {
+            Some(second) => Box::new(phone.on_second_screen(Arc::clone(second))),
+            None => Box::new(phone),
+        })
     }) {
         reader = reader.beside(beside);
     }
@@ -363,7 +386,9 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     };
     transcript.kind = kind;
     if let Some(trouble) = reader.trouble() {
-        eprintln!("aletsch: the reading broke off, and what was read until then is kept: {trouble:#}");
+        eprintln!(
+            "aletsch: the reading broke off, and what was read until then is kept: {trouble:#}"
+        );
     }
     // Pictures that showed nothing readable are no sign of an empty chat: a chat read from
     // them with nothing found was not understood, and is not written as if it were whole.
@@ -530,6 +555,10 @@ pub struct Job {
 impl Job {
     pub fn start(settings: Settings) -> Self {
         let control = Arc::new(Control::default());
+        control.hide_cover(settings.watch);
+        if settings.no_panel {
+            control.without_cover();
+        }
         let status = Arc::new(Mutex::new(Status::default()));
         let worker = {
             let (control, status) = (Arc::clone(&control), Arc::clone(&status));
@@ -540,6 +569,11 @@ impl Job {
             status,
             worker: Some(worker),
         }
+    }
+
+    /// What the cover over LINE shows, and what its buttons act on.
+    pub fn control(&self) -> Arc<Control> {
+        Arc::clone(&self.control)
     }
 
     /// End the run; what was read is kept and written.
@@ -711,51 +745,29 @@ pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
 
 /// One line of where a run stands.
 pub fn progress_line(progress: Progress, chinese: bool) -> String {
-    let oldest = progress
-        .oldest
-        .map(|day| day.format("%Y-%m-%d").to_string())
-        .unwrap_or_else(|| "…".to_string());
-    if chinese {
-        format!(
-            "已讀 {} 列，讀到 {oldest}，已對照畫面 {} 列",
-            progress.rows, progress.checked
-        )
-    } else {
-        format!(
-            "{} rows read, back to {oldest}, {} checked against the screen",
-            progress.rows, progress.checked
-        )
+    if progress.rows == 0 {
+        return (if chinese {
+            "正在準備…"
+        } else {
+            "Getting ready…"
+        })
+        .to_string();
     }
-}
-
-/// What the panel over LINE says while a run goes (Mac).
-pub fn panel_text(
-    progress: Progress,
-    chinese: bool,
-    ending: bool,
-    stop_hint: (&str, &str),
-) -> String {
     let oldest = progress
         .oldest
         .map(|day| day.format("%Y-%m-%d").to_string())
         .unwrap_or_else(|| "…".to_string());
+    let checked = match (progress.checked, chinese) {
+        (0, _) => String::new(),
+        (checked, true) => format!("，已核對 {checked} 則"),
+        (checked, false) => format!(", {checked} checked against the screen"),
+    };
     if chinese {
-        format!(
-            "aletsch 正在備份這個聊天\n請先不要操作 LINE\n\n已讀 {} 列　讀到 {oldest}\n已對照畫面 {} 列\n\n{}",
-            progress.rows,
-            progress.checked,
-            if ending {
-                "正在結束…"
-            } else {
-                stop_hint.0
-            }
-        )
+        format!("已讀 {} 則訊息，讀到 {oldest}{checked}", progress.messages)
     } else {
         format!(
-            "aletsch is backing up this chat\nPlease leave LINE alone\n\n{} rows, back to {oldest}\n{} checked against the screen\n\n{}",
-            progress.rows,
-            progress.checked,
-            if ending { "Ending…" } else { stop_hint.1 }
+            "{} messages read, back to {oldest}{checked}",
+            progress.messages
         )
     }
 }

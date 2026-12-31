@@ -12,6 +12,7 @@ public class UiAutomation {
     public void setServiceInfo(AccessibilityServiceInfo info) {}
     public void waitForIdle(long quiet, long wait) throws TimeoutException {}
     public AccessibilityNodeInfo getRootInActiveWindow() { return null; }
+    public android.util.SparseArray<java.util.List<android.view.accessibility.AccessibilityWindowInfo>> getWindowsOnAllDisplays() { return null; }
     public boolean injectInputEvent(InputEvent event, boolean sync) { return false; }
     public interface OnAccessibilityEventListener {
         void onAccessibilityEvent(android.view.accessibility.AccessibilityEvent event);

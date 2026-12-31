@@ -652,7 +652,8 @@ impl Screen for MacLine {
         })
         .context("could not create a scroll event")?;
         // SAFETY: `event` is live; posting copies it.
-        unsafe {
+        let post = |mark: i64| unsafe {
+            CGEventSetIntegerValueField(event.0, crate::macpanel::FIELD_MARK, mark);
             if mode.contains("pid") {
                 CGEventSetLocation(event.0, middle);
                 CGEventSetIntegerValueField(event.0, FIELD_WINDOW_UNDER_POINTER, window);
@@ -667,7 +668,9 @@ impl Screen for MacLine {
                 }
                 CGEventPost(if mode.contains("hid") { 0 } else { SESSION_TAP }, event.0);
             }
-        }
+            Ok(())
+        };
+        crate::macpanel::past_the_cover((middle.a, middle.b), post)?;
         Ok(true)
     }
 
@@ -744,7 +747,7 @@ impl Screen for MacLine {
     }
 
     fn picture(&mut self, part: Frame) -> Result<Option<Picture>> {
-        picture_of(part).map(Some)
+        picture_in_window(self.pid, part).map(Some)
     }
 
     /// A picture of LINE's window alone, not of that part of the screen: a notification or
@@ -778,7 +781,7 @@ impl Screen for MacLine {
 }
 
 /// The process of LINE's main program.
-fn line_pid() -> Option<i32> {
+pub(crate) fn line_pid() -> Option<i32> {
     let out = Command::new("/usr/bin/pgrep")
         .args(["-x", "LINE"])
         .output()
@@ -831,15 +834,40 @@ fn picture_of(part: Frame) -> Result<Picture> {
     })
 }
 
-/// The largest ordinary window of a process that is on the screen: the number the window
-/// server knows it by, and where it is, in the units of the screen.
-fn window_on_screen(pid: i32) -> Option<(i64, Frame)> {
+/// A window that is on the screen, as the window server tells it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OnScreen {
+    pub(crate) number: i64,
+    pub(crate) process: i32,
+    /// 0: an ordinary window.
+    pub(crate) layer: i64,
+    pub(crate) frame: Frame,
+}
+
+impl OnScreen {
+    pub(crate) fn size(&self) -> f64 {
+        self.frame.width * self.frame.height
+    }
+
+    /// Whether all of a part of the screen lies in it.
+    fn holds(&self, part: Frame) -> bool {
+        part.x >= self.frame.x - 1.0
+            && part.y >= self.frame.y - 1.0
+            && part.x + part.width <= self.frame.x + self.frame.width + 1.0
+            && part.bottom() <= self.frame.bottom() + 1.0
+    }
+}
+
+/// All windows on the screen, the front one first.
+pub(crate) fn windows_on_screen() -> Vec<OnScreen> {
     /// `kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements`
     const ON_SCREEN: u32 = 1 | 16;
     // SAFETY: as in `window_number`; the bounds are a dictionary the system made for a
     // rectangle, read into a rectangle of four numbers.
     unsafe {
-        let list = Cf::new(CGWindowListCopyWindowInfo(ON_SCREEN, 0))?;
+        let Some(list) = Cf::new(CGWindowListCopyWindowInfo(ON_SCREEN, 0)) else {
+            return Vec::new();
+        };
         let number = |dictionary: CfRef, key: CfRef| {
             let value = CFDictionaryGetValue(dictionary, key);
             let mut out: i64 = 0;
@@ -848,28 +876,66 @@ fn window_on_screen(pid: i32) -> Option<(i64, Frame)> {
         };
         (0..CFArrayGetCount(list.0))
             .map(|i| CFArrayGetValueAtIndex(list.0, i))
-            .filter(|w| {
-                number(*w, kCGWindowOwnerPID) == Some(i64::from(pid))
-                    && number(*w, kCGWindowLayer) == Some(0)
-            })
             .filter_map(|w| {
                 let bounds = CFDictionaryGetValue(w, kCGWindowBounds);
                 let mut rect = [Pair::default(); 2];
                 (!bounds.is_null()
                     && CGRectMakeWithDictionaryRepresentation(bounds, &raw mut rect) != 0)
                     .then_some(())?;
-                Some((
-                    number(w, kCGWindowNumber)?,
-                    Frame {
+                Some(OnScreen {
+                    number: number(w, kCGWindowNumber)?,
+                    process: i32::try_from(number(w, kCGWindowOwnerPID)?).ok()?,
+                    layer: number(w, kCGWindowLayer)?,
+                    frame: Frame {
                         x: rect[0].a,
                         y: rect[0].b,
                         width: rect[1].a,
                         height: rect[1].b,
                     },
-                ))
+                })
             })
-            .max_by(|a, b| (a.1.width * a.1.height).total_cmp(&(b.1.width * b.1.height)))
+            .collect()
     }
+}
+
+/// The largest ordinary window of a process that is on the screen: the number the window
+/// server knows it by, and where it is, in the units of the screen.
+fn window_on_screen(pid: i32) -> Option<(i64, Frame)> {
+    windows_on_screen()
+        .into_iter()
+        .filter(|window| window.process == pid && window.layer == 0)
+        .max_by(|a, b| a.size().total_cmp(&b.size()))
+        .map(|window| (window.number, window.frame))
+}
+
+/// A picture of a part of the screen as LINE's own window shows it: what lies over it, the
+/// cover too, is not in it.
+fn picture_in_window(pid: i32, part: Frame) -> Result<Picture> {
+    let window = windows_on_screen()
+        .into_iter()
+        .filter(|window| window.process == pid && window.holds(part))
+        .min_by(|a, b| a.size().total_cmp(&b.size()));
+    let Some(window) = window else {
+        // It goes beyond the window: as the screen shows it.
+        return picture_of(part);
+    };
+    let whole = crate::vlm::Picture::decode(&window_png(window.number)?)?;
+    let scale = f64::from(whole.width) / window.frame.width.max(1.0);
+    let place = |at: f64| (at * scale).round().max(0.0) as u32;
+    let (left, top) = (
+        place(part.x - window.frame.x),
+        place(part.y - window.frame.y),
+    );
+    let (pixels, width, height) = whole.cut((left, top, place(part.width), place(part.height)));
+    if width == 0 || height == 0 {
+        bail!("that part of LINE's window has no size");
+    }
+    Ok(Picture {
+        png: crate::vlm::encode(&pixels, width, height)?,
+        left: window.frame.x + f64::from(left) / scale,
+        top: window.frame.y + f64::from(top) / scale,
+        scale,
+    })
 }
 
 /// A picture of one window alone, as the window server holds it: the same whether other
@@ -1042,13 +1108,14 @@ impl MacGlass {
         })
         .context("could not create a scroll event")?;
         // SAFETY: `event` is live; posting copies it.
-        unsafe {
+        crate::macpanel::past_the_cover((at.a, at.b), |mark| unsafe {
+            CGEventSetIntegerValueField(event.0, crate::macpanel::FIELD_MARK, mark);
             CGEventSetLocation(event.0, at);
             CGEventSetIntegerValueField(event.0, FIELD_WINDOW_UNDER_POINTER, self.window);
             CGEventSetIntegerValueField(event.0, FIELD_WINDOW_THAT_CAN_HANDLE, self.window);
             CGEventPost(SESSION_TAP, event.0);
-        }
-        Ok(())
+            Ok(())
+        })
     }
 }
 

@@ -100,6 +100,18 @@ enum Entry {
     },
 }
 
+impl Entry {
+    /// Whether it counts as a message where the user is told how many are read: days and
+    /// notices do not.
+    fn is_message(&self) -> bool {
+        match self {
+            Entry::Sentence(text) => parse::parse_date(text).is_none(),
+            Entry::Item(Item::Message { .. } | Item::Untimed { .. }) | Entry::Piece { .. } => true,
+            Entry::Item(_) => false,
+        }
+    }
+}
+
 /// A row as it was seen in one look at a list.
 #[derive(Debug, Clone, PartialEq)]
 struct Seen {
@@ -1990,6 +2002,8 @@ pub struct Options {
 pub struct Progress {
     /// Rows of the chat gathered so far (messages, days, notices).
     pub rows: usize,
+    /// Those of them that are messages.
+    pub messages: usize,
     /// The oldest day reached.
     pub oldest: Option<NaiveDate>,
     /// Rows the picture of the screen was laid against.
@@ -2240,9 +2254,11 @@ impl<'a> Reader<'a> {
         Ok(rows)
     }
 
-    fn tell(&mut self, rows: usize, oldest: Option<NaiveDate>) {
+    fn tell(&mut self, rows: usize, messages: usize, oldest: Option<NaiveDate>) {
+        self.control.set_read(messages, oldest.or(self.told.oldest));
         let now = Progress {
             rows,
+            messages,
             oldest: oldest.or(self.told.oldest),
             checked: match &self.check {
                 Some(check) => check.rows(),
@@ -2259,6 +2275,7 @@ impl<'a> Reader<'a> {
     /// Read the chat LINE shows.
     pub fn read_open_chat(&mut self) -> Result<Transcript> {
         self.screen.attach(Arc::clone(&self.control));
+        self.control.begin();
         self.screen.begin()?;
         self.today = self.screen.today();
         let outcome = self.read_chat();
@@ -2419,7 +2436,8 @@ impl<'a> Reader<'a> {
                 if !joined {
                     gaps += 1;
                 }
-                self.tell(all.len(), oldest_day);
+                let messages = all.iter().filter(|row| row.entry.is_message()).count();
+                self.tell(all.len(), messages, oldest_day);
                 if let (Some(since), Some(day)) = (self.options.since, oldest_day)
                     && day < since
                 {
@@ -2437,6 +2455,11 @@ impl<'a> Reader<'a> {
                 // LINE takes its time to fetch older messages: a few tries before it is
                 // believed to have none.
                 if still >= 4 {
+                    // LINE went elsewhere, and what is told is what was there last.
+                    if self.left() {
+                        ended = Ended::Left;
+                        break;
+                    }
                     // Only a list that could be read says that there is nothing older.
                     if !self.screen.in_place() {
                         still = 0;
@@ -2654,7 +2677,12 @@ impl<'a> Reader<'a> {
                 astray = 0;
             }
             barren = if gained > 0 { 0 } else { barren + 1 };
-            self.tell(strip.rows.len(), oldest_day_in_view);
+            let messages = strip
+                .rows
+                .iter()
+                .filter(|row| row.entry.is_message())
+                .count();
+            self.tell(strip.rows.len(), messages, oldest_day_in_view);
             if let (Some(since), Some(day)) = (self.options.since, oldest_day_in_view)
                 && day < since
             {
@@ -2672,6 +2700,11 @@ impl<'a> Reader<'a> {
             }
             // Five looks where looking is quick, three where each takes seconds.
             if still >= 5 || (still >= 3 && still_since.elapsed() > Duration::from_secs(4)) {
+                // LINE went elsewhere, and what is told is what was there last.
+                if self.left() {
+                    ended = Ended::Left;
+                    break;
+                }
                 // Only a list that could be read says that there is nothing older.
                 if !self.screen.in_place() {
                     still = 0;
@@ -4809,6 +4842,8 @@ mod tests {
         looks: usize,
         breaks_at: usize,
         gone_at: usize,
+        /// Once it is gone, the last of its rows are still told.
+        lingers: bool,
         scrolls_elsewhere: std::rc::Rc<std::cell::Cell<usize>>,
     }
 
@@ -4862,7 +4897,7 @@ mod tests {
             if self.looks == self.breaks_at {
                 anyhow::bail!("the device is gone");
             }
-            if self.gone_at > 0 && self.looks >= self.gone_at {
+            if self.gone_at > 0 && self.looks >= self.gone_at && !self.lingers {
                 return Ok(Vec::new());
             }
             let end = LIST.bottom() + self.at;
@@ -4890,6 +4925,7 @@ mod tests {
         fn scroll(&mut self, _list: Frame, distance: f64) -> Result<bool> {
             if self.gone_at > 0 && self.looks >= self.gone_at {
                 self.scrolls_elsewhere.set(self.scrolls_elsewhere.get() + 1);
+                return Ok(true);
             }
             let most = self.rows.len() as f64 * 60.0 - LIST.height;
             self.at = (self.at + distance).clamp(0.0, most);
@@ -4926,6 +4962,7 @@ mod tests {
             looks: 0,
             breaks_at,
             gone_at,
+            lingers: false,
             scrolls_elsewhere: elsewhere.clone(),
         };
         let front = std::rc::Rc::new(std::cell::Cell::new(gone_at == 0));
@@ -4939,6 +4976,35 @@ mod tests {
         let trouble = reader.trouble().is_some();
         drop(reader);
         (transcript, trouble, elsewhere.get())
+    }
+
+    #[test]
+    fn a_chat_that_left_and_is_still_told_is_not_taken_for_its_beginning() {
+        let mut screen = Fake {
+            at: 0.0,
+            rows: std::iter::once("2026年12月30日".to_string())
+                .chain((0..60).map(|n| format!("Alice, 30 {n}, 上午 9:{n:02}")))
+                .collect(),
+            looks: 0,
+            breaks_at: 0,
+            gone_at: 6,
+            lingers: true,
+            scrolls_elsewhere: std::rc::Rc::default(),
+        };
+        let front = std::rc::Rc::new(std::cell::Cell::new(false));
+        let mut reader = Reader::new(
+            &mut screen,
+            "line-android",
+            Options::default(),
+            Arc::new(Control::default()),
+        )
+        .beside(Box::new(FakeBeside {
+            front,
+            used: vec![10],
+        }));
+        let transcript = reader.read_open_chat().unwrap();
+        assert_eq!(transcript.ended, Ended::Left);
+        assert!(!transcript.reached_start);
     }
 
     #[test]

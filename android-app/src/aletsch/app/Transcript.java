@@ -23,6 +23,7 @@ final class Transcript {
     /** What ended a reading. Everything but the first leaves older messages unread. */
     enum Ended {
         BEGINNING("beginning", null, null),
+        SINCE("since", "只要求讀到這一天", "that day was asked for"),
         TIME("time", "設定的時間到了", "the time allowed was over"),
         STOPPED("stopped", "使用者停止", "stopped by the user"),
         LINES("lines", "已讀到一次能安全讀取的行數", "as many lines were read as are safe at one time"),

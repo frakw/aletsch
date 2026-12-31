@@ -5,11 +5,11 @@
 ## Your data
 
 - Backups are saved only to the folder you choose.
-- aletsch does not collect usage data or check for updates. By default it never uses the network.
+- aletsch does not collect usage data or check for updates. By default, aletsch does not use the network.
 - It only looks at LINE's screen. It does not read LINE's database or files.
 - Backups are not encrypted. Anyone who has the files can read them.
 
-**The one case where data leaves your computer** is when you choose a recognition service yourself with `--ocr http://…`. Chat screens are then sent to that address over an unencrypted connection, so only use a service on your own computer or a network you trust.
+**aletsch sends chat content in one case only**: when you choose a recognition service yourself with `--ocr http://…`. Chat screens are then sent to that address over an unencrypted connection, so only use a service on your own computer or a network you trust.
 
 ## Screenshots
 
@@ -28,8 +28,6 @@ The only thing that changes a LINE setting is the [chat background](picture-mode
 
 Controlling LINE with a program may violate its terms of service. LINE could limit features, sign you out or suspend your account. aletsch only scrolls, but we cannot guarantee that your account will not be affected.
 
-Signing in to your main account on an emulator or an unfamiliar device adds to the risk.
-
 ## Removing permissions afterwards
 
 | Platform | What to do |
@@ -39,7 +37,7 @@ Signing in to your main account on an emulator or an unfamiliar device adds to t
 | Android (with a computer) | Turn off USB debugging and choose **Revoke USB debugging authorizations** in Developer options |
 | Android app | Turn off the Aletsch accessibility service, or uninstall the app |
 
-When used with a computer, aletsch places a small helper on the phone to read faster. To delete it:
+When used with a computer, aletsch places a small helper on the phone to read faster. It runs only during a backup, but the file stays on the phone. To delete it:
 
 ```
 adb shell rm /data/local/tmp/aletsch-helper.dex

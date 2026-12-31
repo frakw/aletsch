@@ -6,4 +6,6 @@ public class Intent {
     public Intent setType(String type) { throw new RuntimeException("outline"); }
     public Intent putExtra(String name, String value) { throw new RuntimeException("outline"); }
     public android.net.Uri getData() { throw new RuntimeException("outline"); }
+    public Intent setFlags(int flags) { throw new RuntimeException("outline"); }
+    public Intent setData(android.net.Uri data) { throw new RuntimeException("outline"); }
 }

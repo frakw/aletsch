@@ -2,6 +2,16 @@
 
 [中文](CHANGELOG.md)
 
+## Unreleased
+
+- **The same backup screen on Windows and Mac**: LINE's window is covered during a backup so you cannot click it by accident. The cover shows the progress and a Stop button.
+- **You can hide the cover and watch**: the backup keeps running. Turn off **Cover LINE while reading** or add `--watch` to start that way.
+- **Background backup for Android phones** (experimental, `--second-screen`): LINE is read on an invisible screen while you use other apps. Needs Android 11 or later.
+- **The window has a new look** that matches the Android app and supports dark mode.
+- **The window can back up an Android phone** and lets you choose foreground or background.
+- Fixed: if the chat was left during a backup, the file could wrongly say that the beginning was reached.
+- `--no-panel` now works on Windows too.
+
 ## 0.2.0
 
 ### New
