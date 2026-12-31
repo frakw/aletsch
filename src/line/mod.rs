@@ -778,6 +778,16 @@ impl Strip {
         }
     }
 
+    /// Whether a look shows the very rows of the last one at the very same places.
+    fn unmoved(&self, now: &[Seen]) -> bool {
+        self.begun
+            && !now.is_empty()
+            && now.len() == self.last.len()
+            && now.iter().zip(&self.last).all(|(new, old)| {
+                new.text == old.text && new.entry == old.entry && (new.top - old.top).abs() < 1.0
+            })
+    }
+
     /// How far the rows moved since the last look, if this look can be joined to it.
     fn joins(&self, now: &[Seen], expected: f64) -> Option<f64> {
         if !self.begun {
@@ -2564,7 +2574,13 @@ impl<'a> Reader<'a> {
             };
             strip.newest = stood >= 2;
             // What the device tells is more exact than what the wheel was asked to do.
-            let expected = told.unwrap_or(asked);
+            // Where it tells nothing, a list that looks the same all over did not go: at the
+            // beginning of a chat of the same few texts it would else seem to go on for ever.
+            let expected = match told {
+                Some(told) => told,
+                None if strip.unmoved(&now) => 0.0,
+                None => asked,
+            };
             strip.sure = told.is_some() && strip.begun;
             strip.read = self.screen.reads_pictures();
             strip.exact = strip.sure && strip.read;
@@ -2589,13 +2605,15 @@ impl<'a> Reader<'a> {
                 if trace {
                     eprintln!("no row in common: back");
                 }
-                if let Err(error) = self.screen.scroll(list, -(list.height * 0.3).round()) {
+                let back = (list.height * 0.3).round();
+                if let Err(error) = self.screen.scroll(list, -back) {
                     self.trouble = Some(error);
                     ended = Ended::Failed;
                     break;
                 }
                 self.settle();
-                asked = 0.0;
+                // From the last look taken in to the next one the list goes this far.
+                asked -= back;
                 continue;
             }
             lost = 0;
@@ -3757,10 +3775,18 @@ mod tests {
         let words: Vec<String> = entries.iter().map(words).collect();
         assert_eq!(words, ["with a card", "one", "two", "three"]);
         assert!(loose.is_empty());
-        // One text is enough, one mark that reads like others is not: then nothing is joined.
+        // One text far from where it was told may be another that reads alike, and so may a
+        // mark: then nothing is joined, and the list goes back a little. Two are enough.
         let now = |words: &str| vec![row(280.0, 1400.0, "a", 3), row(1700.0, 319.0, words, 5)];
         let strip = begun(vec![row(300.0, 319.0, "one", 5)]);
-        assert_eq!(strip.joins(&now("one"), 900.0), Some(1400.0));
+        assert_eq!(strip.joins(&now("one"), 900.0), None);
+        let strip = begun(vec![row(300.0, 61.0, "one", 5), row(379.0, 61.0, "two", 6)]);
+        let two = vec![
+            row(280.0, 1400.0, "a", 3),
+            row(1700.0, 61.0, "one", 5),
+            row(1779.0, 61.0, "two", 6),
+        ];
+        assert_eq!(strip.joins(&two, 900.0), Some(1400.0));
         let strip = begun(vec![row(300.0, 319.0, "[照片]", 5)]);
         assert_eq!(strip.joins(&now("[照片]"), 900.0), None);
         // What the device told holds where nothing speaks against it; a photo that ought to be
