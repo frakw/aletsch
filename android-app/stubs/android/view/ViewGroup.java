@@ -17,4 +17,7 @@ public abstract class ViewGroup extends View {
     public ViewGroup(android.content.Context context) { super(context); }
     public void addView(View child) { throw new RuntimeException("outline"); }
     public void addView(View child, LayoutParams params) { throw new RuntimeException("outline"); }
+    public void setClipToPadding(boolean clip) { throw new RuntimeException("outline"); }
+    public void removeAllViews() { throw new RuntimeException("outline"); }
+    public boolean dispatchTouchEvent(MotionEvent ev) { throw new RuntimeException("outline"); }
 }

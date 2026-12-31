@@ -6,4 +6,7 @@ public abstract class Context {
     public Object getSystemService(String name) { throw new RuntimeException("outline"); }
     public String getPackageName() { throw new RuntimeException("outline"); }
     public void startActivity(Intent intent) { throw new RuntimeException("outline"); }
+    public SharedPreferences getSharedPreferences(String name, int mode) { throw new RuntimeException("outline"); }
+    public android.content.res.Resources getResources() { throw new RuntimeException("outline"); }
+    public android.content.pm.PackageManager getPackageManager() { throw new RuntimeException("outline"); }
 }

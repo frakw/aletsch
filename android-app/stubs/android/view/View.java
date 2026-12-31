@@ -10,4 +10,14 @@ public class View {
     public void setEnabled(boolean enabled) { throw new RuntimeException("outline"); }
     public void setOnClickListener(OnClickListener l) { throw new RuntimeException("outline"); }
     public void setLayoutParams(ViewGroup.LayoutParams params) { throw new RuntimeException("outline"); }
+    public void setBackground(android.graphics.drawable.Drawable background) { throw new RuntimeException("outline"); }
+    public void setVisibility(int visibility) { throw new RuntimeException("outline"); }
+    public void setAlpha(float alpha) { throw new RuntimeException("outline"); }
+    public void setClickable(boolean clickable) { throw new RuntimeException("outline"); }
+    public void setMinimumHeight(int minHeight) { throw new RuntimeException("outline"); }
+    public void setSystemUiVisibility(int visibility) { throw new RuntimeException("outline"); }
+    public void setContentDescription(CharSequence words) { throw new RuntimeException("outline"); }
+    public void setElevation(float elevation) { throw new RuntimeException("outline"); }
+    public void setStateListAnimator(android.animation.StateListAnimator animator) { throw new RuntimeException("outline"); }
+    public void setImportantForAccessibility(int mode) { throw new RuntimeException("outline"); }
 }

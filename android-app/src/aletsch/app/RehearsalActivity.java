@@ -2,6 +2,8 @@ package aletsch.app;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
@@ -34,6 +36,20 @@ public final class RehearsalActivity extends Activity {
     static List<String> expected = new ArrayList<String>();
 
     private final List<Row> rows = new ArrayList<Row>();
+    private Look look;
+    private final Handler back = new Handler(Looper.getMainLooper());
+
+    /** Back to the app's screen, which tells how it went. */
+    private final Runnable whenRead = new Runnable() {
+        @Override
+        public void run() {
+            if (ReadService.reading) {
+                back.postDelayed(this, 500);
+            } else {
+                finish();
+            }
+        }
+    };
 
     private void makeUp() {
         Random random = new Random(7);
@@ -80,6 +96,7 @@ public final class RehearsalActivity extends Activity {
         TextView view = new TextView(this);
         view.setText(words);
         view.setTextSize(size);
+        view.setTextColor(look.soft);
         if (id != 0) {
             view.setId(id);
         }
@@ -153,10 +170,12 @@ public final class RehearsalActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        look = new Look(this);
+        MainActivity.dress(this, look);
         makeUp();
-        LinearLayout screen = new LinearLayout(this);
-        screen.setOrientation(1);
-        TextView title = text(Words.of("試讀聊天室", "Rehearsal chat"), Ids.HEADER_TITLE, 20);
+        LinearLayout screen = look.column();
+        screen.setBackgroundColor(look.ground);
+        TextView title = text(Words.of("試讀聊天", "Practice chat"), Ids.HEADER_TITLE, 20);
         title.setPadding(32, 32, 32, 32);
         screen.addView(title);
         ListView list = new ListView(this);
@@ -189,7 +208,8 @@ public final class RehearsalActivity extends Activity {
         ReadService service = ReadService.running;
         if (service != null) {
             ReadService.rehearsed = "";
-            service.start(getPackageName(), 0, expected);
+            service.start(getPackageName(), expected);
+            back.postDelayed(whenRead, 1000);
         }
     }
 }
