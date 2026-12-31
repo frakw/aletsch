@@ -14,39 +14,61 @@ If Windows says it protected your PC, click **More info**, then **Run anyway**.
 ## Mac
 
 1. Download `aletsch-macos-arm64.tar.gz` and unpack it.
-2. In Terminal, go to the unpacked folder and run this command. The app is not signed by an Apple developer account, so it will not open without this step.
-
-   ```
-   xattr -dr com.apple.quarantine Aletsch.app aletsch
-   ```
-
+2. Open `Aletsch.app`. It is not signed by an Apple developer account, so macOS blocks it the first time. Go to System Settings → Privacy & Security, scroll down and click **Open Anyway**.
 3. In System Settings → Privacy & Security, allow Aletsch to use **Accessibility** and **Screen & System Audio Recording**.
-4. Open the chat in LINE, then open `Aletsch.app` and press **Start**.
+4. Open the chat in LINE, then go back to aletsch and press **Start**.
 5. The backup is saved to the `aletsch` folder in Documents.
 
 Keep the screen unlocked during the backup.
+
+If the app still does not open, run this in [Terminal](#using-the-terminal) and try again. Make sure you got the files from the [official download page](https://github.com/frakw/aletsch/releases/latest).
+
+```
+xattr -dr com.apple.quarantine Aletsch.app aletsch
+```
 
 ## Android phone (with a computer)
 
 The phone needs no root and no extra app.
 
-1. Install [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) on your computer. It includes `adb`.
-2. On the phone, go to Settings → About phone and tap **Build number** seven times. Then turn on **USB debugging** in Developer options.
+**Prepare the computer**
+
+1. Download the Windows or Mac version of aletsch and unzip it.
+2. Download [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) and unzip it.
+3. Move `aletsch.exe` (`aletsch` on a Mac) into the `platform-tools` folder.
+
+**Prepare the phone**
+
+1. Turn on Developer options. On most phones, go to Settings → About phone and tap **Build number** seven times. The place differs between brands.
+2. In Developer options, turn on **USB debugging**.
 3. Connect the phone by USB and tap **Allow** when it asks.
-4. Open the chat in LINE on the phone and keep the screen on.
-5. On the computer, run:
+
+**Start the backup**
+
+1. Open the chat in LINE on the phone and keep the screen on.
+2. On the computer, [open a terminal](#using-the-terminal) in the `platform-tools` folder and run:
 
    ```
-   aletsch --android
+   aletsch --android                    # Windows
+   ALETSCH_ADB=./adb ./aletsch --android    # Mac
    ```
 
-If the phone is not found, run `adb devices`. `unauthorized` means you have not tapped **Allow** yet.
+If your Mac blocks `aletsch`, run `xattr -d com.apple.quarantine aletsch` and try again.
+
+The backup is saved in the same folder.
+
+If the phone is not found, run `adb devices` (`./adb devices` on a Mac). `unauthorized` means you have not tapped **Allow** yet.
 
 You can turn USB debugging off afterwards.
 
-## Common options
+## Using the terminal
 
-When run in a terminal, aletsch saves the backup to the current folder.
+You can skip this section if you only use the window.
+
+- **Windows**: open the folder with aletsch, type `cmd` in the address bar, and press Enter.
+- **Mac**: open Terminal, type `cd` and a space, drag the folder into the window, and press Enter. Put `./` before the command, as in `./aletsch`.
+
+When run this way, aletsch saves the backup to the current folder, not to the `aletsch` folder in Documents.
 
 | Command | What it does |
 |---|---|

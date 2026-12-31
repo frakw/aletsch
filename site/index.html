@@ -118,8 +118,8 @@ html[data-lang="zh"] [lang="en"], html[data-lang="en"] [lang="zh-Hant"] { displa
     <div>
       <h1 lang="zh-Hant">把 LINE 聊天<br><em>備份</em>到自己的電腦</h1>
       <h1 lang="en"><em>Back up</em> your LINE chats to your own computer</h1>
-      <p lang="zh-Hant">在 LINE 打開一個聊天，按下「開始」。阿萊奇備份器會自動往上捲、讀完整個聊天，存成文字檔。它不會打字，也不會傳送任何訊息。</p>
-      <p lang="en">Open a chat in LINE and press Start. aletsch scrolls up through the whole chat, reads it, and saves it as text files. It never types or sends anything.</p>
+      <p lang="zh-Hant">在 LINE 打開一個聊天，按下「開始」。阿萊奇備份器會自動往上捲，把讀到的訊息存成文字檔。它不會打字，也不會傳送任何訊息。</p>
+      <p lang="en">Open a chat in LINE and press Start. aletsch scrolls up and saves the messages it reads as text files. It never types or sends anything.</p>
       <div class="buttons">
         <a class="button main" href="https://github.com/frakw/aletsch/releases/latest/download/aletsch-windows-x64.zip"><span lang="zh-Hant">下載 Windows 版</span><span lang="en">Download for Windows</span></a>
         <a class="button main" href="https://github.com/frakw/aletsch/releases/latest/download/aletsch-macos-arm64.tar.gz"><span lang="zh-Hant">下載 Mac 版</span><span lang="en">Download for Mac</span></a>
@@ -145,8 +145,8 @@ html[data-lang="zh"] [lang="en"], html[data-lang="en"] [lang="zh-Hant"] { displa
         <ol lang="en"><li>Download and unpack.</li><li>Follow the <a href="https://github.com/frakw/aletsch/blob/main/docs/en/usage.md#mac">user guide</a> to allow the app and its two permissions.</li><li>Open the chat in LINE.</li><li>Open <code>Aletsch.app</code> and press Start.</li></ol>
         <a class="button quiet" href="https://github.com/frakw/aletsch/releases/latest/download/aletsch-macos-arm64.tar.gz"><span lang="zh-Hant">下載</span><span lang="en">Download</span></a></div>
       <div class="card"><h3>Android</h3>
-        <ol lang="zh-Hant"><li>在電腦準備好 <code>adb</code> 和 aletsch。</li><li>打開手機的「USB 偵錯」，用 USB 接上電腦。</li><li>在手機的 LINE 打開要備份的聊天。</li><li>在電腦執行 <code>aletsch --android</code>。</li></ol>
-        <ol lang="en"><li>Get <code>adb</code> and aletsch on your computer.</li><li>Turn on USB debugging and connect the phone by USB.</li><li>Open the chat in LINE on the phone.</li><li>Run <code>aletsch --android</code> on the computer.</li></ol>
+        <ol lang="zh-Hant"><li>照著完整步驟，在電腦準備好 aletsch 和 <code>adb</code>。</li><li>打開手機的「USB 偵錯」，用 USB 接上電腦。</li><li>在手機的 LINE 打開要備份的聊天。</li><li>在電腦執行 <code>aletsch --android</code>。</li></ol>
+        <ol lang="en"><li>Set up aletsch and <code>adb</code> on your computer (see the full steps).</li><li>Turn on USB debugging and connect the phone by USB.</li><li>Open the chat in LINE on the phone.</li><li>Run <code>aletsch --android</code> on the computer.</li></ol>
         <a class="button quiet" lang="zh-Hant" href="https://github.com/frakw/aletsch/blob/main/docs/usage.md#android-手機接電腦">完整步驟</a><a class="button quiet" lang="en" href="https://github.com/frakw/aletsch/blob/main/docs/en/usage.md#android-phone-with-a-computer">Full steps</a></div>
     </div>
   </section>
@@ -156,12 +156,12 @@ html[data-lang="zh"] [lang="en"], html[data-lang="en"] [lang="zh-Hant"] { displa
     <p class="lead"><span lang="zh-Hant">每個聊天會存成兩個檔案：TXT 方便閱讀，JSON 方便其他程式使用。</span><span lang="en">Each chat is saved as two files: TXT for reading and JSON for other programs.</span></p>
     <ul class="plain" lang="zh-Hant">
       <li><b>有備份：</b>文字訊息、傳送者、日期和時間。</li>
-      <li><b>沒有備份：</b>照片、影片、貼圖和檔案本身，只會記下那裡有一張照片。</li>
+      <li><b>沒有備份：</b>照片、影片、貼圖和檔案本身，只會在原本的位置標記，例如 [照片]。</li>
       <li><b>不能還原到 LINE。</b>換手機請用 LINE 內建的備份。</li>
     </ul>
     <ul class="plain" lang="en">
       <li><b>Included:</b> message text, senders, dates and times.</li>
-      <li><b>Not included:</b> photos, videos, stickers and files. The backup only notes that there was one.</li>
+      <li><b>Not included:</b> photos, videos, stickers and files. The backup only marks where they were.</li>
       <li><b>It cannot be restored into LINE.</b> To move to a new phone, use LINE's built-in backup.</li>
     </ul>
   </section>
@@ -202,15 +202,15 @@ html[data-lang="zh"] [lang="en"], html[data-lang="en"] [lang="zh-Hant"] { displa
     <h2><span lang="zh-Hant">使用前請知道</span><span lang="en">Before you use it</span></h2>
     <ul class="plain" lang="zh-Hant">
       <li><b>帳號風險：</b>用程式操作 LINE 可能違反服務條款，帳號可能被限制，請自行評估。</li>
-      <li><b>電腦版可能比較不完整：</b>有些訊息只存在手機上。想要最完整的備份，請從手機讀取。</li>
-      <li><b>隱私：</b>聊天內容只存在你的電腦，aletsch 不會上傳。<a href="https://github.com/frakw/aletsch/blob/main/docs/privacy.md">隱私與安全</a></li>
+      <li><b>電腦版可能比較不完整：</b>有些訊息只存在手機上。想要最完整的備份，請從手機備份。</li>
+      <li><b>隱私：</b>備份檔只存在你的電腦，aletsch 不會上傳。檔案沒有加密，請妥善保管。<a href="https://github.com/frakw/aletsch/blob/main/docs/privacy.md">隱私與安全</a></li>
       <li><b>一次一個聊天：</b>LINE 開著哪個聊天，就備份哪一個。</li>
       <li><b>個人專案：</b>LINE 改版後可能需要更新才能使用。<a href="https://github.com/frakw/aletsch/blob/main/docs/accuracy.md">準確度與已知限制</a></li>
     </ul>
     <ul class="plain" lang="en">
       <li><b>Account risk:</b> controlling LINE with a program may violate its terms of service, and your account could be restricted. Please weigh the risk yourself.</li>
-      <li><b>Computers may have less:</b> some messages exist only on your phone. For the most complete backup, read from the phone.</li>
-      <li><b>Privacy:</b> your chats stay on your computer. aletsch does not upload them. <a href="https://github.com/frakw/aletsch/blob/main/docs/en/privacy.md">Privacy and security</a></li>
+      <li><b>Computers may have less:</b> some messages exist only on your phone. For the most complete backup, back up from your phone.</li>
+      <li><b>Privacy:</b> backups stay on your computer and are never uploaded. They are not encrypted, so keep them safe. <a href="https://github.com/frakw/aletsch/blob/main/docs/en/privacy.md">Privacy and security</a></li>
       <li><b>One chat at a time:</b> aletsch backs up the chat that is open in LINE.</li>
       <li><b>A personal project:</b> it may need an update after LINE changes. <a href="https://github.com/frakw/aletsch/blob/main/docs/en/accuracy.md">Accuracy and known limits</a></li>
     </ul>

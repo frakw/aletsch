@@ -14,39 +14,61 @@
 ## Mac
 
 1. 下載 `aletsch-macos-arm64.tar.gz`，解壓縮。
-2. 打開終端機，切換到解壓縮的資料夾，執行下面這行。程式沒有 Apple 的開發者簽章，不做這一步會打不開。
-
-   ```
-   xattr -dr com.apple.quarantine Aletsch.app aletsch
-   ```
-
+2. 打開 `Aletsch.app`。程式沒有 Apple 的開發者簽章，第一次會被系統擋下。請到「系統設定 → 隱私權與安全性」，往下捲，按「強制打開」。
 3. 到「系統設定 → 隱私權與安全性」，允許 Aletsch 使用「輔助使用」和「螢幕與系統錄音」。
-4. 在 LINE 打開要備份的聊天，再打開 `Aletsch.app`，按「開始」。
+4. 在 LINE 打開要備份的聊天，再回到 aletsch 按「開始」。
 5. 備份檔會存到「文件」裡的 `aletsch` 資料夾。
 
 備份時螢幕不能鎖定。
+
+如果還是打不開，可以在[終端機](#在終端機使用)執行下面這行，再試一次。請確定檔案是從[官方下載頁](https://github.com/frakw/aletsch/releases/latest)取得的。
+
+```
+xattr -dr com.apple.quarantine Aletsch.app aletsch
+```
 
 ## Android 手機（接電腦）
 
 手機不需要 root，也不用安裝 App。
 
-1. 在電腦安裝 [Android 的 platform-tools](https://developer.android.com/tools/releases/platform-tools)，裡面有需要的 `adb` 工具。
-2. 在手機的「設定 → 關於手機」連點「版本號碼」七次，再到「開發人員選項」打開「USB 偵錯」。
+**準備電腦**
+
+1. 下載 Windows 或 Mac 版的 aletsch，解壓縮。
+2. 下載 [Android 的 platform-tools](https://developer.android.com/tools/releases/platform-tools)，解壓縮。
+3. 把 `aletsch.exe`（Mac 是 `aletsch`）放進 `platform-tools` 資料夾。
+
+**準備手機**
+
+1. 打開「開發人員選項」。多數手機是到「設定 → 關於手機」，連點「版本號碼」七次。不同廠牌的位置可能不一樣。
+2. 在「開發人員選項」打開「USB 偵錯」。
 3. 用 USB 線接上電腦，手機詢問時按「允許」。
-4. 在手機的 LINE 打開要備份的聊天，讓螢幕保持亮著。
-5. 在電腦的終端機執行：
+
+**開始備份**
+
+1. 在手機的 LINE 打開要備份的聊天，讓螢幕保持亮著。
+2. 在電腦的 `platform-tools` 資料夾[打開終端機](#在終端機使用)，執行：
 
    ```
-   aletsch --android
+   aletsch --android                    # Windows
+   ALETSCH_ADB=./adb ./aletsch --android    # Mac
    ```
 
-如果電腦找不到手機，執行 `adb devices`。看到 `unauthorized` 代表手機上還沒按「允許」。
+Mac 如果擋下 `aletsch`，先執行 `xattr -d com.apple.quarantine aletsch` 再試一次。
+
+備份檔會存在同一個資料夾。
+
+如果電腦找不到手機，執行 `adb devices`（Mac 是 `./adb devices`）。看到 `unauthorized` 代表手機上還沒按「允許」。
 
 備份完可以關掉 USB 偵錯。
 
-## 常用選項
+## 在終端機使用
 
-在終端機執行時，備份檔會存到目前的資料夾。
+只用視窗版的話，可以跳過這一節。
+
+- **Windows**：打開 aletsch 所在的資料夾，在上方的網址列輸入 `cmd`，按 Enter。
+- **Mac**：打開「終端機」，輸入 `cd` 和一個空格，把資料夾拖進視窗，按 Enter。執行時指令前面要加 `./`，例如 `./aletsch`。
+
+這樣執行時，備份檔會存到目前的資料夾，不是「文件」裡的 `aletsch` 資料夾。
 
 | 指令 | 用途 |
 |---|---|
