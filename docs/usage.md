@@ -6,7 +6,7 @@
 
 1. 下載 `aletsch-windows-x64.zip`，解壓縮。
 2. 在電腦版 LINE 打開要備份的聊天。LINE 的視窗要開著，被其他視窗擋住沒關係。
-3. 雙擊 `aletsch.exe`，按「開始」。
+3. 雙擊 `aletsch.exe`，按「開始備份」。
 4. 備份檔會存到「文件」裡的 `aletsch` 資料夾。
 
 如果 Windows 跳出「已保護您的電腦」，按「其他資訊」，再按「仍要執行」。
@@ -16,7 +16,7 @@
 1. 下載 `aletsch-macos-arm64.tar.gz`，解壓縮。
 2. 打開 `Aletsch.app`。程式沒有 Apple 的開發者簽章，第一次會被系統擋下。請到「系統設定 → 隱私權與安全性」，往下捲，按「強制打開」。
 3. 到「系統設定 → 隱私權與安全性」，允許 Aletsch 使用「輔助使用」和「螢幕與系統錄音」。
-4. 在 LINE 打開要備份的聊天，再回到 aletsch 按「開始」。
+4. 在 LINE 打開要備份的聊天，再回到 aletsch 按「開始備份」。
 5. 備份檔會存到「文件」裡的 `aletsch` 資料夾。
 
 備份時螢幕不能鎖定。
@@ -47,7 +47,7 @@ xattr -dr com.apple.quarantine Aletsch.app aletsch
 
 1. 在手機的 LINE 打開要備份的聊天，讓螢幕保持亮著。
 2. 在電腦打開 aletsch，選「接著電腦的 Android 手機」。
-3. 選「前景」或「背景」，按「開始」。
+3. 選「前景」或「背景」，按「開始備份」。
 
 備份檔會存到「文件」裡的 `aletsch` 資料夾。
 
@@ -101,7 +101,7 @@ xattr -dr com.apple.quarantine Aletsch.app aletsch
 - **隱藏遮罩**：縮成右上角的一小條，讓你看到讀取過程。備份會繼續進行，這時請不要操作 LINE。
 - **顯示遮罩**：重新蓋住 LINE。
 
-想一開始就看到 LINE，可以在視窗勾選「讀取時顯示 LINE 畫面」，或加上 `--watch`。
+想一開始就看到 LINE，可以在視窗關掉「讀取時顯示遮罩」，或加上 `--watch`。
 
 ## 很長的聊天
 

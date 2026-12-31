@@ -6,7 +6,7 @@
 
 <p align="center"><img src="assets/demo.svg" alt="aletsch 備份聊天的示範動畫" width="100%"></p>
 
-適合想自己保存 LINE 對話、方便日後查閱的人。在 LINE 打開一個聊天，按下「開始」，aletsch 會自動往上捲，把讀到的訊息存成文字檔。它不會打字，也不會傳送任何訊息。
+適合想自己保存 LINE 對話、方便日後查閱的人。在 LINE 打開一個聊天，按下「開始備份」，aletsch 會自動往上捲，把讀到的訊息存成文字檔。它不會打字，也不會傳送任何訊息。
 
 ## 支援的平台
 
@@ -22,7 +22,7 @@
 
 1. 到[下載頁](https://github.com/frakw/aletsch/releases/latest)下載 Windows 或 Mac 版，解壓縮。
 2. 在 LINE 打開要備份的聊天。
-3. 打開 aletsch，按「開始」。
+3. 打開 aletsch，按「開始備份」。
 4. 等它讀完，這段時間先不要操作 LINE。
 
 第一次開啟時，系統可能會擋下程式。解決方法和 Android 的步驟都在[使用說明](docs/usage.md)。

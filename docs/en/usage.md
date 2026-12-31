@@ -6,7 +6,7 @@
 
 1. Download `aletsch-windows-x64.zip` and unzip it.
 2. Open the chat in LINE for Windows. Keep the LINE window open; other windows may cover it.
-3. Double-click `aletsch.exe` and press **Start**.
+3. Double-click `aletsch.exe` and press **Start backup**.
 4. The backup is saved to the `aletsch` folder in Documents.
 
 If Windows says it protected your PC, click **More info**, then **Run anyway**.
@@ -16,7 +16,7 @@ If Windows says it protected your PC, click **More info**, then **Run anyway**.
 1. Download `aletsch-macos-arm64.tar.gz` and unpack it.
 2. Open `Aletsch.app`. It is not signed by an Apple developer account, so macOS blocks it the first time. Go to System Settings → Privacy & Security, scroll down and click **Open Anyway**.
 3. In System Settings → Privacy & Security, allow Aletsch to use **Accessibility** and **Screen & System Audio Recording**.
-4. Open the chat in LINE, then go back to aletsch and press **Start**.
+4. Open the chat in LINE, then go back to aletsch and press **Start backup**.
 5. The backup is saved to the `aletsch` folder in Documents.
 
 Keep the screen unlocked during the backup.
@@ -47,7 +47,7 @@ The phone needs no root and no extra app.
 
 1. Open the chat in LINE on the phone and keep the screen on.
 2. Open aletsch on the computer and choose **Connected Android phone**.
-3. Choose **Foreground** or **Background** and press **Start**.
+3. Choose **Foreground** or **Background** and press **Start backup**.
 
 The backup is saved to the `aletsch` folder in Documents.
 
@@ -101,7 +101,7 @@ When you back up from LINE on a computer, aletsch covers the LINE window so you 
 - **Hide cover** shrinks it to a small bar in the top right corner, so you can watch. The backup keeps running, so please do not use LINE.
 - **Show cover** covers LINE again.
 
-To see LINE from the start, tick **Show LINE while reading** in the window, or add `--watch`.
+To see LINE from the start, turn off **Cover LINE while reading** in the window, or add `--watch`.
 
 ## Very long chats
 
@@ -112,7 +112,7 @@ LINE keeps every message you scroll past in memory and crashes when there are to
 
 ## Keeping the chat screens
 
-Add `--keep-screens`, or tick **Also keep the screens** in the window, to save the screens as images. You also get a web page where you can click a message to see the original screen.
+Add `--keep-screens`, or turn on **Also keep the screens** in the window, to save the screens as images. You also get a web page where you can click a message to see the original screen.
 
 - The images are not encrypted and show the chat in full. Keep them safe.
 - On a phone, expect about 6 to 7 MB per hundred messages, and more if there are many photos.

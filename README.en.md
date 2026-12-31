@@ -22,7 +22,7 @@ There is also an experimental [Android app](docs/en/android-app.md) that works w
 
 1. [Download](https://github.com/frakw/aletsch/releases/latest) the Windows or Mac version and unzip it.
 2. Open the chat you want to back up in LINE.
-3. Open aletsch and press **Start**.
+3. Open aletsch and press **Start backup**.
 4. Leave LINE alone until it finishes.
 
 Your system may block the app the first time. The [user guide](docs/en/usage.md) shows how to get past that, and how to set up an Android phone.
