@@ -186,6 +186,8 @@ final class Strip {
     boolean sure;
     /** How often a look shared no row with the one before, so that rows may be missing. */
     int gaps;
+    /** By how much the list went less far than told, where the rows left no doubt. */
+    private final List<Double> falls = new ArrayList<Double>();
     /** How often a row fell on the place of a row that reads otherwise. */
     int clashes;
     /**
@@ -298,13 +300,14 @@ final class Strip {
     }
 
     /**
-     * How far the list went where rows were pushed down besides: LINE lays out an older message
-     * and puts something under it a moment later (the card of a link, some 430 to 560 points
-     * high), and every row below goes down by that, which Android does not tell as scrolling.
-     * Asked only where no row went as far as the device told. A message counts that stands once
-     * in both looks, with the same words and time, as a whole or its lower end; one is enough if
-     * it is text, two must agree if they are notices or marks such as [照片], for those read alike.
-     * (The reader may have gone back since, so the told way can be of either sign.)
+     * How far the list went where Android's word does not hold: LINE puts a card under a message
+     * a moment after laying it out, and every row below is pushed down by it; or a photo turns
+     * out to be expired and its row falls together (by 451 points on one phone), and every row
+     * below moves up. Android tells of neither as scrolling. Asked only where no row went as far
+     * as it told. The rows both looks show tell the way, the one most of them agree on: a day or
+     * a text with its time is enough, of what may read alike elsewhere two must agree, and of two
+     * ways with as much to say for them neither is taken. (The reader may have gone back since,
+     * so the told way can be of either sign.)
      */
     private Double pushed(List<Seen> now, double expected) {
         if (!sure) {
@@ -314,21 +317,42 @@ final class Strip {
         for (Seen old : last) {
             Seen fresh = again(old, now);
             Double way = fresh == null ? null : way(old, fresh);
-            if (way != null && way > expected + SAME_PLACE) {
-                ways.add(new double[] {way, words(old).startsWith("[") || old.item != null && old.item.kind == Item.NOTICE ? 1 : 2});
+            if (way != null && Math.abs(way - expected) > SAME_PLACE) {
+                ways.add(new double[] {way, certain(old, fresh) || says(old) ? 2 : 1});
             }
         }
+        Double best = null;
+        double most = 1;
+        boolean tie = false;
         for (double[] way : ways) {
             double say = 0;
             for (double[] other : ways) {
                 say += Math.abs(way[0] - other[0]) < SAME_PLACE ? other[1] : 0;
             }
-            if (say >= 2) {
-                return way[0];
+            if (say > most) {
+                best = way[0];
+                most = say;
+                tie = false;
+            } else if (best != null && say == most && Math.abs(way[0] - best) >= SAME_PLACE) {
+                tie = true;
             }
         }
-        return null;
+        return tie ? null : best;
     }
+
+    /** Whether a row seen as a whole in both looks can be no other one: a day, or words with their time. */
+    private static boolean certain(Seen old, Seen fresh) {
+        return old.whole() && fresh.whole() && old.text.equals(fresh.text)
+                && (dayRow(old) || old.item.kind == Item.MESSAGE && !old.item.text.startsWith("["));
+    }
+
+    /** Whether what is seen of a message is text enough not to be said again soon. */
+    private static boolean says(Seen row) {
+        String words = words(row);
+        return words != null && words.length() >= 12 && !words.startsWith("[")
+                && (!row.whole() || row.item.kind == Item.MESSAGE);
+    }
+
 
     /**
      * Whether a row that stands once in both looks cannot be where the told distance puts it,
@@ -336,6 +360,28 @@ final class Strip {
      * Or whether one that ought to be well in view by that distance is nowhere to be seen.
      */
     private boolean disagrees(List<Seen> now, double expected) {
+        if (hidden(now, expected)) {
+            return true;
+        }
+        for (Seen old : last) {
+            Seen fresh = again(old, now);
+            if (fresh == null) {
+                continue;
+            }
+            Double way = way(old, fresh);
+            if (way != null && (way > expected + 200.0 || way < expected - 200.0 && certain(old, fresh))) {
+                return true;
+            }
+            if (!old.whole() && !old.upper && !fresh.whole() && fresh.upper
+                    && old.top + old.height + expected < fresh.top) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether something of the last look ought to be in view by the told distance, and is not. */
+    private boolean hidden(List<Seen> now, double expected) {
         if (!now.isEmpty()) {
             Seen end = now.get(now.size() - 1);
             double from = now.get(0).top + 60.0;
@@ -347,6 +393,9 @@ final class Strip {
                 // An upper end at the edge that does not show its words yet may be the row.
                 if (end.piece != null && end.upper && end.piece.said == null && !media(end.piece.text) && Math.abs(end.top - at) < 200.0) {
                     continue;
+                }
+                if (old.whole() && old.item.kind == Item.MESSAGE && at > from && at < to && !seenIn(now, old)) {
+                    return true;
                 }
                 if (words != null && !words.startsWith("[") && !(old.piece != null && old.piece.said == null) && !old.upper
                         && at > from && at < to && count(now, words) == 0) {
@@ -376,17 +425,13 @@ final class Strip {
                 return true;
             }
         }
-        for (Seen old : last) {
-            Seen fresh = again(old, now);
-            if (fresh == null) {
-                continue;
-            }
-            Double way = way(old, fresh);
-            if (way != null && way > expected + 200.0) {
-                return true;
-            }
-            if (!old.whole() && !old.upper && !fresh.whole() && fresh.upper
-                    && old.top + old.height + expected < fresh.top) {
+        return false;
+    }
+
+    /** Whether a row of this look, or a part of one, may be this one. */
+    private static boolean seenIn(List<Seen> now, Seen old) {
+        for (Seen fresh : now) {
+            if (way(old, fresh) != null || !fresh.whole() && !unlike(old, fresh)) {
                 return true;
             }
         }
@@ -459,22 +504,33 @@ final class Strip {
     }
 
     /**
-     * The row of this look that `old` of the last one is, if it stands once in each: by its
-     * words, or as a whole by its words with sender and time. Null if that cannot be told.
+     * The row of this look that `old` of the last one is, if it stands once in each: as a whole
+     * with sender and time, or by its words where a part of it is seen. Null if that cannot be
+     * told. (Two people may send each other the same few words day after day.)
      */
     private Seen again(Seen old, List<Seen> now) {
-        String words = words(old);
-        if (words == null) {
-            return null;
-        }
-        if (count(last, words) == 1 && count(now, words) == 1) {
-            for (Seen fresh : now) {
-                if (words.equals(words(fresh))) {
-                    return fresh;
-                }
+        if (old.whole() && alone(last, old.text) != null) {
+            Seen fresh = alone(now, old.text);
+            if (fresh != null) {
+                return fresh;
             }
         }
-        return old.whole() && alone(last, old.text) != null ? alone(now, old.text) : null;
+        String words = words(old);
+        if (words == null || count(last, words) != 1 || count(now, words) != 1) {
+            return null;
+        }
+        for (Seen fresh : now) {
+            if (words.equals(words(fresh))) {
+                java.time.LocalTime one = timeOf(old);
+                java.time.LocalTime two = timeOf(fresh);
+                return one == null || two == null || one.equals(two) ? fresh : null;
+            }
+        }
+        return null;
+    }
+
+    private static java.time.LocalTime timeOf(Seen row) {
+        return row.whole() ? row.item.time : row.piece.time;
     }
 
     /** The one whole row that reads like this; null if there is none or another besides. */
@@ -502,7 +558,7 @@ final class Strip {
     /** How far a row of the last look went, if this may be the same one; null if it is not. */
     private static Double way(Seen old, Seen fresh) {
         if (old.whole() && fresh.whole()) {
-            return old.text.equals(fresh.text) ? Double.valueOf(fresh.top - old.top) : null;
+            return alike(old, fresh) ? Double.valueOf(fresh.top - old.top) : null;
         }
         if (same(old, fresh)) {
             return fresh.anchor() - old.anchor();
@@ -614,6 +670,10 @@ final class Strip {
             off = Math.min(off, Math.abs(way - told));
         }
         boolean alone = before.get(old.text) == old && after.get(fresh.text) == fresh;
+        if (alone && certain(old, fresh)) {
+            // However far: a photo between them may have fallen together by more than a row.
+            return 1.0 - Math.min(off, 10000.0) / 100000.0;
+        }
         double most = old.whole() && fresh.whole() && !alone ? Math.min(200.0, Math.min(old.height, fresh.height) * 0.95) : 200.0;
         return off < most ? 1.0 - off / 100000.0 : 0.0;
     }
@@ -813,10 +873,418 @@ final class Strip {
         return false;
     }
 
+    /**
+     * The rows of the last look found again in this one by their order. What a look shows is one
+     * unbroken run of the chat, so if one row is known again, all others both looks show follow
+     * from it, and every one of them has to read alike. That holds however far a row between
+     * them grew or fell together, and where two people send each other the same few words day
+     * after day.
+     */
+    private static final class Run {
+        /** The old row and the new one, from the oldest on. */
+        final List<Seen[]> pairs = new ArrayList<Seen[]>();
+        /** By how many rows this look is ahead of the last one. */
+        int by;
+        /** How much there is to say for it. */
+        double says;
+        /** How far it is from what the device told, by the row nearest to that. */
+        double off = Double.POSITIVE_INFINITY;
+        /** Several runs fit, or one with little to say for it, and nothing says which it is. */
+        boolean open;
+        /** The looks share no whole row, as is to be expected of so long a way. */
+        boolean none;
+        /** And a row cut off in one of them stands just where it was told. */
+        boolean told;
+    }
+
+    /** Whether two whole rows can be the same: a mark such as [照片] may become another when the picture comes. */
+    private static boolean alike(Seen a, Seen b) {
+        return a.text.equals(b.text) || a.item.kind == Item.MESSAGE && b.item.kind == Item.MESSAGE
+                && a.item.text.startsWith("[") && b.item.text.startsWith("[")
+                && (a.item.text.equals(Parse.MEDIA_PLACEHOLDER) || b.item.text.equals(Parse.MEDIA_PLACEHOLDER))
+                && a.item.time != null && a.item.time.equals(b.item.time) && a.item.sender == b.item.sender;
+    }
+
+    /**
+     * The run both looks show. Null if no run fits though the looks ought to share rows: then
+     * one of them came, went or reads otherwise now.
+     */
+    private Run run(List<Seen> now, double expected) {
+        if (!sure || rests) {
+            return null;
+        }
+        Run run = runOfLast(now, expected);
+        if (run == null || run.open || run.none && !run.told) {
+            Run known = runOfKnown(now);
+            return known != null && (run == null || !known.open) ? known : run;
+        }
+        return run;
+    }
+
+    /**
+     * (After a way back every row in view is known already: one that is not found again there
+     * is no reason to believe the told way, by which it would be written twice.)
+     *
+     * After steps back the list may stand beyond the last look, at rows of earlier ones: photos
+     * that fall together carry it further than was asked. Only a run that can stand nowhere
+     * else counts here.
+     */
+    private Run runOfKnown(List<Seen> now) {
+        double from = Double.POSITIVE_INFINITY;
+        double to = Double.NEGATIVE_INFINITY;
+        for (Seen row : last) {
+            from = Math.min(from, row.place.at - 8000.0);
+            to = Math.max(to, row.place.at + 8000.0);
+        }
+        List<Seen> old = new ArrayList<Seen>();
+        for (Placed row : wholeRows(from, to)) {
+            // (A photo higher than the list may be known by its two ends only: they are left out.)
+            if (!mark(row.row)) {
+                old.add(row.row);
+            }
+        }
+        List<Seen> fresh = new ArrayList<Seen>();
+        for (Seen row : now) {
+            if (row.whole() && !mark(row)) {
+                fresh.add(row);
+            }
+        }
+        Run best = null;
+        double next = 0;
+        for (int by = 1 - old.size(); by < fresh.size(); by++) {
+            Run run = fitting(old, fresh, by, 0.0);
+            if (run != null && (best == null || run.says > best.says)) {
+                next = best == null ? 0 : best.says;
+                best = run;
+            } else if (run != null) {
+                next = Math.max(next, run.says);
+            }
+        }
+        if (best == null || best.says < 4) {
+            return null;
+        }
+        // (Two rows of two minutes may read the same on another day.)
+        best.open = !dated(best) || best.says < 6 || next * 2.0 >= best.says;
+        return best;
+    }
+
+    private static boolean mark(Seen row) {
+        return row.item.kind == Item.MESSAGE && row.item.text.startsWith("[");
+    }
+
+    /** The rows known as a whole between two places, in their order. */
+    private List<Placed> wholeRows(double from, double to) {
+        List<Placed> known = new ArrayList<Placed>();
+        for (Placed row : rows) {
+            if (row.row.whole() && row.at > from && row.at < to) {
+                known.add(row);
+            }
+        }
+        Collections.sort(known, new Comparator<Placed>() {
+            @Override
+            public int compare(Placed a, Placed b) {
+                return Double.compare(a.at, b.at);
+            }
+        });
+        return known;
+    }
+
+    /** The run that takes the row `i` of the one for the row `i + by` of the other; null if they do not read alike. */
+    private static Run fitting(List<Seen> old, List<Seen> fresh, int by, double expected) {
+        Run run = new Run();
+        for (int i = Math.max(0, -by); i < old.size() && i + by < fresh.size(); i++) {
+            Seen a = old.get(i);
+            Seen b = fresh.get(i + by);
+            if (!alike(a, b)) {
+                return null;
+            }
+            run.pairs.add(new Seen[] {a, b});
+            run.says += weight(a);
+            run.off = Math.min(run.off, Math.abs(b.top - a.top - expected));
+        }
+        return run;
+    }
+
+    private static int weight(Seen row) {
+        return dayRow(row) ? 3 : row.item.kind == Item.MESSAGE && !mark(row) ? 2 : 1;
+    }
+
+    /** Whether a run can stand nowhere else. (Two rows of two minutes may read the same on another day.) */
+    private boolean proved(Run run, double expected) {
+        for (Seen[] pair : run.pairs) {
+            if (dayRow(pair[0])) {
+                return true;
+            }
+        }
+        return dated(run) && run.says >= 6 || fallen(expected - shift(run));
+    }
+
+    /** How far the oldest row of a run went. */
+    private double shift(Run run) {
+        return run.pairs.get(0)[1].top - (run.pairs.get(0)[0].place.at - offset);
+    }
+
+    /** Whether the list was seen to go short by just as much before: photos of one size fall together alike. */
+    private boolean fallen(double by) {
+        for (double fall : falls) {
+            if (Math.abs(fall - by) < 2.0 * SAME_PLACE) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean dayRow(Seen row) {
+        return row.item.kind == Item.DATE || row.item.kind == Item.DAY_WITHOUT_YEAR;
+    }
+
+    /**
+     * By how many rows this look is ahead of the last one, by a row that is cut off in one of
+     * them and went just as far as the device told; null if there is none.
+     */
+    private Integer asTold(List<Seen> now, double expected) {
+        for (int i = 0; i < last.size(); i++) {
+            for (int j = 0; j < now.size(); j++) {
+                Seen old = last.get(i);
+                Seen fresh = now.get(j);
+                // (Of an upper end the time is not in view: it may be any row that reads alike.)
+                boolean timed = (old.whole() || !old.upper && old.piece.time != null)
+                        && (fresh.whole() || !fresh.upper && fresh.piece.time != null);
+                Double way = timed && !(old.whole() && fresh.whole()) ? way(old, fresh) : null;
+                if (way != null && Math.abs(way - expected) < 2.0 * SAME_PLACE) {
+                    return j - i;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Whether a run holds a day, or words of two different minutes: that stands nowhere else. Those of one minute may. */
+    private static boolean dated(Run run) {
+        java.time.LocalTime minute = null;
+        for (Seen[] pair : run.pairs) {
+            Item item = pair[0].item;
+            if (dayRow(pair[0]) || minute != null && item.time != null && !minute.equals(item.time)) {
+                return true;
+            }
+            minute = item.time != null ? item.time : minute;
+        }
+        return false;
+    }
+
+    private Run runOfLast(List<Seen> now, double expected) {
+        List<Seen> old = new ArrayList<Seen>();
+        List<Seen> fresh = new ArrayList<Seen>();
+        for (Seen row : last) {
+            if (row.whole()) {
+                old.add(row);
+            }
+        }
+        for (Seen row : now) {
+            if (row.whole()) {
+                fresh.add(row);
+            }
+        }
+        if (old.isEmpty() || fresh.isEmpty()) {
+            return null;
+        }
+        List<Placed> known = wholeRows(old.get(0).place.at - 8000.0, old.get(old.size() - 1).place.at + 8000.0);
+        List<Run> runs = new ArrayList<Run>();
+        for (int by = 1 - old.size(); by < fresh.size(); by++) {
+            Run run = fitting(old, fresh, by, expected);
+            // The parts at the edges stand right over and under the whole rows.
+            if (run != null) {
+                run.by = now.indexOf(run.pairs.get(0)[1]) - last.indexOf(run.pairs.get(0)[0]);
+            }
+            if (run != null && beside(last, fresh, by) && beside(now, old, -by) && goesOn(run, known, fresh)) {
+                runs.add(run);
+            }
+        }
+        // A row over a photo that fell went as told, and those under it did not: where they stand
+        // is told by the order.
+        Integer told = asTold(now, expected);
+        Run best = null;
+        for (Run run : runs) {
+            if (told != null && run.by == told) {
+                return run;
+            }
+            if (run.off < 2.0 * SAME_PLACE && (best == null || run.says > best.says)) {
+                best = run;
+            }
+        }
+        for (Run run : runs) {
+            if (best != null && best.off < 2.0 * SAME_PLACE && proved(run, expected) && run.says > 2.0 * best.says) {
+                best = run;
+            }
+        }
+        if (best != null) {
+            return best;
+        }
+        // Whether by the told way no whole row is left that both could show.
+        boolean far = expected > 0.0
+                ? old.get(0).top + expected > fresh.get(fresh.size() - 1).top + SAME_PLACE
+                : old.get(old.size() - 1).top + expected < fresh.get(0).top - SAME_PLACE;
+        for (Run run : runs) {
+            best = best == null || run.says > best.says ? run : best;
+        }
+        // (One mark or notice that reads like another says nothing against the told way.)
+        if (best == null || best.off >= 200.0 && far && (best.says < 2 || told != null)) {
+            Run none = new Run();
+            none.none = far;
+            none.told = told != null;
+            return far ? none : null;
+        }
+        // Where photos were seen to fall together, the told way is off by all that fell or by
+        // nothing: rows of one minute that are a little off are others that only read alike.
+        best.open = !proved(best, expected)
+                && (!falls.isEmpty() || best.off >= 200.0 && (best.says < 3 || far && best.says < 6));
+        for (Run run : runs) {
+            best.open |= run != best && run.says * 2.0 >= best.says;
+        }
+        return best;
+    }
+
+    /**
+     * Whether a run agrees with the rows earlier looks showed right before and after it, as far
+     * as they are known without a hole. Those that do are added to it.
+     */
+    private static boolean goesOn(Run run, List<Placed> known, List<Seen> fresh) {
+        for (int step = -1; step <= 1; step += 2) {
+            Seen[] end = run.pairs.get(step < 0 ? 0 : run.pairs.size() - 1);
+            int at = known.indexOf(end[0].place);
+            for (int j = fresh.indexOf(end[1]) + step; at >= 0 && j >= 0 && j < fresh.size(); j += step) {
+                if (at + step < 0 || at + step >= known.size()) {
+                    break;
+                }
+                Placed one = known.get(at);
+                Placed next = known.get(at + step);
+                Placed upper = step < 0 ? next : one;
+                Placed lower = step < 0 ? one : next;
+                if (Math.abs(lower.at - upper.at - upper.height) > 40.0) {
+                    break;
+                }
+                if (!alike(next.row, fresh.get(j))) {
+                    return false;
+                }
+                run.pairs.add(step < 0 ? 0 : run.pairs.size(), new Seen[] {next.row, fresh.get(j)});
+                run.says += weight(next.row);
+                at += step;
+            }
+        }
+        return true;
+    }
+
+    /** Whether the cut off rows of `look` may be those that stand next to its whole ones in the other look. */
+    private static boolean beside(List<Seen> look, List<Seen> other, int by) {
+        int first = 0;
+        while (!look.get(first).whole()) {
+            first += 1;
+        }
+        for (int step = -1; step <= 1; step += 2) {
+            boolean over = false;
+            for (int at = first + step; at >= 0 && at < look.size(); at += step) {
+                Seen row = look.get(at);
+                Seen next = look.get(at - step);
+                // (A day cut off by the edge is not told, so a row may be missing between them.)
+                over |= Math.max(row.top, next.top) - Math.min(row.top + row.height, next.top + next.height) > 40.0;
+                int place = at - first + by;
+                if (!row.whole() && !over && place >= 0 && place < other.size() && unlike(row, other.get(place))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Lays the known rows as this look shows them. The run is followed on into the rows of
+     * earlier looks (after a way back they are in view again). A row that changed its height
+     * moves what stands under it. Gives how far the oldest row of the run went.
+     */
+    private double lay(Run run, List<Seen> now) {
+        Placed first = run.pairs.get(0)[0].place;
+        List<Placed> known = wholeRows(first.at - 20000.0, first.at + 20000.0);
+        List<Seen> fresh = new ArrayList<Seen>();
+        for (Seen row : now) {
+            if (row.whole()) {
+                fresh.add(row);
+            }
+        }
+        java.util.LinkedList<Object[]> pairs = new java.util.LinkedList<Object[]>();
+        for (Seen[] pair : run.pairs) {
+            if (pairs.isEmpty() || pairs.getLast()[0] != pair[0].place) {
+                pairs.add(new Object[] {pair[0].place, pair[1]});
+            }
+        }
+        int i = known.indexOf(first);
+        int j = fresh.indexOf(run.pairs.get(0)[1]);
+        while (i > 0 && j > 0 && alike(known.get(i - 1).row, fresh.get(j - 1))) {
+            i -= 1;
+            j -= 1;
+            pairs.addFirst(new Object[] {known.get(i), fresh.get(j)});
+        }
+        i = known.indexOf(pairs.getLast()[0]);
+        j = fresh.indexOf(pairs.getLast()[1]);
+        while (i + 1 < known.size() && j + 1 < fresh.size() && alike(known.get(i + 1).row, fresh.get(j + 1))) {
+            i += 1;
+            j += 1;
+            pairs.addLast(new Object[] {known.get(i), fresh.get(j)});
+        }
+        double by = ((Seen) pairs.getFirst()[1]).top - (((Placed) pairs.getFirst()[0]).at - offset);
+        List<double[]> shifts = new ArrayList<double[]>();
+        for (Object[] pair : pairs) {
+            Placed old = (Placed) pair[0];
+            Seen row = (Seen) pair[1];
+            double shift = row.top + offset - by - old.at;
+            shifts.add(new double[] {old.at, shift, shift + row.height - old.height});
+        }
+        for (Placed row : rows) {
+            double shift = 0.0;
+            for (double[] one : shifts) {
+                if (row.at >= one[0] - 0.01) {
+                    shift = row.at <= one[0] + 0.01 ? one[1] : one[2];
+                }
+            }
+            row.at += shift;
+        }
+        for (Object[] pair : pairs) {
+            Seen row = (Seen) pair[1];
+            row.place = (Placed) pair[0];
+            row.place.height = row.height;
+            row.place.row = row;
+        }
+        // What was cut off at the upper edge goes where its row stands now: a photo between may
+        // have fallen together.
+        int before = -1;
+        int above = -1;
+        for (int at = run.pairs.size() - 1; at >= 0; at--) {
+            if (last.contains(run.pairs.get(at)[0])) {
+                before = last.indexOf(run.pairs.get(at)[0]) - 1;
+                above = now.indexOf(run.pairs.get(at)[1]) - 1;
+            }
+        }
+        for (; before >= 0 && above >= 0; before--, above--) {
+            Seen part = last.get(before);
+            Seen row = now.get(above);
+            if (part.whole() || part.upper || !row.whole() || unlike(part, row)) {
+                break;
+            }
+            part.place.at = row.top + row.height - 2.0 * SAME_PLACE + offset - by;
+        }
+        return by;
+    }
+
     /** How far the rows moved since the last look, if this look can be joined to it. */
     Double joins(List<Seen> now, double expected) {
         if (!begun) {
             return 0.0;
+        }
+        Run run = run(now, expected);
+        if (run != null && run.none) {
+            return !run.told && (expected < 0.0 || hidden(now, expected)) ? null : Double.valueOf(expected);
+        }
+        if (run != null) {
+            return run.open ? null : Double.valueOf(shift(run));
         }
         Double moved = movement(now, expected);
         if (moved == null) {
@@ -846,6 +1314,29 @@ final class Strip {
     int gained;
 
     Double add(List<Seen> now, double expected) {
+        Run run = begun ? run(now, expected) : null;
+        if (run != null && run.none && (run.told || expected >= 0.0 && !hidden(now, expected))) {
+            offset -= expected;
+            gained = 0;
+            put(now);
+            last = now;
+            return expected;
+        }
+        if (run != null && !run.none) {
+            // Where nothing told which run it is even after going back, the best one is taken,
+            // so that no known row is written anew, and that it is not certain is told.
+            gaps += run.open ? 1 : 0;
+            double fall = expected - shift(run);
+            if (!run.open && dated(run) && fall >= 200.0 && !fallen(fall)) {
+                falls.add(fall);
+            }
+            double by = lay(run, now);
+            offset -= by;
+            gained = 0;
+            put(now);
+            last = now;
+            return by;
+        }
         Double found = begun ? movement(now, expected) : null;
         // A distance that lays the two looks over each other may still leave a row elsewhere
         // that changed its height, where little else is in view.
@@ -903,10 +1394,20 @@ final class Strip {
                 offset = lowest + 10000.0 - now.get(0).top;
             }
         }
+        put(now);
+        last = now;
+        return moved;
+    }
+
+    /** Puts the rows of a look, whose place is known, to the others. */
+    private void put(List<Seen> now) {
         for (Seen row : now) {
             // A lower part is put just above its lower end: after everything above the row and
             // before everything below it, wherever the row begins.
             double at = (row.piece != null && !row.upper ? row.top + row.height - 2.0 * SAME_PLACE : row.top) + offset;
+            if (row.place != null) {
+                continue;
+            }
             int known = -1;
             for (int i = 0; i < rows.size(); i++) {
                 if (Math.abs(rows.get(i).at - at) < SAME_PLACE) {
@@ -942,8 +1443,6 @@ final class Strip {
                 }
             }
         }
-        last = now;
-        return moved;
     }
 
     /** Whether nothing a part shows of its sender speaks against its being of this message. */

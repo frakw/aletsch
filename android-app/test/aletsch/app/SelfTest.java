@@ -584,7 +584,7 @@ public final class SelfTest {
     /** A made-up chat on a screen that moves as a phone's does. */
     private static final class FakeChat implements Reader.Screen {
         static final double TOP = 270.0;
-        static final double HEIGHT = 1930.0;
+        static double HEIGHT = 1930.0;
         final List<String> rows = new ArrayList<String>();
         final List<Double> heights = new ArrayList<Double>();
         final List<Transcript.Line> truth = new ArrayList<Transcript.Line>();
@@ -672,6 +672,100 @@ public final class SelfTest {
             position = Math.max(0, total - HEIGHT) * 0.6;
         }
 
+        /** Rows of photos that are expired: laid out as high as a photo, then they fall together. */
+        final java.util.Set<Integer> expired = new java.util.HashSet<Integer>();
+        static final double FALLS = 451.0;
+        /** Those standing in view as they are now, and one that falls only after the next look. */
+        private final java.util.Set<Integer> fallen = new java.util.HashSet<Integer>();
+        private final java.util.Set<Integer> falling = new java.util.HashSet<Integer>();
+
+        /** Two people who answer each other with the same two texts day after day, photos between. */
+        FakeChat(long seed, int days) {
+            random = new Random(seed);
+            tells = true;
+            lively = false;
+            LocalDate day = LocalDate.of(2026, 2, 1);
+            for (int at = 0; at < days; at++) {
+                day = day.plusDays(1 + (random.nextInt(6) == 0 ? 1 : 0));
+                add(97, node("chat_ui_row_date_indicator", "FrameLayout", "", "[0,%d][1080,%d]",
+                        node("chat_ui_date_indicator_text", "TextView", day.getMonthValue() + "月" + day.getDayOfMonth() + "日(一)", "[400,%d][700,%d]", "")));
+                int minute = random.nextInt(2) == 0 ? 7 * 60 + 40 + random.nextInt(8) : 22 * 60 + random.nextInt(50);
+                for (int pairs = 1 + random.nextInt(3); pairs > 0; pairs--) {
+                    if (random.nextInt(2) == 0) {
+                        say(day, minute, random.nextInt(4) == 0, null);
+                    }
+                    say(day, minute, false, "tell me when done");
+                    minute += random.nextInt(3) == 0 ? 0 : random.nextInt(4);
+                    say(day, minute, true, "done now");
+                    minute += random.nextInt(3) == 0 ? 0 : 1 + random.nextInt(20);
+                }
+            }
+            position = Math.max(0, total - HEIGHT);
+        }
+
+        private void say(LocalDate day, int minute, boolean own, String text) {
+            Transcript.Line line = new Transcript.Line();
+            line.date = day;
+            line.time = String.format("%02d:%02d", minute / 60, minute % 60);
+            line.sender = own ? "" : "sender 1";
+            line.text = text == null ? "[照片]" : text;
+            truth.add(line);
+            String body = node("chat_ui_row_message_layout", "FrameLayout", "", own ? "[420,%d][1060,%d]" : "[114,%d][800,%d]",
+                    text == null ? node("chat_ui_row_image", "ImageView", "", "[114,%d][800,%d]", "")
+                            : node("chat_ui_message_text", "TextView", text, "[114,%d][800,%d]", ""));
+            String head = own ? "" : node("chat_ui_row_thumbnail", "ImageView", "", "[20,%d][100,T+80]", "")
+                    + node("chat_ui_row_sender", "TextView", "sender 1", "[116,%d][300,T+40]", "");
+            String time = (minute / 60 >= 12 ? "下午 " : "上午 ") + ((minute / 60 + 11) % 12 + 1) + ":" + String.format("%02d", minute % 60);
+            String stamp = node("chat_ui_row_timestamp", "TextView", time, "[850,B-40][950,%d]", "");
+            if (text == null && random.nextInt(3) > 0) {
+                expired.add(rows.size());
+            }
+            add(text != null ? 106 : 278 + FALLS, node("", "FrameLayout", "", "[0,%d][1080,%d]",
+                    node("chat_ui_row_swipeable_framelayout", "FrameLayout", "", "[0,%d][1080,%d]", head + body + stamp)));
+        }
+
+        /** Expired photos coming into view are laid out high, and fall together: what is under them moves up. */
+        private void layOut(double asked) {
+            for (int row : falling) {
+                heights.set(row, heights.get(row) - FALLS);
+                total -= FALLS;
+                fallen.add(row);
+            }
+            falling.clear();
+            double at = 0;
+            for (int i = 0; i < rows.size(); i++) {
+                double low = at + heights.get(i);
+                // One that was out of view is laid out anew each time.
+                if (fallen.contains(i) && (low <= position || at >= position + HEIGHT)) {
+                    fallen.remove(i);
+                    heights.set(i, heights.get(i) + FALLS);
+                    total += FALLS;
+                    position += low <= position ? FALLS : 0.0;
+                    low += FALLS;
+                }
+                at = low;
+            }
+            double before = position;
+            position = Math.max(0, Math.min(Math.max(0, total - HEIGHT), position - Math.round(asked)));
+            went = before - position;
+            at = 0;
+            for (int i = 0; i < rows.size(); i++) {
+                double low = at + heights.get(i);
+                if (expired.contains(i) && !fallen.contains(i) && low > position && at < position + HEIGHT) {
+                    if (random.nextInt(4) == 0) {
+                        falling.add(i);
+                    } else {
+                        fallen.add(i);
+                        heights.set(i, heights.get(i) - FALLS);
+                        total -= FALLS;
+                        low -= FALLS;
+                    }
+                }
+                at = low;
+            }
+            position = Math.max(0, Math.min(Math.max(0, total - HEIGHT), position));
+        }
+
         private void add(double height, String row) {
             rows.add(row);
             heights.add(height);
@@ -706,7 +800,8 @@ public final class SelfTest {
                 if (bottom > TOP + HEIGHT + 40) {
                     row = row.replaceAll("<node text=\"[^\"]*\" resource-id=\"[^\"]*chat_ui_row_timestamp\"[^>]*></node>", "");
                 }
-                row = row.replace("T+80", String.valueOf(t + 80)).replace("T+40", String.valueOf(t + 40)).replace("B-40", String.valueOf(b - 40));
+                row = row.replace("T+80", String.valueOf(Math.min(b, t + 80))).replace("T+40", String.valueOf(Math.min(b, t + 40)))
+                        .replace("B-40", String.valueOf(Math.max(t, b - 40)));
                 list.append(row.replaceAll("\\[(\\d+),%d\\]\\[(\\d+),%d\\]", "[$1," + t + "][$2," + b + "]").replace("%d", String.valueOf(b)));
             }
             String title = node(Phone.CHAT_TITLE, "TextView", "Made up", "[180,160][650,230]", "");
@@ -718,6 +813,10 @@ public final class SelfTest {
         public void drag(double x, double from, double to) {
             // A list goes a little less far than the finger, and not past its ends.
             double asked = (to - from) * (0.9 + random.nextDouble() * 0.08);
+            if (!expired.isEmpty()) {
+                layOut(asked);
+                return;
+            }
             double before = position;
             position = Math.max(0, Math.min(Math.max(0, total - HEIGHT), position - Math.round(asked)));
             went = before - position;
@@ -831,6 +930,7 @@ public final class SelfTest {
         int lines = 0;
         int lost = 0;
         int twice = 0;
+        int nameless = 0;
         int gaps = 0;
         int begun = 0;
         int disordered = 0;
@@ -848,7 +948,18 @@ public final class SelfTest {
             List<String> got = new ArrayList<String>();
             for (Transcript.Line line : read.lines) {
                 got.add(key(line));
-                if (!left.remove(key(line))) {
+                if (line.sender == null && line.time != null) {
+                    // Kept, and told to be of a sender that was not seen.
+                    String end = " " + line.text;
+                    for (String one : left) {
+                        if (one.startsWith(line.date + " " + line.time + " ") && one.endsWith(end)) {
+                            got.set(got.size() - 1, one);
+                            left.remove(one);
+                            nameless += 1;
+                            break;
+                        }
+                    }
+                } else if (!left.remove(key(line))) {
                     twice += 1;
                     if (Boolean.getBoolean("show")) {
                         System.out.println("  lively " + seed + " too many <" + key(line) + ">, a reading of "
@@ -863,18 +974,87 @@ public final class SelfTest {
                             + java.util.Collections.frequency(wanted, one) + " times");
                 }
             }
+            if (Boolean.getBoolean("show") && left.isEmpty() && got.size() == wanted.size() && !got.equals(wanted)) {
+                int at = 0;
+                while (got.get(at).equals(wanted.get(at))) {
+                    at += 1;
+                }
+                System.out.println("  lively " + seed + " in another order from " + at + ": " + got.subList(at, Math.min(at + 5, got.size()))
+                        + " for " + wanted.subList(at, Math.min(at + 5, got.size())));
+            }
             disordered += left.isEmpty() && got.size() == wanted.size() && !got.equals(wanted) ? 1 : 0;
             gaps += read.gaps;
             begun += read.reachedStart ? 1 : 0;
         }
-        System.out.println("lively chats, " + torn + " of 100 looks torn: " + chats + ", lines " + lines + ", lost " + lost + ", too many " + twice
+        System.out.println("lively chats, " + torn + " of 100 looks torn: " + chats + ", lines " + lines + ", lost " + lost + ", too many " + twice + ", sender not known " + nameless
                 + ", whole but out of order " + disordered + ", gaps " + gaps + ", read to the beginning " + begun);
         check("lively chats: nothing lost", lost, 0);
         // Short rows that read alike and make room for more than their own height can be written
         // twice: a known limit, held small. A line too many is better than one that is lost.
         check("lively chats: few lines twice", twice * 1000 <= lines, true);
+        check("lively chats: few without their sender", nameless * 1000 <= lines, true);
         check("lively chats: in order", disordered, 0);
         check("lively chats: read to the beginning", begun, chats);
+    }
+
+    /** Chats of two texts said by turns, with expired photos, on screens of several heights. */
+    private static void alike() throws Exception {
+        double height = FakeChat.HEIGHT;
+        int lines = 0;
+        int lost = 0;
+        int twice = 0;
+        int gaps = 0;
+        int begun = 0;
+        int same = 0;
+        int looks = 0;
+        int chats = Integer.getInteger("alike", 40);
+        try {
+            for (double high : new double[] {1200.0, 1500.0, 1930.0, 2400.0}) {
+                FakeChat.HEIGHT = high;
+                for (int seed = 1; seed <= chats; seed++) {
+                    FakeChat chat = new FakeChat(5000 + seed, 90);
+                    Transcript read = new Reader(chat, LocalDate.of(2026, 12, 27), 0).read();
+                    List<String> left = new ArrayList<String>();
+                    List<String> got = new ArrayList<String>();
+                    for (Transcript.Line line : chat.truth) {
+                        left.add(key(line));
+                    }
+                    int most = left.size();
+                    for (Transcript.Line line : read.lines) {
+                        got.add(key(line));
+                    }
+                    boolean whole = got.equals(left);
+                    int extra = 0;
+                    for (int at = 0; at < got.size(); at++) {
+                        if (!left.remove(got.get(at))) {
+                            extra += 1;
+                            if (Boolean.getBoolean("show") && read.gaps == 0) {
+                                System.out.println("  alike, too many: " + got.subList(Math.max(0, at - 3), Math.min(got.size(), at + 3)) + " at " + at);
+                            }
+                        }
+                    }
+                    if (!whole && Boolean.getBoolean("show")) {
+                        System.out.println("  alike " + (int) high + " " + seed + ": " + got.size() + " of " + most + " in " + chat.looks + ", lost "
+                                + left.size() + ", too many " + extra + ", gaps " + read.gaps + ", begun " + read.reachedStart);
+                    }
+                    lines += most;
+                    lost += left.size();
+                    twice += extra;
+                    gaps += read.gaps;
+                    begun += read.reachedStart ? 1 : 0;
+                    same += whole ? 1 : 0;
+                    looks += chat.looks;
+                }
+            }
+        } finally {
+            FakeChat.HEIGHT = height;
+        }
+        System.out.println("chats of the same two texts, expired photos between: " + 4 * chats + ", lines " + lines + ", lost " + lost
+                + ", too many " + twice + ", gaps " + gaps + ", line for line " + same + ", read to the beginning " + begun + ", looks " + looks);
+        check("the same two texts: nothing lost", lost, 0);
+        check("the same two texts: nothing twice", twice, 0);
+        check("the same two texts: line for line", same, 4 * chats);
+        check("the same two texts: read to the beginning", begun, 4 * chats);
     }
 
     private static void chats() throws Exception {
@@ -929,6 +1109,7 @@ public final class SelfTest {
         phone();
         chats();
         strange();
+        alike();
         lively(0);
         lively(6);
         System.out.println("made-up chats not read line for line where the device does not tell: " + inexact);

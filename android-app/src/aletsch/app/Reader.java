@@ -319,8 +319,10 @@ final class Reader {
                 // The list went further than this look can be joined to the last one (LINE put
                 // older messages in, or pictures took their room): go back towards the last look
                 // until one joins, then on in smaller steps, rather than lose what lies between.
+                // (Where the device tells the way, rows known from before join too, and going
+                // back always comes to such.)
                 long joining = System.nanoTime();
-                boolean apart = strip.joins(now, expected) == null && lost < 6;
+                boolean apart = strip.joins(now, expected) == null && lost < (strip.sure ? 20 : 6);
                 nanosJoining += System.nanoTime() - joining;
                 if (apart) {
                     lost += 1;
@@ -412,6 +414,11 @@ final class Reader {
                 }
                 if (moved != null) {
                     step = Math.min(Math.round(step * 1.5), fullStep);
+                }
+                if (barren >= 6 && still == 0) {
+                    // Expired photos that fall together can throw the list back to where it was,
+                    // each time the same way: steps of other lengths get over them.
+                    step = Math.round(fullStep * (1.0 - 0.12 * (barren % 5)));
                 }
                 asked = step;
                 scroll(step);
