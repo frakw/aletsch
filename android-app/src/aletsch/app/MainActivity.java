@@ -11,6 +11,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.View;
 import android.widget.CompoundButton;
 import android.widget.DatePicker;
@@ -35,6 +36,8 @@ public final class MainActivity extends Activity {
     private static final int SAVE_TEXT = 1;
     private static final int SAVE_JSON = 2;
     private static final int[] MINUTES = {0, 5, 10, 20, 30, 60};
+
+    private static final String STARTING = Words.of("無障礙服務正在啟動，請再按一次。", "The accessibility service is starting. Please tap again.");
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private Look look;
@@ -126,7 +129,9 @@ public final class MainActivity extends Activity {
         @Override
         public void onClick(View view) {
             ReadService service = ReadService.running;
-            if (service != null && toLine()) {
+            if (service == null) {
+                say(STARTING);
+            } else if (toLine()) {
                 service.start(ReadService.LINE, null);
             }
         }
@@ -171,10 +176,29 @@ public final class MainActivity extends Activity {
         };
     }
 
+    /** Whether the service counts as on, and since when it has not answered. */
+    private boolean on;
+    private long silent;
+
+    /**
+     * Android puts a service aside for some seconds now and then, though it stays switched on.
+     * Only where it stays away does the user have to see to it.
+     */
+    private void ask() {
+        if (ReadService.running != null) {
+            on = true;
+            silent = 0;
+            return;
+        }
+        String all = android.provider.Settings.Secure.getString(getContentResolver(), "enabled_accessibility_services");
+        silent = silent == 0 ? SystemClock.uptimeMillis() : silent;
+        on = all != null && all.contains(getPackageName() + "/") && SystemClock.uptimeMillis() - silent < 15000;
+    }
+
     private void next(Settings.Last kept) {
         LinearLayout card = card(next);
         int phase = ReadService.phase;
-        if (ReadService.running == null) {
+        if (!on) {
             tell(card, Words.of("先開啟無障礙服務", "First, turn on the accessibility service"), look.ink,
                     Words.of("Aletsch 要靠這項服務讀取聊天。在清單裡選 Aletsch，再打開開關。",
                             "Aletsch needs it to read the chat. Choose Aletsch in the list and turn it on."));
@@ -253,14 +277,13 @@ public final class MainActivity extends Activity {
 
     private void guide(Settings.Last kept) {
         guide.removeAllViews();
-        final ReadService service = ReadService.running;
         boolean full = ReadService.phase == ReadService.LINE_IS_FULL;
         boolean lines = kept != null && kept.ended == Transcript.Ended.LINES && kept.from != null;
         boolean time = kept != null && kept.ended == Transcript.Ended.TIME && kept.from != null;
-        if (service == null || ReadService.reading || !full && !lines && !time) {
+        if (!on || ReadService.reading || !full && !lines && !time) {
             return;
         }
-        boolean restarted = !full && service.held() == 0;
+        boolean restarted = !full && ReadService.held(this) == 0;
         LinearLayout card = card(guide);
         put(card, look.text(lines || time ? Words.of("接著備份更早的訊息", "Continue with older messages") : Words.of("重開 LINE", "Restart LINE"),
                 18, look.ink, true), 0);
@@ -278,7 +301,7 @@ public final class MainActivity extends Activity {
                 put(one, look.button(Words.of("我已經重開 LINE", "I restarted LINE"), false, new View.OnClickListener() {
                     @Override
                     public void onClick(View view) {
-                        service.restarted();
+                        ReadService.restarted(MainActivity.this);
                         refresh();
                     }
                 }), 10);
@@ -293,7 +316,10 @@ public final class MainActivity extends Activity {
             put(three, look.button(Words.of("從那裡繼續", "Continue from there"), !full && (time || restarted), new View.OnClickListener() {
                 @Override
                 public void onClick(View view) {
-                    if (toLine()) {
+                    ReadService service = ReadService.running;
+                    if (service == null) {
+                        say(STARTING);
+                    } else if (toLine()) {
                         service.startFromHere();
                     }
                 }
@@ -575,9 +601,9 @@ public final class MainActivity extends Activity {
 
     private void refresh() {
         Settings.Last kept = Settings.last(this);
-        ReadService service = ReadService.running;
-        String now = (service != null) + " " + ReadService.phase + " " + ReadService.reading + " " + ReadService.linesRead / 100
-                + " " + ReadService.state + " " + (kept == null ? 0 : kept.when) + " " + (service != null && service.held() == 0);
+        ask();
+        String now = on + " " + ReadService.phase + " " + ReadService.reading + " " + ReadService.linesRead / 100
+                + " " + ReadService.state + " " + (kept == null ? 0 : kept.when) + " " + (ReadService.held(this) == 0);
         if (!now.equals(drawn)) {
             drawn = now;
             next(kept);

@@ -68,6 +68,8 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
     private boolean together = true;
     /** Whether a reading is joined to the one saved before (`join=0` in `tune.txt`: not). */
     private boolean join = true;
+    /** End after so many lines (`read=300` in `tune.txt`), to read the same part twice; 0: go on. */
+    private int few;
     /** Whether anything is laid over LINE (`cover=0` in `tune.txt`: nothing, not even the bar). */
     private boolean over = true;
     /** Whether `looks.txt` is written: one line a look, numbers only (`trace=1`). */
@@ -275,7 +277,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         drags = 0;
         nodes = 0;
         title = null;
-        int held = LINE.equals(target) ? held() : 0;
+        int held = LINE.equals(target) ? held(this) : 0;
         if (LINE.equals(target) && most > 0 && most - held < most / 10) {
             phase = LINE_IS_FULL;
             say(Words.of("還沒有開始備份，請回到 Aletsch 看說明。", "The backup did not start. See Aletsch for what to do."));
@@ -290,6 +292,9 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         reader.stepPart = step;
         reader.fromHere = fromHere;
         reader.mostLines = LINE.equals(target) ? most - held : 0;
+        if (few > 0) {
+            reader.mostLines = reader.mostLines > 0 ? Math.min(few, reader.mostLines) : few;
+        }
         reader.trace = traced ? new StringBuilder() : null;
         reader.kept = kept ? new StringBuilder() : null;
         heldBefore = held;
@@ -340,7 +345,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         handOn();
         forget(transcript);
         if (LINE.equals(target)) {
-            hold(Math.max(held, 0) + read);
+            hold(this, Math.max(held, 0) + read);
         }
         // Numbers only: how long the run took and where the time went.
         write(new File(folder, "timing.txt"), "lines=" + read + " lines_kept=" + transcript.lines.size()
@@ -397,30 +402,30 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         }
     }
 
-    private File heldFile() {
-        return new File(getFilesDir(), "lines-since-line-started.txt");
+    private static File heldFile(android.content.Context context) {
+        return new File(context.getFilesDir(), "lines-since-line-started.txt");
     }
 
     /** How many lines were read since the user last said that LINE was restarted. */
-    int held() {
+    static int held(android.content.Context context) {
         try {
-            return Integer.parseInt(new String(java.nio.file.Files.readAllBytes(heldFile().toPath()), StandardCharsets.UTF_8).trim());
+            return Integer.parseInt(new String(java.nio.file.Files.readAllBytes(heldFile(context).toPath()), StandardCharsets.UTF_8).trim());
         } catch (Exception none) {
             return 0;
         }
     }
 
-    private void hold(int lines) {
+    private static void hold(android.content.Context context, int lines) {
         try {
-            write(heldFile(), Integer.toString(lines));
+            write(heldFile(context), Integer.toString(lines));
         } catch (Exception full) {
             // Nowhere to write: the limit of each run still holds.
         }
     }
 
     /** The user says that LINE was closed and opened again. */
-    void restarted() {
-        hold(0);
+    static void restarted(android.content.Context context) {
+        hold(context, 0);
         if (phase == LINE_IS_FULL) {
             phase = NOTHING;
         }
@@ -437,6 +442,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         kept = false;
         join = true;
         over = true;
+        few = 0;
         most = linesPerStart(this);
         try {
             for (String line : new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).split("\n")) {
@@ -457,6 +463,8 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
                     most = Integer.parseInt(pair[1]);
                 } else if (pair[0].equals("join")) {
                     join = !pair[1].equals("0");
+                } else if (pair[0].equals("read")) {
+                    few = Integer.parseInt(pair[1]);
                 } else if (pair[0].equals("cover")) {
                     over = !pair[1].equals("0");
                 } else if (pair[0].equals("single")) {
@@ -546,7 +554,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
             }
             handOn();
             if (LINE.equals(target)) {
-                hold(Math.max(heldBefore, 0) + transcript.lines.size());
+                hold(this, Math.max(heldBefore, 0) + transcript.lines.size());
             }
         } catch (Exception full) {
             // The reading goes on: it is written once more at its end.

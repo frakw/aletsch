@@ -244,7 +244,7 @@ final class Cover {
                         "Please do not use LINE until it finishes.\nIf you stop, everything read so far is kept."));
         write(short1, stopping ? Words.of("正在停止，已讀到的內容會保留…", "Stopping. What was read will be kept…")
                 : Words.of("備份進行中，請不要操作 LINE", "Backing up. Please do not use LINE"));
-        write(short2, lines + "\n" + (back.isEmpty() ? "" : back + " · ") + clock);
+        write(short2, lines + "\n" + (back.isEmpty() ? "" : back + "  ") + clock);
         if (stopping) {
             stopLeft.setEnabled(false);
             stopBar.setEnabled(false);
