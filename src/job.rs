@@ -16,6 +16,11 @@ pub struct Settings {
     /// Read LINE on an Android device reached through `adb` (empty: the only one connected),
     /// not the LINE app of this computer.
     pub android: Option<String>,
+    /// Read LINE on an iPad connected to this Mac (empty: the only one connected).
+    pub ipad: Option<String>,
+    /// With `ipad`: Xcode may make a certificate with the user's Apple account and register the
+    /// iPad there.
+    pub ipad_setup: bool,
     /// The folder the backup is written to.
     pub out: PathBuf,
     pub since: Option<NaiveDate>,
@@ -55,6 +60,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             android: None,
+            ipad: None,
+            ipad_setup: false,
             out: PathBuf::from("."),
             since: None,
             me: "我".to_string(),
@@ -78,7 +85,7 @@ impl Settings {
     /// Whether the reading shows itself over LINE's window: not where that is behind others.
     pub fn covers(&self) -> bool {
         let behind = self.background && self.android.is_none();
-        !self.no_panel && !behind
+        !self.no_panel && !behind && self.ipad.is_none()
     }
 }
 
@@ -237,7 +244,10 @@ fn read(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) -> Re
 }
 
 fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) -> Result<Outcome> {
-    let recognizer = recognizer(&cli.ocr, &cli.languages)?;
+    let recognizer = match &cli.ipad {
+        Some(_) => None,
+        None => recognizer(&cli.ocr, &cli.languages)?,
+    };
     let by_sight = match cli.source.trim().to_lowercase().as_str() {
         "tree" | "" => false,
         "picture" => true,
@@ -246,6 +256,9 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
              screen) or `picture` (pictures of the screen alone)"
         ),
     };
+    if cli.ipad.is_some() {
+        refuse_for_ipad(cli, by_sight)?;
+    }
     if cli.background && by_sight {
         anyhow::bail!("--in-background works with `--source tree` only");
     }
@@ -342,6 +355,7 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
                     None => (Box::new(phone), "line-android", None),
                 }
             }
+            None if cli.ipad.is_some() => (ipad(cli)?, "line-ipad", None),
             None if by_sight => {
                 let (screen, source) =
                     desktop_by_sight(recognizer.context(no_reader)?, cli.plain_background)?;
@@ -458,6 +472,35 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
         reader: reader_name,
         kept,
     })
+}
+
+/// What cannot be had of an iPad is said before anything is begun.
+fn refuse_for_ipad(cli: &Settings, by_sight: bool) -> Result<()> {
+    let wanted = [
+        (cli.android.is_some(), "--android"),
+        (by_sight, "--source picture"),
+        (cli.background, "--in-background"),
+        (cli.keep_screens, "--keep-screens"),
+        (cli.kind, "--chat-kind"),
+        (cli.no_official, "--no-official"),
+    ];
+    match wanted.iter().find(|(wanted, _)| *wanted) {
+        Some((_, option)) => anyhow::bail!("{option} does not work with --ipad"),
+        None => Ok(()),
+    }
+}
+
+fn ipad(cli: &Settings) -> Result<Box<dyn Screen>> {
+    #[cfg(target_os = "macos")]
+    {
+        let id = cli.ipad.as_deref().unwrap_or_default();
+        Ok(Box::new(crate::ipad::PadLine::connect(id, cli.ipad_setup)?))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = cli;
+        anyhow::bail!("--ipad works only on a Mac with Xcode")
+    }
 }
 
 fn desktop(background: bool) -> Result<(Box<dyn Screen>, &'static str)> {

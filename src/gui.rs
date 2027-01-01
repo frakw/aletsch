@@ -15,6 +15,8 @@ struct Backup {
     settings: Settings,
     /// The phone that was named when the window was opened, if one was.
     serial: String,
+    /// The iPad that was named then.
+    pad: String,
     logo: Arc<Image>,
     chinese: bool,
     job: Option<Job>,
@@ -33,7 +35,10 @@ impl Backup {
 
     /// Whether LINE is read where it does not draw its window: behind others on a Mac.
     fn draws_nothing(&self) -> bool {
-        cfg!(target_os = "macos") && self.settings.android.is_none() && self.settings.background
+        cfg!(target_os = "macos")
+            && self.settings.android.is_none()
+            && self.settings.ipad.is_none()
+            && self.settings.background
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
@@ -44,7 +49,8 @@ impl Backup {
         self.failed = None;
         self.status = Status::default();
         let mut settings = self.settings.clone();
-        settings.keep_screens &= !self.draws_nothing();
+        settings.keep_screens &= !self.draws_nothing() && settings.ipad.is_none();
+        settings.background &= settings.ipad.is_none();
         let job = Job::start(settings);
         #[cfg(target_os = "macos")]
         if self.settings.android.is_none() && self.settings.covers() {
@@ -130,6 +136,46 @@ fn hint(error: &str) -> Option<&'static str> {
         ),
         ("second screen", "這支手機不能背景備份，請改用「前景」。"),
         ("LINE is not installed", "手機上沒有安裝 LINE。"),
+        (
+            "No iPad answers",
+            "找不到 iPad。請用線接上這台 Mac、解鎖，並在 iPad 上按「信任」。",
+        ),
+        (
+            "More than one iPad",
+            "接了不只一台 iPad 或 iPhone，請只留下要備份的那一台。",
+        ),
+        (
+            "--ipad-setup",
+            "iPad 上的測試程式還沒有簽章，或簽章已過期。請打開下面的「第一次設定，或簽章過期」再開始一次。",
+        ),
+        (
+            "does not trust the test program",
+            "iPad 還沒信任測試程式。請到 iPad 的「設定 › 一般 › VPN 與裝置管理」，點你的 Apple 帳號並信任，再開始一次。",
+        ),
+        (
+            "Developer Mode is off",
+            "iPad 的開發者模式沒有打開。請到「設定 › 隱私權與安全性 › 開發者模式」打開，再開始一次。",
+        ),
+        (
+            "The iPad is locked",
+            "iPad 鎖住了。請解鎖並保持亮著，再開始一次。",
+        ),
+        (
+            "on the iPad does not answer",
+            "iPad 沒有回應。請解鎖並保持亮著，再開始一次。",
+        ),
+        (
+            "Xcode knows no Apple account",
+            "Xcode 還沒有登入 Apple 帳號。請打開 Xcode 的「設定 › 帳號」加入，免費帳號就可以。",
+        ),
+        (
+            "Xcode is not signed in",
+            "Xcode 的 Apple 帳號需要重新登入。請打開 Xcode 的「設定 › 帳號」。",
+        ),
+        (
+            "Xcode is needed",
+            "讀 iPad 需要 Xcode。請先從 App Store 安裝。",
+        ),
         (
             "LINE shows no chat",
             "LINE 沒有開著聊天。請先打開要備份的聊天。",
@@ -332,8 +378,9 @@ impl Render for Backup {
         let running = self.job.is_some();
         let stopping = self.job.as_ref().is_some_and(Job::stopping);
         let phone = self.settings.android.is_some();
+        let pad = self.settings.ipad.is_some();
         // LINE for Windows is read behind other windows as it is.
-        let grounds = phone || cfg!(target_os = "macos");
+        let grounds = phone || (cfg!(target_os = "macos") && !pad);
         let background = grounds && self.settings.background;
         let done = !running && !self.result.is_empty();
         let title = if stopping {
@@ -359,10 +406,25 @@ impl Render for Backup {
                 "手機可以照常使用，但請先不要打開 LINE。",
                 "You can use the phone, but please do not open LINE.",
             )
+        } else if running && pad && self.status.progress.rows == 0 {
+            self.words(
+                "正在準備 iPad，第一次需要幾分鐘。請解鎖 iPad，並先不要操作。",
+                "Preparing the iPad, which takes some minutes the first time. Please unlock it and leave it alone.",
+            )
+        } else if running && pad {
+            self.words(
+                "請先不要操作 iPad，也不要拔掉線。",
+                "Please do not use the iPad or unplug it until it finishes.",
+            )
         } else if running {
             self.words(
                 "請先不要操作 LINE。",
                 "Please do not use LINE until it finishes.",
+            )
+        } else if pad {
+            self.words(
+                "在 iPad 的 LINE 打開聊天，捲到最新訊息，然後按「開始備份」。",
+                "Open it in LINE on your iPad, go to the newest message, then press Start backup.",
             )
         } else if phone {
             self.words(
@@ -444,32 +506,55 @@ impl Render for Backup {
 
         // Where LINE is, and for a phone whether its own screen is used.
         let mut from = look.choices();
-        for (id, label, on_phone) in [
+        for (id, label, chosen) in [
             (
                 "computer",
-                self.words("這台電腦的 LINE", "LINE on this computer"),
-                false,
+                self.words("這台電腦", "This computer"),
+                !phone && !pad,
             ),
-            (
-                "phone",
-                self.words("接著電腦的 Android 手機", "Connected Android phone"),
-                true,
-            ),
+            ("phone", self.words("Android 手機", "Android phone"), phone),
+            ("ipad", "iPad", pad),
         ] {
-            let one = look.choice(id, label, phone == on_phone, !running);
+            // An iPad is read by Xcode, which there is only on a Mac.
+            if id == "ipad" && !cfg!(target_os = "macos") {
+                continue;
+            }
+            let one = look.choice(id, label, chosen, !running);
             from = from.child(if running {
                 one
             } else {
                 one.on_click(cx.listener(move |this, _, _, cx| {
-                    if on_phone != this.settings.android.is_some() {
+                    if !chosen {
                         // The usual way of each: behind other windows here, in front there.
-                        this.settings.background = !on_phone && cfg!(target_os = "macos");
+                        this.settings.background = id == "computer" && cfg!(target_os = "macos");
                     }
-                    this.settings.android = on_phone.then(|| this.serial.clone());
+                    this.settings.android = (id == "phone").then(|| this.serial.clone());
+                    this.settings.ipad = (id == "ipad").then(|| this.pad.clone());
                     cx.notify();
                 }))
             });
         }
+        let setup = pad.then(|| {
+            let on = self.settings.ipad_setup;
+            let switch = look.switch(
+                "setup",
+                self.words("第一次設定，或簽章過期", "First time, or the signature ran out"),
+                self.words(
+                    "iPad 備份是實驗性功能，需要 Xcode。會用你的 Apple 帳號建立憑證、註冊這台 iPad，並安裝測試程式。免費帳號的簽章 7 天後要重做。",
+                    "iPad backup is experimental and needs Xcode. This creates a certificate with your Apple account, registers the iPad there and installs a test program. With a free account this has to be done again after 7 days.",
+                ),
+                on,
+                !running,
+            );
+            if running {
+                switch
+            } else {
+                switch.on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings.ipad_setup = !on;
+                    cx.notify();
+                }))
+            }
+        });
         let ground = grounds.then(|| {
             let mut both = look.choices();
             for (id, label, behind) in [
@@ -527,7 +612,7 @@ impl Render for Backup {
             Some(job) => job.control().cover_hidden(),
             None => self.settings.watch,
         };
-        let watch = (!phone && self.settings.covers()).then(|| {
+        let watch = (!phone && !pad && self.settings.covers()).then(|| {
             look.switch(
                 "cover",
                 self.words("讀取時顯示遮罩", "Cover LINE while reading"),
@@ -546,7 +631,7 @@ impl Render for Backup {
                 cx.notify();
             }))
         });
-        let drawn = !self.draws_nothing();
+        let drawn = !self.draws_nothing() && !pad;
         let keep = look.switch(
             "keep",
             self.words("同時保留聊天畫面", "Also keep the screens"),
@@ -555,6 +640,8 @@ impl Render for Backup {
                     "方便日後對照。圖片沒有加密，每一百則約占 6 到 7 MB，照片多時會更大。",
                     "To look back at later. The images are not encrypted. Expect 6 to 7 MB per hundred messages, more with many photos.",
                 )
+            } else if pad {
+                self.words("iPad 還不能保留畫面。", "Not possible on an iPad yet.")
             } else {
                 self.words(
                     "背景備份不能保留畫面，需要時請改用「前景」。",
@@ -593,8 +680,13 @@ impl Render for Backup {
                     .font_weight(FontWeight::BOLD)
                     .child(self.words("設定", "Settings")),
             )
+            .child(look.small(self.words(
+                "要備份哪裡的 LINE？手機和 iPad 要先用線接上電腦。",
+                "Which LINE to back up? Connect a phone or an iPad by cable first.",
+            )))
             .child(from)
             .children(ground)
+            .children(setup)
             .children(watch)
             .child(div().h(px(1.0)).bg(rgb(look.line)))
             .child(keep)
@@ -646,6 +738,7 @@ pub fn run(settings: Settings) {
                 cx.new(|cx| {
                     let mut backup = Backup {
                         serial: settings.android.clone().unwrap_or_default(),
+                        pad: settings.ipad.clone().unwrap_or_default(),
                         settings,
                         logo: Arc::new(Image::from_bytes(
                             ImageFormat::Svg,

@@ -35,6 +35,7 @@ Controlling LINE with a program may violate its terms of service. LINE could lim
 | Mac | Turn off Accessibility and Screen & System Audio Recording in System Settings → Privacy & Security |
 | Windows | Nothing; no extra permission is used |
 | Android (with a computer) | Turn off USB debugging and choose **Revoke USB debugging authorizations** in Developer options |
+| iPad | Delete the app named Look and turn Developer Mode off |
 | Android app | Turn off the Aletsch accessibility service, or uninstall the app |
 
 When used with a computer, aletsch places a small helper on the phone to read faster. It runs only during a backup, but the file stays on the phone. To delete it:

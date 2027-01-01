@@ -52,7 +52,7 @@ The phone needs no root and no extra app.
 **Start the backup**
 
 1. Open the chat in LINE on the phone and keep the screen on.
-2. Open aletsch on the computer and choose **Connected Android phone**.
+2. Open aletsch on the computer and choose **Android phone**.
 3. Choose **Foreground** or **Background** and press **Start backup**.
 
 The backup is saved to the `aletsch` folder in Documents.
@@ -73,6 +73,33 @@ If the phone is not found, run `adb devices` (`./adb devices` on a Mac). `unauth
 
 You can turn USB debugging off afterwards.
 
+## iPad (with a Mac)
+
+This is experimental. It needs a Mac, [Xcode](https://apps.apple.com/app/xcode/id497799835) and an Apple account; a free one is enough.
+
+An app on an iPad cannot read another app, so aletsch uses Xcode to install a small test program there. It only reads the screen and drags up and down. It never taps or types.
+
+**Once**
+
+1. Install Xcode on the Mac. Open Settings → Accounts and add your Apple account.
+2. Connect the iPad by cable and tap **Trust** on it.
+3. On the iPad, turn on Settings → Privacy & Security → **Developer Mode** and restart as asked. If it is not there, open Xcode once with the iPad connected.
+4. Open the chat in LINE on the iPad.
+5. Open aletsch on the Mac, choose **iPad**, turn on **First time, or the signature ran out**, and press **Start backup**. This creates a certificate with your Apple account and registers the iPad there.
+6. If the iPad says the developer is not trusted, go to Settings → General → VPN & Device Management, tap your account and trust it. Then start again.
+
+**Every time**
+
+1. Open the chat in LINE on the iPad and go to its newest message.
+2. Hold the iPad upright, unlocked and connected.
+3. In aletsch, choose **iPad** and press **Start backup**.
+
+Please do not use the iPad during the backup. It is slower than other devices; for a long chat, use `--since` to read only recent messages.
+
+With a free account the signature runs out after 7 days. Turn on **First time, or the signature ran out** once more then.
+
+When you no longer need it, delete the app named Look from the iPad and turn Developer Mode off.
+
 ## Using the terminal
 
 You can skip this section if you only use the window.
@@ -86,6 +113,8 @@ When run this way, aletsch saves the backup to the current folder, not to the `a
 |---|---|
 | `aletsch` | Back up the chat open in LINE on this computer |
 | `aletsch --android` | Back up the chat open on the phone |
+| `aletsch --ipad` | Back up the chat open on an iPad connected to the Mac |
+| `aletsch --ipad --ipad-setup` | The first time with an iPad, or when the signature has run out |
 | `aletsch --in-foreground` | Mac: bring LINE to the front and check the text against screenshots |
 | `aletsch --android --in-background` | Back up in the background while you use other apps on the phone |
 | `aletsch -o FOLDER` | Save to another folder |
@@ -131,6 +160,6 @@ Add `--keep-screens`, or turn on **Also keep the screens** in the window, to sav
 Look at the line below the title in the TXT file:
 
 - **Incomplete**: the start of the chat was not reached, or some parts could not be joined. The reason follows.
-- **May be incomplete**: always shown for LINE on a computer. Some messages may exist only on the phone, and aletsch has no way to tell.
+- **May be incomplete**: always shown for LINE on a computer or an iPad. Some messages may exist only on the phone, and aletsch has no way to tell.
 
 The JSON file has more detail. See [Backup file format](../../examples/README.en.md).

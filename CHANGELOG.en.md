@@ -8,6 +8,7 @@
 - **You can hide the cover and watch**: the backup keeps running. Turn off **Cover LINE while reading** or add `--watch` to start that way.
 - **On a Mac, backups now run in the background**: other windows can cover LINE while you use the computer. To keep the screens or check the text against screenshots, use the foreground (`--in-foreground`).
 - **Reading on a Mac is about five times as fast**: a chat of more than 14,000 lines now takes 12 minutes instead of 59.
+- **Back up an iPad** (experimental, `--ipad`): connect it to a Mac by cable. Needs Xcode and an Apple account. See the [user guide](docs/en/usage.md#ipad-with-a-mac).
 - **Switch between Chinese and English** in the settings of the window and the Android app.
 - **Background backup for Android phones** (experimental, `--in-background`): LINE is read on an invisible screen while you use other apps. Needs Android 11 or later.
 - **The window has a new look** that matches the Android app and supports dark mode.

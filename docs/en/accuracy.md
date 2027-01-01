@@ -66,9 +66,10 @@ Windows gets slower as the chat gets longer. On a Mac, a community chat of more 
 | Mac | Apple silicon, macOS 27.2, LINE 26.7.0, dark theme |
 | Android phone | One Pixel, Android 17, LINE 26.20.0, dark theme |
 | Android emulator | Android 14, LINE 26.20.0 |
+| iPad (experimental) | One iPad Pro 11-inch, iPadOS 27.2, LINE 26.20.0, held upright |
 
 LINE was mostly in Traditional Chinese, and in English on the emulator.
 
 On the emulator we also tried different font sizes, screen sizes, the dark theme, a tablet layout, and Chinese, Japanese and Thai. The default mode read the same chat content every time.
 
-Not yet tested: phones from other makers, real tablets, and the light theme or other display scales on Windows.
+Not yet tested: phones from other makers, real Android tablets, and the light theme or other display scales on Windows.

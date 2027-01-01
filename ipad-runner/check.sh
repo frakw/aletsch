@@ -9,7 +9,8 @@ if cat Look/*.swift | grep -vF "$drag" | grep -nE '\.(tap|doubleTap|twoFingerTap
 fi
 [ "$(cat Look/*.swift | grep -cF "$drag")" = 1 ] || { echo "more than one place drags" >&2; exit 1; }
 # The home screen is named only to say where on the screen a drag goes.
-if cat Look/*.swift | grep -F 'XCUIApplication(' | grep -vF 'XCUIApplication(bundleIdentifier: "jp.naver.line")' | grep -vqF 'let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard")' \
+if cat Look/*.swift | grep -F 'XCUIApplication(' | grep -vF 'XCUIApplication(bundleIdentifier: "jp.naver.line")' | grep -vF 'let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard")' \
+        | grep -vqF 'Shape.four(XCUIApplication(bundleIdentifier: "com.apple.springboard").frame)' \
     || cat Look/*.swift | grep -E 'screen\.' | grep -vqF 'screen.coordinate('; then
     echo "another app than LINE is named" >&2
     exit 1

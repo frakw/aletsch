@@ -15,8 +15,9 @@
 | Windows 10/11 | 下載 aletsch 就能用 |
 | Mac（Apple 晶片） | 下載 aletsch，並允許兩項系統權限 |
 | Android 手機 | 用 USB 接上 Windows 或 Mac 電腦，不需要 root |
+| iPad（實驗性） | 用線接上 Mac，需要 Xcode 和 Apple 帳號，[步驟較多](docs/usage.md#ipad接-mac) |
 
-另有不必接電腦的 [Android App](docs/android-app.md)，目前是實驗版，還沒有現成的安裝檔。不支援 iPhone、iPad 和網頁版 LINE。
+另有不必接電腦的 [Android App](docs/android-app.md)，目前是實驗版，還沒有現成的安裝檔。不支援 iPhone 和網頁版 LINE。
 
 ## 快速開始
 

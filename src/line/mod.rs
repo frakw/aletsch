@@ -1,5 +1,6 @@
 //! LINE's screens, and how a chat is read off them.
 
+pub mod pad;
 pub mod parse;
 pub mod phone;
 mod runs;
@@ -194,6 +195,8 @@ struct View {
     /// Whether the rows are read from pictures: then a row in view as a whole shows all
     /// there is to see of it, and a message without a time is one whose time was not found.
     pictures: bool,
+    /// Whether a row is told whole also where the edge of the list cuts it.
+    whole: bool,
 }
 
 fn seen(rows: &[Node], view: View, edges: Edges) -> Vec<Seen> {
@@ -219,8 +222,8 @@ fn seen(rows: &[Node], view: View, edges: Edges) -> Vec<Seen> {
         for one in found {
             // A phone tells only the part of a row that is in view: a row cut off by the edge
             // of the list may lack its sender or its time, and its place is not its real one.
-            let cut_at_top = one.frame.y <= view.list.y + 1.0;
-            let cut_at_bottom = one.frame.bottom() >= view.list.bottom() - 1.0;
+            let cut_at_top = !view.whole && one.frame.y <= view.list.y + 1.0;
+            let cut_at_bottom = !view.whole && one.frame.bottom() >= view.list.bottom() - 1.0;
             // (Rows read from pictures are given whole or not at all: what the edge cuts is
             // put together before, and may reach past the list.)
             if !view.pictures && ((cut_at_top && !edges.top) || (cut_at_bottom && !edges.bottom)) {
@@ -1690,9 +1693,9 @@ pub const FORMAT: &str = "aletsch-transcript/2";
 pub enum Ended {
     /// The beginning of the chat, as far as LINE on the phone holds it.
     Beginning,
-    /// The beginning of what LINE holds on this computer. LINE gives a computer only a part of
+    /// The beginning of what LINE holds on this computer or iPad. LINE gives these only a part of
     /// a chat: older messages, and whole days in between, may be on the phone alone, and
-    /// nothing on the computer's screen tells of them.
+    /// nothing on the screen tells of them.
     ThisComputer,
     /// The day that was asked for (`--since`).
     Since,
@@ -1719,7 +1722,7 @@ impl Ended {
     /// computer.
     fn of(self, source: &str) -> Self {
         match self {
-            Ended::Beginning if matches!(source, "line-windows" | "line-mac") => {
+            Ended::Beginning if matches!(source, "line-windows" | "line-mac" | "line-ipad") => {
                 Ended::ThisComputer
             }
             other => other,
@@ -1731,8 +1734,8 @@ impl Ended {
         let (zh, en) = match self {
             Ended::Beginning => return None,
             Ended::ThisComputer => (
-                "這台電腦的 LINE 只有到這裡；手機上可能還有更早的，中間也可能有幾天只在手機上",
-                "LINE on this computer has nothing older; the phone may have older messages, \
+                "這台裝置的 LINE 只有到這裡；手機上可能還有更早的，中間也可能有幾天只在手機上",
+                "LINE on this device has nothing older; the phone may have older messages, \
                  and whole days in between that are not here",
             ),
             Ended::Since => ("只要求讀到這一天", "that day was asked for"),
@@ -2361,6 +2364,7 @@ impl<'a> Reader<'a> {
             list,
             today: self.today,
             pictures: self.screen.reads_pictures(),
+            whole: self.screen.whole_rows(),
         };
         let both = Edges {
             top: true,
@@ -5183,7 +5187,7 @@ mod tests {
 
     #[test]
     fn of_a_computer_it_is_never_said_that_the_chat_is_whole() {
-        for source in ["line-windows", "line-mac"] {
+        for source in ["line-windows", "line-mac", "line-ipad"] {
             assert_eq!(Ended::Beginning.of(source), Ended::ThisComputer);
             assert_eq!(Ended::Time.of(source), Ended::Time);
         }
@@ -5202,7 +5206,7 @@ mod tests {
             "{said}"
         );
         assert!(
-            said.contains("LINE on this computer has nothing older"),
+            said.contains("LINE on this device has nothing older"),
             "{said}"
         );
         // Where two looks could not be joined as well, it is not whole for certain.

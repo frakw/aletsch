@@ -15,8 +15,9 @@ For anyone who wants to keep their LINE conversations and look them up later. Op
 | Windows 10/11 | Just aletsch |
 | Mac (Apple silicon) | aletsch and two system permissions |
 | Android phone | A USB cable and a Windows or Mac computer; no root |
+| iPad (experimental) | A cable, a Mac with Xcode and an Apple account; [more steps](docs/en/usage.md#ipad-with-a-mac) |
 
-There is also an experimental [Android app](docs/en/android-app.md) that works without a computer, but it has no ready-made installer yet. LINE on iPhone, iPad and the web is not supported.
+There is also an experimental [Android app](docs/en/android-app.md) that works without a computer, but it has no ready-made installer yet. LINE on iPhone and the web is not supported.
 
 ## Quick start
 

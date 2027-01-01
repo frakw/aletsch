@@ -8,6 +8,8 @@ import XCTest
 @MainActor
 final class Look: XCTestCase {
     var covered = false
+    /// The part of the screen the open chat took at the last look.
+    var column: CGRect?
 
     override func setUp() async throws {
         continueAfterFailure = false
@@ -156,16 +158,17 @@ enum Shape {
 
     /// The rows of the open chat and the part of the screen they stand in: the cells of a
     /// collection, right of the list of chats where that is there (its rows stand in a table).
-    static func chatInView(_ root: XCUIElementSnapshot) -> (rows: [XCUIElementSnapshot], frame: CGRect)? {
+    static func chatInView(_ root: XCUIElementSnapshot) -> (rows: [XCUIElementSnapshot], frame: CGRect, list: XCUIElementSnapshot)? {
         var best: [XCUIElementSnapshot] = []
+        var whole = root
         for list in flat(root) where list.elementType == .collectionView {
             let cells = flat(list).filter { $0.elementType == .cell && $0.frame.width > 250 }
-            if cells.count > best.count { best = cells }
+            if cells.count > best.count { (best, whole) = (cells, list) }
         }
         guard let first = best.first else { return nil }
         let column = CGRect(x: first.frame.minX, y: root.frame.minY + 90,
                             width: first.frame.width, height: root.frame.height - 170)
-        return (best, column)
+        return (best, column, whole)
     }
 
     /// How far down the rows went between two looks, by the texts that stand once in both.
@@ -189,7 +192,7 @@ enum Shape {
         return seen.compactMapValues { $0.count == 1 ? $0[0] : nil }
     }
 
-    private static func flat(_ node: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
+    static func flat(_ node: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
         [node] + node.children.flatMap(flat)
     }
 

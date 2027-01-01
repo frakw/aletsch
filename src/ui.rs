@@ -140,6 +140,12 @@ pub trait Screen {
         false
     }
 
+    /// Whether a row of the messages is told whole, with its real place, also where the edge of
+    /// the list cuts it.
+    fn whole_rows(&self) -> bool {
+        false
+    }
+
     /// Whether the screen itself saw that another chat was opened.
     fn elsewhere(&self) -> bool {
         false

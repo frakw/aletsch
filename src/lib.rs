@@ -29,6 +29,8 @@ pub mod cover;
 #[cfg(windows)]
 pub mod front;
 #[cfg(target_os = "macos")]
+pub mod ipad;
+#[cfg(target_os = "macos")]
 pub mod macocr;
 #[cfg(target_os = "macos")]
 pub mod macos;

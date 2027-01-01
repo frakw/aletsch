@@ -25,6 +25,14 @@ struct Cli {
     /// than one device is connected
     #[arg(global = true, long, value_name = "SERIAL", num_args = 0..=1, default_missing_value = "")]
     android: Option<String>,
+    /// On a Mac with Xcode: back up a chat from an iPad connected by cable. Add the ID of the
+    /// iPad if more than one device is connected
+    #[arg(global = true, long, value_name = "ID", num_args = 0..=1, default_missing_value = "", conflicts_with = "android")]
+    ipad: Option<String>,
+    /// With `--ipad`, the first time and when the signature has run out: let Xcode create a
+    /// certificate with your Apple account and register the iPad there
+    #[arg(global = true, long, requires = "ipad")]
+    ipad_setup: bool,
     /// Folder to save the backup in
     #[arg(global = true, short, long, default_value = ".")]
     out: PathBuf,
@@ -214,6 +222,8 @@ fn settings(cli: &Cli) -> Result<Settings> {
         no_official: cli.no_official,
         with_official: cli.with_official,
         android: cli.android.clone(),
+        ipad: cli.ipad.clone(),
+        ipad_setup: cli.ipad_setup,
         out: cli.out.clone(),
         since: cli.since,
         me: cli.me.clone(),
@@ -236,12 +246,15 @@ fn goes_behind(cli: &Cli) -> bool {
         || cli.chat_kind
         || cli.no_official
         || !matches!(cli.source.trim().to_lowercase().as_str(), "tree" | "");
-    cfg!(target_os = "macos") && cli.android.is_none() && !needs_front
+    cfg!(target_os = "macos") && cli.android.is_none() && cli.ipad.is_none() && !needs_front
 }
 
 /// See [`Command::Background`].
 fn background(cli: &Cli, colour: &str) -> Result<()> {
     let colour: aletsch::android_plain::Colour = colour.parse()?;
+    if cli.ipad.is_some() {
+        anyhow::bail!("the background of a chat is not changed on an iPad");
+    }
     let Some(serial) = &cli.android else {
         return background_on_desk(cli, colour);
     };

@@ -52,7 +52,7 @@ xattr -dr com.apple.quarantine Aletsch.app aletsch
 **開始備份**
 
 1. 在手機的 LINE 打開要備份的聊天，讓螢幕保持亮著。
-2. 在電腦打開 aletsch，選「接著電腦的 Android 手機」。
+2. 在電腦打開 aletsch，選「Android 手機」。
 3. 選「前景」或「背景」，按「開始備份」。
 
 備份檔會存到「文件」裡的 `aletsch` 資料夾。
@@ -73,6 +73,33 @@ xattr -dr com.apple.quarantine Aletsch.app aletsch
 
 備份完可以關掉 USB 偵錯。
 
+## iPad（接 Mac）
+
+這是實驗性功能，需要 Mac、[Xcode](https://apps.apple.com/app/xcode/id497799835) 和一個 Apple 帳號，免費帳號就可以。
+
+iPad 上的 App 不能讀取別的 App，所以 aletsch 會用 Xcode 在 iPad 上安裝一個小的測試程式。它只讀取畫面和上下拖曳，不會點選或打字。
+
+**第一次設定**
+
+1. 在 Mac 安裝 Xcode，打開「設定 → 帳號」，加入你的 Apple 帳號。
+2. 用線接上 iPad，在 iPad 上按「信任」。
+3. 在 iPad 打開「設定 → 隱私權與安全性 → 開發者模式」，照指示重新開機。找不到的話，先打開一次 Xcode 並接著 iPad。
+4. 在 iPad 的 LINE 打開要備份的聊天。
+5. 在 Mac 打開 aletsch，選「iPad」，打開「第一次設定，或簽章過期」，按「開始備份」。這會用你的 Apple 帳號建立憑證，並註冊這台 iPad。
+6. 如果 iPad 說開發者不受信任，到「設定 → 一般 → VPN 與裝置管理」，點你的帳號並按「信任」，再開始一次。
+
+**之後每次備份**
+
+1. 在 iPad 的 LINE 打開聊天，捲到最新訊息。
+2. 直拿 iPad，解鎖並接著線。
+3. 在 aletsch 選「iPad」，按「開始備份」。
+
+備份時請不要操作 iPad。它比其他裝置慢，長聊天可以用 `--since` 只讀最近的訊息。
+
+用免費帳號時，簽章 7 天後會過期。到時再打開一次「第一次設定，或簽章過期」即可。
+
+不再使用時，在 iPad 刪除名為 Look 的 App，並關掉開發者模式。
+
 ## 在終端機使用
 
 只用視窗版的話，可以跳過這一節。
@@ -86,6 +113,8 @@ xattr -dr com.apple.quarantine Aletsch.app aletsch
 |---|---|
 | `aletsch` | 備份這台電腦上 LINE 開著的聊天 |
 | `aletsch --android` | 備份手機上 LINE 開著的聊天 |
+| `aletsch --ipad` | 備份接著 Mac 的 iPad 上 LINE 開著的聊天 |
+| `aletsch --ipad --ipad-setup` | 第一次使用 iPad，或簽章過期時 |
 | `aletsch --in-foreground` | Mac：把 LINE 移到最前面備份，並用截圖核對 |
 | `aletsch --android --in-background` | 背景備份，手機可以用其他 App |
 | `aletsch -o 資料夾` | 存到指定的資料夾 |
@@ -131,6 +160,6 @@ LINE 會把捲過的訊息都留在記憶體裡，累積太多就會當掉。所
 打開 TXT 看標題下面那一行：
 
 - 寫著「不完整」：沒有讀到聊天開頭，或中間有地方接不上。後面會寫明原因。
-- 寫著「可能不完整」：從電腦版 LINE 讀取時都會出現。電腦版可能少了只存在手機上的訊息，程式無法得知。
+- 寫著「可能不完整」：從電腦版或 iPad 的 LINE 讀取時都會出現。它們可能少了只存在手機上的訊息，程式無法得知。
 
 JSON 裡有更詳細的資訊，見[備份檔格式](../examples/README.md)。
