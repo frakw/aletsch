@@ -89,6 +89,17 @@ pub struct Picture {
     pub scale: f64,
 }
 
+/// What the top of a list tells of older rows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Older {
+    /// It cannot be told: the whole list has to be read.
+    Unknown,
+    /// Older rows came in.
+    Came,
+    /// None came in, and this is where the first row stands.
+    None { top: f64 },
+}
+
 /// The LINE app on one device.
 pub trait Screen {
     /// Make LINE readable for a while: on a computer this brings its window to the front.
@@ -154,6 +165,31 @@ pub trait Screen {
 
     /// Whether the screen itself saw that another chat was opened.
     fn elsewhere(&self) -> bool {
+        false
+    }
+
+    /// Of a list that tells all its rows: whether older ones came in since the last look,
+    /// asked of its top only, so that it costs the same however long the chat is. From then
+    /// on [`Screen::rows_in_view`] tells what was gathered, until [`Screen::tell_anew`].
+    fn older(&mut self, _list: Frame) -> Result<Older> {
+        Ok(Older::Unknown)
+    }
+
+    /// Move a list that tells all its rows by this far at least, as [`Screen::scroll`] does
+    /// about: no row has to come into view on the way.
+    fn go(&mut self, list: Frame, distance: f64) -> Result<bool> {
+        self.scroll(list, distance)
+    }
+
+    /// Of a list that tells all its rows: where the last one ends, asked for alone. `None`
+    /// where that cannot be.
+    fn end_of_list(&mut self, _list: Frame) -> Option<f64> {
+        None
+    }
+
+    /// The next look reads every row from the app again. Whether the last ones told only what
+    /// was gathered.
+    fn tell_anew(&mut self) -> bool {
         false
     }
 

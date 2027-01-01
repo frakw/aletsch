@@ -7,7 +7,7 @@ mod runs;
 
 use crate::control::Control;
 use crate::keep::{Keeper, Shots};
-use crate::ui::{Frame, Node, Role, Screen};
+use crate::ui::{Frame, Node, Older, Role, Screen};
 use anyhow::{Context, Result};
 use chrono::{NaiveDate, NaiveTime};
 use parse::{Item, Sender};
@@ -2069,6 +2069,9 @@ pub struct Progress {
 }
 
 const SETTLE: Duration = Duration::from_millis(450);
+/// After so many rows more a list is read as a whole again. LINE for Windows was seen to hold
+/// 950 and more.
+const AGAIN_WHOLE: usize = 400;
 
 /// Reads the chat LINE shows, from its newest message back to its beginning.
 pub struct Reader<'a> {
@@ -2426,6 +2429,10 @@ impl<'a> Reader<'a> {
                 break;
             }
             before = now;
+            if self.at_end(list) {
+                arrived = true;
+                break;
+            }
             for _ in 0..self.screen.turns_at_once() {
                 self.screen.scroll(list, -list.height * 3.0)?;
             }
@@ -2463,6 +2470,10 @@ impl<'a> Reader<'a> {
             let keeps = self.keeper.is_some();
             let mut step = list.height * if keeps { 0.4 } else { 4.0 };
             let mut last_top: Option<f64> = None;
+            // How long LINE took at most to fetch older messages.
+            let mut slowest = Duration::ZERO;
+            // How many rows were there when the list was last read as a whole.
+            let mut whole = 0;
             loop {
                 let rows = match self.rows(list) {
                     Ok(rows) => rows,
@@ -2551,6 +2562,11 @@ impl<'a> Reader<'a> {
                         still = 0;
                         continue;
                     }
+                    // And only one that was read as a whole.
+                    if self.screen.tell_anew() {
+                        still = 3;
+                        continue;
+                    }
                     ended = Ended::Beginning;
                     break;
                 }
@@ -2562,6 +2578,17 @@ impl<'a> Reader<'a> {
                 if ending() {
                     ended = self.asked_to_end();
                     break;
+                }
+                // LINE lets go of newer rows as it fetches older ones, and may still change what
+                // it tells of a row after it came in: each is read again while it is held.
+                if !keeps && (whole == 0 || all.len() - whole.min(all.len()) >= AGAIN_WHOLE) {
+                    whole = all.len();
+                    if self.screen.tell_anew() {
+                        continue;
+                    }
+                }
+                if !keeps && self.wait_for_older(list, &mut slowest, &ending) {
+                    continue;
                 }
                 match self.screen.scroll(list, step) {
                     Ok(true) => {}
@@ -2576,6 +2603,20 @@ impl<'a> Reader<'a> {
                     }
                 }
                 sleep(if still > 0 { SETTLE * 2 } else { SETTLE });
+            }
+            // What was gathered from the top of the list is read once more as a whole: what
+            // LINE tells of a row may have changed since (a picture that was still fetched).
+            if matches!(ended, Ended::Since | Ended::Time) && self.screen.tell_anew() {
+                match self.rows(list) {
+                    Ok(rows) => {
+                        let (laid, joined, _) = laid_over(all.clone(), seen(&rows, view, both));
+                        // Another list now: what was read stays.
+                        if joined {
+                            all = laid;
+                        }
+                    }
+                    Err(error) => eprintln!("the last look at the chat failed: {error:#}"),
+                }
             }
             let entries = all.into_iter().map(|row| row.entry).collect();
             let (lines, from) = to_lines_from(entries, self.options.since, self.today, &title);
@@ -2998,6 +3039,102 @@ impl<'a> Reader<'a> {
 
     /// Give a list that was moved the time to come to rest, unless the screen waits for that
     /// itself before it is looked at.
+    /// Go to the end of a list that tells all its rows, asking for its last row only. Whether
+    /// it stands there: it did not move for a while, however the wheel was turned.
+    fn at_end(&mut self, list: Frame) -> bool {
+        const ASK: Duration = Duration::from_millis(250);
+        /// So often in a row.
+        const STANDS: usize = 8;
+        let mut last = f64::NAN;
+        let mut stood = 0;
+        for _ in 0..2000 {
+            let Some(end) = self.screen.end_of_list(list) else {
+                return false;
+            };
+            stood = if (end - last).abs() < 1.0 {
+                stood + 1
+            } else {
+                0
+            };
+            if stood >= STANDS {
+                return true;
+            }
+            last = end;
+            let under = (end - list.bottom()).max(0.0) + 100.0;
+            if self.control.stopping() || !matches!(self.screen.go(list, -under), Ok(true)) {
+                return false;
+            }
+            sleep(ASK);
+        }
+        false
+    }
+
+    /// Go to the top of a list that tells all its rows and wait there until older ones came
+    /// in, asking for its top only. How long that is waited for is what LINE needs on this
+    /// device: no longer than it takes, and where nothing comes, as long as it ever took.
+    /// `false` where the top alone cannot be asked for: then nothing was waited for.
+    fn wait_for_older(
+        &mut self,
+        list: Frame,
+        slowest: &mut Duration,
+        ending: &dyn Fn() -> bool,
+    ) -> bool {
+        const ASK: Duration = Duration::from_millis(40);
+        // The beginning is believed after four such waits in a row.
+        const SOON: Duration = Duration::from_secs(2);
+        const LATE: Duration = Duration::from_secs(20);
+        /// The wheel is turned again if nothing came of it.
+        const AGAIN: Duration = Duration::from_millis(400);
+        let began = Instant::now();
+        // When it last stood nearer to the top than ever.
+        let mut nearer = (f64::INFINITY, Instant::now());
+        let mut at_top: Option<Instant> = None;
+        let mut turned: Option<Instant> = None;
+        let mut asked = 0;
+        while !ending() {
+            asked += 1;
+            let top = match self.screen.older(list) {
+                Ok(Older::None { top }) => top,
+                Ok(Older::Came) => {
+                    if std::env::var_os("ALETSCH_TRACE").is_some() {
+                        eprintln!(
+                            "waited: {} ms, {} of them at the top, asked {asked} times",
+                            began.elapsed().as_millis(),
+                            at_top.map_or(0, |at| at.elapsed().as_millis()),
+                        );
+                    }
+                    *slowest = (*slowest).max(began.elapsed());
+                    return true;
+                }
+                Ok(Older::Unknown) | Err(_) => return false,
+            };
+            let short = list.y - top;
+            if short < nearer.0 - 1.0 {
+                nearer = (short, Instant::now());
+            }
+            if short <= 2.0 {
+                let since = *at_top.get_or_insert_with(Instant::now);
+                if since.elapsed() > (*slowest).clamp(SOON, LATE) {
+                    return true;
+                }
+            } else {
+                at_top = None;
+                if nearer.1.elapsed() > Duration::from_secs(10) {
+                    // It does not go there: the look tells.
+                    return true;
+                }
+            }
+            if turned.is_none_or(|at| at.elapsed() > AGAIN) {
+                if !matches!(self.screen.go(list, short.max(0.0) + 100.0), Ok(true)) {
+                    return false;
+                }
+                turned = Some(Instant::now());
+            }
+            sleep(ASK);
+        }
+        true
+    }
+
     fn settle(&mut self) {
         if !self.screen.waits_for_rest() && !self.screen.rests(SETTLE) {
             sleep(SETTLE);
@@ -5166,6 +5303,141 @@ mod tests {
             .unwrap();
         assert_eq!(transcript.ended, Ended::Beginning);
         assert_eq!((transcript.lines.len(), transcript.gaps), (40, 0));
+    }
+
+    /// A made-up chat in a list that tells every row it holds, and fetches twenty older ones
+    /// some time after it was moved to its top: now sooner, now later. It can
+    /// be asked for its top and its end alone.
+    struct Whole {
+        rows: Vec<String>,
+        /// From which row on the list holds them.
+        from: usize,
+        /// How far the list stands from its end.
+        at: f64,
+        top_since: Option<Instant>,
+        fetches: u32,
+        gathered: bool,
+        known: usize,
+        whole_looks: usize,
+        /// The first row that was fetched changes its words later.
+        changes: Option<(usize, String)>,
+    }
+
+    impl Whole {
+        fn high(&self) -> f64 {
+            (self.rows.len() - self.from) as f64 * 60.0
+        }
+        fn fetch(&mut self) {
+            let takes = Duration::from_millis(40 * u64::from(self.fetches % 9));
+            if self.from > 0 && self.top_since.is_some_and(|at| at.elapsed() >= takes) {
+                self.from = self.from.saturating_sub(20);
+                self.fetches += 1;
+                self.top_since = None;
+            }
+        }
+    }
+
+    impl Screen for Whole {
+        fn read(&mut self) -> Result<Node> {
+            let title = made(Role::Text, "header_title", "Alice", LIST, vec![]);
+            let list = made(Role::List, "chathistory_message_list", "", LIST, vec![]);
+            Ok(made(Role::Window, "", "", LIST, vec![title, list]))
+        }
+        fn tells_all_rows(&self) -> bool {
+            true
+        }
+        fn rows_in_view(&mut self, _list: Frame) -> Result<Vec<Node>> {
+            if !self.gathered {
+                self.whole_looks += 1;
+                self.known = self.from;
+                if let Some((row, text)) = self.changes.take_if(|_| self.from == 0) {
+                    self.rows[row] = text;
+                }
+            }
+            let end = LIST.bottom() + self.at;
+            let high = self.high();
+            Ok(self.rows[self.known..]
+                .iter()
+                .enumerate()
+                .map(|(row, text)| {
+                    let frame = Frame {
+                        x: 0.0,
+                        y: end - high + row as f64 * 60.0,
+                        width: 400.0,
+                        height: 60.0,
+                    };
+                    let words = made(Role::Text, "", text, frame, vec![]);
+                    made(Role::Row, "", "", frame, vec![words])
+                })
+                .collect())
+        }
+        fn older(&mut self, _list: Frame) -> Result<Older> {
+            self.fetch();
+            if self.from < self.known {
+                self.known = self.from;
+                self.gathered = true;
+                return Ok(Older::Came);
+            }
+            Ok(Older::None {
+                top: LIST.bottom() + self.at - self.high(),
+            })
+        }
+        fn end_of_list(&mut self, _list: Frame) -> Option<f64> {
+            Some(LIST.bottom() + self.at)
+        }
+        fn tell_anew(&mut self) -> bool {
+            std::mem::take(&mut self.gathered)
+        }
+        fn press(&mut self, _handle: usize) -> Result<()> {
+            Ok(())
+        }
+        fn scroll(&mut self, _list: Frame, distance: f64) -> Result<bool> {
+            // (Less far than it is told.)
+            self.at = (self.at + distance * 0.9).clamp(0.0, self.high() - LIST.height);
+            if self.at >= self.high() - LIST.height {
+                self.top_since.get_or_insert_with(Instant::now);
+            }
+            Ok(true)
+        }
+        fn today(&self) -> NaiveDate {
+            NaiveDate::from_ymd_opt(2026, 12, 31).unwrap()
+        }
+        fn describe(&self) -> String {
+            "made up".to_string()
+        }
+    }
+
+    #[test]
+    fn a_list_that_tells_all_its_rows_is_asked_for_its_top_only_and_read_whole_at_the_end() {
+        let mut rows = vec!["2026年12月30日".to_string()];
+        // Two sentences in turn: only their place tells them apart.
+        rows.extend((0..600).map(|n| {
+            let text = if n % 2 == 0 { "yes" } else { "no" };
+            format!("Alice, {text}, 上午 9:{:02}", n / 10 % 60)
+        }));
+        let mut screen = Whole {
+            from: rows.len() - 40,
+            rows,
+            at: 700.0,
+            top_since: None,
+            fetches: 0,
+            gathered: false,
+            known: 0,
+            whole_looks: 0,
+            changes: Some((5, "Alice, changed, 上午 9:00".to_string())),
+        };
+        let options = Options {
+            since: None,
+            limit: Some(Duration::from_secs(60)),
+        };
+        let control = Arc::new(Control::default());
+        let transcript = Reader::new(&mut screen, "line-windows", options, control)
+            .read_open_chat()
+            .unwrap();
+        assert_eq!(transcript.ended, Ended::ThisComputer);
+        assert_eq!((transcript.lines.len(), transcript.gaps), (600, 0));
+        assert_eq!(transcript.lines[4].text, "changed");
+        assert!(screen.whole_looks <= 5, "{}", screen.whole_looks);
     }
 
     #[test]

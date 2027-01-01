@@ -113,6 +113,84 @@ pub fn outer_lists(root: &Node) -> Vec<(&Node, usize)> {
     found
 }
 
+/// By what a system tells one element of a window from every other.
+pub type Id = Vec<i32>;
+
+/// How many rows in a row must be known ones before rows read from the top of a list are
+/// laid over those read before.
+pub const OVER: usize = 12;
+/// How many rows at the top are looked at to see whether older ones came in. (The first may
+/// be the day, which stays the first as older messages of that day come in under it.)
+pub const FIRST: usize = 3;
+
+/// The rows of one list, gathered from a whole reading and then from its top only, so that a
+/// long chat does not have to be told again and again.
+#[derive(Default)]
+pub struct Gathered {
+    ids: Vec<Id>,
+    rows: Vec<Node>,
+}
+
+impl Gathered {
+    pub fn new(ids: Vec<Id>, rows: Vec<Node>) -> Option<Self> {
+        let told = !rows.is_empty() && ids.len() == rows.len() && ids.iter().all(|i| !i.is_empty());
+        told.then_some(Self { ids, rows })
+    }
+
+    pub fn rows(&self) -> &[Node] {
+        &self.rows
+    }
+
+    /// Where the first row stands now.
+    pub fn stands_at(&mut self, top: f64) {
+        if let Some(first) = self.rows.first_mut() {
+            first.frame.y = top;
+        }
+    }
+
+    fn is(&self, at: usize, id: &Id, row: &Node) -> bool {
+        self.ids.get(at) == Some(id) && self.rows[at].label == row.label
+    }
+
+    /// Whether these rows, read from the top of the list, are the first ones known.
+    pub fn same_top(&self, top: &[(Id, Node)]) -> bool {
+        top.len() >= FIRST.min(self.rows.len())
+            && top
+                .iter()
+                .enumerate()
+                .all(|(at, (id, row))| self.is(at, id, row))
+    }
+
+    /// Whether rows read from the top of the list reach what is known: the last ones read are
+    /// known rows, one after the other. Tells at which known row they begin.
+    fn reaches(&self, top: &[(Id, Node)]) -> Option<usize> {
+        let over = OVER.min(self.rows.len());
+        let run = top.get(top.len().checked_sub(over)?..)?;
+        let begins = self.ids.iter().position(|id| *id == run[0].0)?;
+        // What stood over them before and is gone can only be the day that went up, or a
+        // row that changed: more is not taken for the same list.
+        (begins <= FIRST
+            && run
+                .iter()
+                .enumerate()
+                .all(|(at, (id, row))| self.is(begins + at, id, row)))
+        .then_some(begins)
+    }
+
+    /// Lay rows read from the top of the list over what is known, once they reach it.
+    pub fn lay(&mut self, top: &mut Vec<(Id, Node)>) -> bool {
+        let Some(begins) = self.reaches(top) else {
+            return false;
+        };
+        let over = OVER.min(self.rows.len());
+        let (mut ids, mut rows): (Vec<Id>, Vec<Node>) = std::mem::take(top).into_iter().unzip();
+        ids.extend(self.ids.drain(..).skip(begins + over));
+        rows.extend(self.rows.drain(..).skip(begins + over));
+        (self.ids, self.rows) = (ids, rows);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,5 +279,60 @@ mod tests {
             .map(|(list, depth)| (list.label.as_str(), depth))
             .collect();
         assert_eq!(found, [("chats", 1), ("messages", 2)]);
+    }
+
+    fn top(rows: &[(i32, &str)]) -> Vec<(Id, Node)> {
+        rows.iter()
+            .map(|(id, label)| (vec![42, *id], node(Role::Row, label, 0.0, vec![])))
+            .collect()
+    }
+
+    #[test]
+    fn rows_from_the_top_are_laid_over_the_known_ones() {
+        // Two sentences in turn, many times: only the ids tell the rows apart.
+        let words = |id: i32| if id % 2 == 0 { "yes" } else { "no" };
+        let known = || {
+            let (ids, rows) = top(&(100..140).map(|id| (id, words(id))).collect::<Vec<_>>())
+                .into_iter()
+                .unzip();
+            Gathered::new(ids, rows).unwrap()
+        };
+        let read =
+            |from: i32, to: i32| top(&(from..to).map(|id| (id, words(id))).collect::<Vec<_>>());
+        assert!(known().same_top(&read(100, 103)));
+        assert!(!known().same_top(&read(98, 101)));
+        assert!(!known().same_top(&[]));
+        // Not far enough yet, then far enough.
+        let mut gathered = known();
+        assert!(!gathered.lay(&mut read(80, 105)));
+        assert!(gathered.lay(&mut read(80, 112)));
+        assert_eq!(
+            gathered.ids,
+            (80..140).map(|id| vec![42, id]).collect::<Vec<_>>()
+        );
+        assert_eq!(gathered.rows().len(), 60);
+        assert_eq!(gathered.rows()[59].label, words(139));
+        // The day went up, over what came in under it, and is not there twice.
+        let day = |rest: Vec<(Id, Node)>| [top(&[(7, "day")]), rest].concat();
+        let (ids, rows) = day(read(100, 140)).into_iter().unzip();
+        let mut gathered = Gathered::new(ids, rows).unwrap();
+        assert!(gathered.same_top(&day(read(100, 102))));
+        assert!(!gathered.same_top(&day(read(90, 92))));
+        assert!(!gathered.lay(&mut day(read(90, 101))));
+        assert!(gathered.lay(&mut day(read(90, 112))));
+        assert_eq!(gathered.rows().len(), 51);
+        assert_eq!(
+            gathered.rows().iter().filter(|r| r.label == "day").count(),
+            1
+        );
+        // Other words under known ids, or another list: not laid over.
+        let mut other = read(80, 112);
+        other[30].1.label = "else".to_string();
+        assert!(!known().lay(&mut other));
+        assert!(!known().lay(&mut read(300, 340)));
+        // Known rows would be skipped.
+        assert!(!known().lay(&mut read(110, 130)));
+        // A list that does not tell its rows apart is not gathered.
+        assert!(Gathered::new(vec![vec![]], vec![node(Role::Row, "a", 0.0, vec![])]).is_none());
     }
 }

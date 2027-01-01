@@ -49,12 +49,12 @@ LINE on a computer does not always have every message. In the Windows friend cha
 | Method | Lines per minute (approx.) |
 |---|---|
 | Mac (background) | About 1,200 |
-| Windows | 170 to 460 |
+| Windows | 400 to 630 |
 | Android app (phone) | 400 to 700 |
 | Android with a computer, no screenshot check (emulator) | 134 |
 | iPad with a Mac | About 120 |
 
-Windows gets slower as the chat gets longer. On a Mac, a community chat of more than 14,000 lines took 12 minutes, with no slowdown.
+On Windows, LINE itself loads old messages more slowly as the chat gets longer, and reading slows down with it. On a Mac, a community chat of more than 14,000 lines took 12 minutes, with no slowdown.
 
 ## Known limits
 
