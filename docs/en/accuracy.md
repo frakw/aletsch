@@ -38,7 +38,9 @@ We read the same 13 days of one community chat on an iPad and on a Mac. Both gav
 
 We read another chat, with a friend, to its beginning and compared it with the history exported from LINE on the phone. All 113 messages on the iPad were correct, including the user's own. The export has 451 messages; LINE on the iPad does not show the other 338. That is why backups from an iPad are also marked as possibly incomplete.
 
-This is one iPad and two chats. Holding the iPad sideways, and an iPhone, have not been tested.
+LINE on an iPad can also lack a long stretch in the middle. In one chat, two messages next to each other on the iPad were more than a year apart, while the phone had messages in between. When you read a backup, watch for dates that suddenly jump.
+
+This is one iPad. Holding the iPad sideways, and an iPhone, have not been tested.
 
 ## LINE on a computer may be missing messages
 
