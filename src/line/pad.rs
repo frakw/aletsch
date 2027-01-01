@@ -249,9 +249,13 @@ fn row(row: &Row) -> Option<Node> {
         );
         of_row("", vec![inside])
     };
+    // The words of a message, or of a notice, may end with a time too. Its own time is no text to
+    // LINE, and the smallest of what ends so.
+    let area = |part: &Part| part.at[2] * part.at[3];
     let Some((time, clock)) = top()
-        .filter(|part| part.kind == "other" || part.kind == "text")
-        .find_map(|part| Some((part, time_of(part)?)))
+        .filter(|part| part.kind == "other")
+        .filter_map(|part| Some((part, time_of(part)?)))
+        .min_by(|(a, _), (b, _)| area(a).total_cmp(&area(b)))
     else {
         // Somebody joined, a message was taken back, or a day.
         let says = row.parts.iter().find(|part| !part.label.is_empty())?;
@@ -441,6 +445,19 @@ mod tests {
             assert_eq!(
                 said([320, top, 514, 84], parts),
                 message(named("Alice"), "好的", 20, 22)
+            );
+        }
+    }
+
+    #[test]
+    fn a_time_in_the_words_of_a_message_is_not_its_own_time() {
+        for words in ["14:00", "明天下午1:30", "那就13:00-14:00"] {
+            let mut parts = sender("Alice", 178);
+            parts.extend(bubble(words, 194));
+            parts.push(part("other", 2, "晚上11:25", "", [429, 214, 46, 12]));
+            assert_eq!(
+                said([320, 178, 514, 60], parts),
+                message(named("Alice"), words, 23, 25)
             );
         }
     }
