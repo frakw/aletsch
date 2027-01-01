@@ -1,2 +1,4 @@
 1 ICON "icon.ico"
+#ifndef WITHOUT_MANIFEST
 1 24 "aletsch.manifest"
+#endif
