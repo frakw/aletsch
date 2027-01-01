@@ -190,6 +190,11 @@ fn trouble(log: &str) -> Option<&'static str> {
              VPN & Device Management, choose your Apple account and trust it. Then start again",
         ),
         (
+            "enabling automation mode",
+            "The iPad waited for you to allow the automation: keep it unlocked, start again, and \
+             enter its passcode when it asks",
+        ),
+        (
             "Developer Mode",
             "Developer Mode is off on the iPad: turn it on in Settings, Privacy & Security, \
              Developer Mode. Then start again",
@@ -888,6 +893,10 @@ mod tests {
         assert!(
             trouble("error: No profiles for 'x' were found")
                 .is_some_and(|t| t.contains("--ipad-setup"))
+        );
+        assert!(
+            trouble("initialize for UI testing: Timed out while enabling automation mode.")
+                .is_some_and(|what| what.contains("passcode"))
         );
         assert!(trouble("something else").is_none());
     }

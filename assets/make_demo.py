@@ -6,11 +6,10 @@ chat app. The animation is plain CSS inside the SVG, so it plays wherever an SVG
 a picture (a README, a web page) without any script.
 
 It tells what happens without words, one look at the chat after the other:
-  1 the chat is moved back            (the list slides, the first sign lights up)
-  2 the app says what its rows are    (frames around the rows; each flies over as a bar)
-  3 the picture of the screen is read (a line sweeps down; dashed frames; bars fly over)
-  4 the two are laid on each other    (the bars meet, a tick comes up)
-  5 the lines are written             (the sheet fills, the bar below the signs grows)
+  1 the chat is moved back              (the list slides, the first sign lights up)
+  2 the app says what its rows are      (frames around the rows)
+  3 what was read before is found again (green frames, and green marks beside their lines)
+  4 the new lines are written           (each new row flies over as a bar, the bar below grows)
 
     python3 assets/make_demo.py
 """
@@ -18,7 +17,6 @@ from html import escape
 from pathlib import Path
 
 TERRA = "#b86248"
-TEAL = "#1d8f8a"
 GREEN = "#3fa35b"
 
 # the chat, oldest first: (kind, sender, text, time)
@@ -54,7 +52,7 @@ WIN = (20, 20, 560, 520)
 SIDE = 150
 LIST = (WIN[0] + SIDE, 96, WIN[2] - SIDE, 404)  # x, y, width, height
 STEP = LIST[3] // 2
-PERIOD = 4.4  # seconds for one look
+PERIOD = 4.0  # seconds for one look
 HOLD = 4.5
 
 
@@ -81,7 +79,7 @@ def rows():
 
 
 # when, within one look, each thing happens (seconds)
-SCROLL, TREE, READ, MEET, WRITE = 0.0, 0.8, 1.9, 3.0, 3.6
+SCROLL, TREE, JOIN, WRITE = 0.0, 0.8, 1.6, 2.5
 
 
 def main():
@@ -114,10 +112,11 @@ def main():
         return play([(seconds, "opacity:0"), (seconds + 0.2, f"opacity:{to}")])
 
     for row in all_rows:
-        row["step"] = next(
+        row["looks"] = [
             k for k, off in enumerate(offsets)
             if row["y"] + off >= ly - 0.5 and row["y"] + row["h"] + off <= ly + lh + 0.5
-        )
+        ]
+        row["step"] = row["looks"][0]
 
     # ---- the sheet the chat is written on (right)
     px, py, pw, ph = 600, 20, 380, 520
@@ -133,35 +132,19 @@ def main():
         frames.append((begin + 0.6, f"transform:translateY({offsets[k]}px)"))
     scroll = play(frames, "animation-timing-function:cubic-bezier(.3,.1,.3,1)")
 
-    # ---- 3: the line that reads the picture
-    frames = [(0, "opacity:0;transform:translateY(0)")]
-    for k in range(steps):
-        begin = k * PERIOD + READ
-        frames += [
-            (begin - 0.02, "opacity:0;transform:translateY(0)"),
-            (begin, "opacity:1;transform:translateY(0)"),
-            (begin + 0.85, f"opacity:1;transform:translateY({lh}px)"),
-            (begin + 0.9, f"opacity:0;transform:translateY({lh}px)"),
-        ]
-    frames.append((steps * PERIOD, "opacity:0;transform:translateY(0)"))
-    scan = play(frames)
-
     inner = []
     for n, row in enumerate(all_rows):
         y, h, kind = row["y"], row["h"], row["kind"]
         began = row["step"] * PERIOD
         order = sum(1 for other in all_rows if other["step"] == row["step"] and other["y"] < y)
         on_screen = y + offsets[row["step"]]  # where the row is when it is looked at
-        tree_at = began + TREE + order * 0.07
-        read_at = began + READ + max(0.0, min(1.0, (on_screen - ly + h / 2) / lh)) * 0.85
-        meet_at = began + MEET + order * 0.05
+        fly_at = began + WRITE + order * 0.05
         if kind == "date":
             w = width_of(row["text"], 11) + 22
             inner.append(
                 f'<rect x="{lx + lw / 2 - w / 2:.1f}" y="{y + 7}" width="{w:.1f}" height="20" rx="10" fill="#000" opacity=".22"/>'
                 f'<text x="{lx + lw / 2}" y="{y + 21}" font-size="11" fill="#fff" text-anchor="middle">{escape(row["text"])}</text>'
             )
-            text_box = (lx + lw / 2 - w / 2, y + 7, w, 20)
         elif kind == "me":
             w = width_of(row["text"], 13) + 24
             x = lx + lw - 14 - w
@@ -170,7 +153,6 @@ def main():
                 f'<text x="{x + 12:.1f}" y="{y + 25}" font-size="13" fill="#1c1c1c">{escape(row["text"])}</text>'
                 f'<text x="{x - 6:.1f}" y="{y + 32}" font-size="9" fill="#fff" text-anchor="end">{row["time"]}</text>'
             )
-            text_box = (x, y + 6, w, 28)
         else:
             top = y + (20 if row["named"] else 4)
             if row["named"]:
@@ -186,7 +168,6 @@ def main():
                     f'<circle cx="{lx + 166}" cy="{top + 26}" r="11" fill="#fff"/>'
                     f'<text x="{lx + 204}" y="{top + 96}" font-size="9" fill="#fff">{row["time"]}</text>'
                 )
-                text_box = None
             else:
                 w = width_of(row["text"], 13) + 24
                 inner.append(
@@ -194,80 +175,48 @@ def main():
                     f'<text x="{lx + 60}" y="{top + 19}" font-size="13" fill="#1c1c1c">{escape(row["text"])}</text>'
                     f'<text x="{lx + 54 + w:.1f}" y="{top + 24}" font-size="9" fill="#fff">{row["time"]}</text>'
                 )
-                text_box = (lx + 48, top, w, 28)
 
-        # 2: the frame the app tells for the row
-        style = play([(tree_at, "opacity:0"), (tree_at + 0.15, "opacity:1"),
-                      (began + MEET, "opacity:1"), (began + MEET + 0.5, "opacity:0")])
-        inner.append(
-            f'<rect {style} x="{lx + 5}" y="{y + 2}" width="{lw - 10}" height="{h - 4}" rx="6" '
-            f'fill="{TERRA}" fill-opacity=".14" stroke="{TERRA}" stroke-width="1.8"/>'
-        )
-        # 3: the frame the picture gives for its text
-        if text_box:
-            bx, by, bw, bh = text_box
-            style = play([(read_at, "opacity:0"), (read_at + 0.12, "opacity:1"),
-                          (began + MEET, "opacity:1"), (began + MEET + 0.5, "opacity:0")])
-            inner.append(
-                f'<rect {style} x="{bx - 3:.1f}" y="{by - 3}" width="{bw + 6:.1f}" height="{bh + 6}" rx="8" '
-                f'fill="{TEAL}" fill-opacity=".20" stroke="{TEAL}" stroke-width="1.8" stroke-dasharray="5 3"/>'
-            )
+        # 2: the frame the app tells for the row, at every look it is in view
+        frames, again = [(0, "opacity:0")], [(0, "opacity:0")]
+        for k in row["looks"]:
+            look = k * PERIOD
+            place = sum(1 for other in all_rows if k in other["looks"] and other["y"] < y)
+            told = look + TREE + place * 0.05
+            gone = look + (WRITE + 0.35 if k == row["step"] else JOIN + 0.1)
+            frames += [(told, "opacity:0"), (told + 0.15, "opacity:1"), (gone, "opacity:1"), (gone + 0.25, "opacity:0")]
+            if k != row["step"]:
+                # 3: it was read before, so the two looks are joined there
+                again += [(look + JOIN, "opacity:0"), (look + JOIN + 0.2, "opacity:1"),
+                          (look + WRITE, "opacity:1"), (look + WRITE + 0.3, "opacity:0")]
+        place = f'x="{lx + 5}" y="{y + 2}" width="{lw - 10}" height="{h - 4}" rx="6"'
+        inner.append(f'<rect {play(frames)} {place} fill="{TERRA}" fill-opacity=".14" stroke="{TERRA}" stroke-width="1.8"/>')
 
         # ---- over on the sheet: the row's line
         line_y = sheet_top + n * line_h
+        if len(again) > 1:
+            inner.append(f'<rect {play(again)} {place} fill="{GREEN}" fill-opacity=".24" stroke="{GREEN}" stroke-width="2.2"/>')
+            body.append(f'<rect {play(again)} x="{px + 6}" y="{line_y - 12:.1f}" width="{pw - 12}" height="{line_h}" rx="3" '
+                        f'fill="{GREEN}" fill-opacity=".38"/>')
         row_mid = on_screen + h / 2
-        # the bar that flies over from the frame
+        # 4: the bar that flies over from the frame
         fly = play([
-            (tree_at + 0.1, f"opacity:0;transform:translate({lx + lw / 2 - 60}px,{row_mid:.1f}px)"),
-            (tree_at + 0.2, f"opacity:1;transform:translate({lx + lw / 2 - 60}px,{row_mid:.1f}px)"),
-            (tree_at + 0.75, f"opacity:1;transform:translate({px + 18}px,{line_y - 9:.1f}px)"),
-            (tree_at + 0.9, f"opacity:0;transform:translate({px + 18}px,{line_y - 9:.1f}px)"),
+            (fly_at, f"opacity:0;transform:translate({lx + lw / 2 - 60}px,{row_mid:.1f}px)"),
+            (fly_at + 0.1, f"opacity:1;transform:translate({lx + lw / 2 - 60}px,{row_mid:.1f}px)"),
+            (fly_at + 0.65, f"opacity:1;transform:translate({px + 18}px,{line_y - 9:.1f}px)"),
+            (fly_at + 0.8, f"opacity:0;transform:translate({px + 18}px,{line_y - 9:.1f}px)"),
         ], "animation-timing-function:cubic-bezier(.5,0,.2,1)")
         over.append(f'<rect {fly} width="120" height="10" rx="5" fill="{TERRA}"/>')
-        if text_box:
-            bx, by, bw, bh = text_box
-            fly = play([
-                (read_at + 0.05, f"opacity:0;transform:translate({bx:.1f}px,{by + offsets[row['step']] + 9:.1f}px)"),
-                (read_at + 0.15, f"opacity:1;transform:translate({bx:.1f}px,{by + offsets[row['step']] + 9:.1f}px)"),
-                (read_at + 0.7, f"opacity:1;transform:translate({px + 18}px,{line_y + 2:.1f}px)"),
-                (read_at + 0.85, f"opacity:0;transform:translate({px + 18}px,{line_y + 2:.1f}px)"),
-            ], "animation-timing-function:cubic-bezier(.5,0,.2,1)")
-            over.append(f'<rect {fly} width="{min(bw, 150):.0f}" height="4" rx="2" fill="{TEAL}"/>')
-        # the line itself: pale as the app told it, full once the picture agreed
-        arrive = tree_at + 0.75
-        style = play([(arrive, "opacity:0"), (arrive + 0.15, "opacity:.5"),
-                      (meet_at, "opacity:.5"), (meet_at + 0.2, "opacity:1")])
+        style = shown(fly_at + 0.65)
         if kind == "date":
             body.append(f'<text {style} x="{px + 18}" y="{line_y:.1f}" font-size="10.5" fill="#8d8078" {mono}>{escape(row["text"])}</text>')
         else:
             who = row["sender"] or "我"
+            text = f'[{row["text"]}]' if kind == "photo" else row["text"]
             body.append(
                 f'<text {style} x="{px + 18}" y="{line_y:.1f}" font-size="10.5" {mono}>'
                 f'<tspan fill="#8d8078">{row["time"]}</tspan> <tspan fill="#e0a58f">{escape(who)}</tspan> '
-                f'<tspan fill="#f3ebe6">{escape(row["text"])}</tspan></text>'
+                f'<tspan fill="#f3ebe6">{escape(text)}</tspan></text>'
             )
-        if text_box:
-            landed = read_at + 0.7
-            width = min(width_of(row["text"], 10.5) + 70, pw - 70)
-            # the underline the picture leaves, until the two have met
-            style = play([(landed, "opacity:0;transform:scaleX(0)"), (landed + 0.2, "opacity:1;transform:scaleX(1)"),
-                          (meet_at, "opacity:1;transform:scaleX(1)"), (meet_at + 0.25, "opacity:0;transform:scaleX(1)")],
-                         "transform-box:fill-box;transform-origin:left center")
-            body.append(f'<rect {style} x="{px + 18}" y="{line_y + 2.5:.1f}" width="{width:.0f}" height="2" rx="1" fill="{TEAL}"/>')
-            # 4: the tick
-            style = play([(meet_at + 0.1, "opacity:0;transform:scale(.2)"), (meet_at + 0.25, "opacity:1;transform:scale(1.35)"),
-                          (meet_at + 0.4, "opacity:1;transform:scale(1)")],
-                         "transform-box:fill-box;transform-origin:center")
-            cx, cy = px + pw - 26, line_y - 4
-            body.append(
-                f'<g {style}><circle cx="{cx}" cy="{cy:.1f}" r="6" fill="{GREEN}"/>'
-                f'<path d="M{cx - 3} {cy:.1f} l2.2 2.4 l4 -4.6" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g>'
-            )
-        elif kind == "photo":
-            # not text: nothing to lay on it
-            style = shown(meet_at + 0.1)
-            cx, cy = px + pw - 26, line_y - 4
-            body.append(f'<rect {style} x="{cx - 5}" y="{cy - 1:.1f}" width="10" height="2" rx="1" fill="#8d8078"/>')
 
     # ---- the window
     win = []
@@ -289,18 +238,14 @@ def main():
     win.append(f'<text x="{lx + 16}" y="{wy + 61}" font-size="14" font-weight="600" fill="#222">週末登山社 (4)</text>')
     win.append(f'<rect x="{lx}" y="{ly}" width="{lw}" height="{lh}" fill="#a9c1dc"/>')
     win.append(f'<clipPath id="list"><rect x="{lx}" y="{ly}" width="{lw}" height="{lh}"/></clipPath>')
-    win.append(f'<g clip-path="url(#list)"><g {scroll}>{"".join(inner)}</g>')
-    win.append(
-        f'<g {scan}><rect x="{lx}" y="{ly - 34}" width="{lw}" height="34" fill="url(#glow)"/>'
-        f'<rect x="{lx}" y="{ly - 1.5}" width="{lw}" height="3" fill="{TEAL}"/></g></g>'
-    )
+    win.append(f'<g clip-path="url(#list)"><g {scroll}>{"".join(inner)}</g></g>')
     win.append(f'<path d="M{lx} {ly + lh} h{lw} v{wy + wh - ly - lh - 12} a12 12 0 0 1 -12 12 h-{lw - 12} z" fill="#fff"/>')
     win.append(f'<rect x="{lx + 14}" y="{ly + lh + 10}" width="{lw - 28}" height="20" rx="10" fill="#f0f0f0"/>')
     # while the rows are looked at, everything but the messages steps back
     frames = [(0, "opacity:0")]
     for k in range(steps):
         frames += [(k * PERIOD + TREE - 0.2, "opacity:0"), (k * PERIOD + TREE, "opacity:.42"),
-                   (k * PERIOD + MEET, "opacity:.42"), (k * PERIOD + MEET + 0.4, "opacity:0")]
+                   (k * PERIOD + WRITE, "opacity:.42"), (k * PERIOD + WRITE + 0.4, "opacity:0")]
     dim = play(frames)
     win.append(
         f'<path {dim} fill="#1f1b1a" fill-rule="evenodd" d="M{wx} {wy + 12} a12 12 0 0 1 12 -12 h{ww - 24} a12 12 0 0 1 12 12 v{wh - 24} '
@@ -321,12 +266,11 @@ def main():
 
     # ---- the sheet
     sheet = [f'<rect x="{px}" y="{py}" width="{pw}" height="{ph}" rx="12" fill="#1f1b1a"/>']
-    # five signs, one for each thing that happens, lit while it does
+    # four signs, one for each thing that happens, lit while it does
     signs = [
         (SCROLL, TREE - 0.1, '<path d="M-7 -6 l7 7 l7 -7 M-7 3 l7 7 l7 -7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'),
-        (TREE, READ - 0.1, '<path d="M-9 -8 h8 v6 h-8 z M1 3 h8 v6 h-8 z M-5 -2 v8 h6" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>'),
-        (READ, MEET - 0.1, '<path d="M-10 -9 h5 M5 -9 h5 M-10 9 h5 M5 9 h5 M-10 -9 v5 M10 -9 v5 M-10 9 v-5 M10 9 v-5 M-12 0 h24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>'),
-        (MEET, WRITE - 0.05, '<path d="M-10 -5 h12 M-10 5 h12" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><path d="M4 0 l3 3.5 l6 -7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'),
+        (TREE, JOIN - 0.1, '<path d="M-9 -8 h8 v6 h-8 z M1 3 h8 v6 h-8 z M-5 -2 v8 h6" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>'),
+        (JOIN, WRITE - 0.1, '<path d="M-10 -10 h13 v13 h-13 z M-3 -3 h13 v13 h-13 z" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/>'),
         (WRITE, PERIOD - 0.05, '<path d="M-7 -10 h9 l5 5 v15 h-14 z M-3 -1 h6 M-3 4 h6" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>'),
     ]
     gap = (pw - 36) / len(signs)
@@ -334,23 +278,23 @@ def main():
         cx, cy = px + 18 + gap * n + gap / 2, py + 40
         frames = [(0, "opacity:.16")]
         for k in range(steps):
-            if n == 0 and k == 0:
-                continue  # the first look needs no moving
+            if k == 0 and n in (0, 2):
+                continue  # the first look needs no moving, and has nothing to be joined to
             frames += [(k * PERIOD + begin - 0.1, "opacity:.16"), (k * PERIOD + begin + 0.05, "opacity:1"),
                        (k * PERIOD + end, "opacity:1"), (k * PERIOD + end + 0.15, "opacity:.16")]
         frames.append((steps * PERIOD + 0.2, "opacity:.16"))
-        colour = [TERRA, TERRA, TEAL, GREEN, "#8a7ad6"][n]
+        colour = [TERRA, TERRA, GREEN, "#8a7ad6"][n]
         sheet.append(
             f'<g {play(frames)}><rect x="{cx - gap / 2 + 5:.1f}" y="{cy - 22}" width="{gap - 10:.1f}" height="44" rx="12" fill="{colour}"/>'
             f'<g transform="translate({cx:.1f},{cy})">{drawing}</g></g>'
         )
         if n:
             sheet.append(f'<path d="M{cx - gap / 2 - 3:.1f} {cy - 4} l4 4 l-4 4" fill="none" stroke="#6f625b" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>')
-    # 5: how much of the chat is written
+    # how much of the chat is written
     frames = [(0, "transform:scaleX(0)")]
     for k in range(steps):
         frames += [(k * PERIOD + WRITE, f"transform:scaleX({k / steps:.3f})"),
-                   (k * PERIOD + WRITE + 0.5, f"transform:scaleX({(k + 1) / steps:.3f})")]
+                   (k * PERIOD + WRITE + 1.1, f"transform:scaleX({(k + 1) / steps:.3f})")]
     bar = play(frames, "transform-box:fill-box;transform-origin:left center")
     sheet.append(f'<rect x="{px + 18}" y="{py + 76}" width="{pw - 36}" height="5" rx="2.5" fill="#3a322f"/>')
     sheet.append(f'<rect {bar} x="{px + 18}" y="{py + 76}" width="{pw - 36}" height="5" rx="2.5" fill="#8a7ad6"/>')
@@ -373,11 +317,9 @@ def main():
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" '
         'font-family="-apple-system,BlinkMacSystemFont,\'Segoe UI\',\'PingFang TC\',\'Microsoft JhengHei\',\'Noto Sans TC\',sans-serif" '
-        'role="img" aria-label="aletsch reads a chat: it moves the chat back, takes the rows from the UI tree, '
-        'reads the picture of the screen, lays the two on each other, and writes the transcript">'
-        f'<defs><linearGradient id="glow" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{TEAL}" stop-opacity="0"/>'
-        f'<stop offset="1" stop-color="{TEAL}" stop-opacity=".45"/></linearGradient>'
-        f'<style>{"".join(css)}</style></defs>'
+        'role="img" aria-label="aletsch reads a chat: it moves the chat back, takes the rows the app tells of, '
+        'finds again what it has read before, and writes the new lines down">'
+        f'<defs><style>{"".join(css)}</style></defs>'
         '<rect width="1000" height="560" rx="16" fill="#f7f2ee"/>'
         f'<g style="animation:round {whole:.2f}s linear infinite">{"".join(win)}{"".join(sheet)}{"".join(body)}{sheet_end}{"".join(over)}</g></svg>\n'
     )

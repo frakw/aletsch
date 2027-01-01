@@ -94,7 +94,7 @@ iPad 上的 App 不能讀取別的 App，所以 aletsch 會用 Xcode 在 iPad �
 
 1. 在 iPad 的 LINE 打開聊天，捲到最新訊息。
 2. 直拿 iPad，解鎖並接著線。
-3. 在 aletsch 選「iPad」，按「開始備份」。
+3. 在 aletsch 選「iPad」，按「開始備份」。如果 iPad 詢問是否允許自動化，請輸入 iPad 的密碼。
 
 備份時請不要操作 iPad。它比其他裝置慢，長聊天可以用 `--since` 只讀最近的訊息。
 

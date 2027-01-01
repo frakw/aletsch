@@ -2,7 +2,7 @@
 
 [中文](CHANGELOG.md)
 
-## Unreleased
+## 0.3.0
 
 - **The same backup screen on Windows and Mac**: LINE's window is covered during a backup so you cannot click it by accident. The cover shows the progress and a Stop button.
 - **You can hide the cover and watch**: the backup keeps running. Turn off **Cover LINE while reading** or add `--watch` to start that way.
@@ -32,6 +32,8 @@
 - Fixed: on a Mac reading could go on at a quarter of its speed after LINE had once scrolled further than asked.
 - Fixed: with an Android phone on a computer, the finger could land on an announcement and the chat did not scroll.
 - Backing up an Android phone from a computer is faster.
+- When the iPad is waiting for you to allow automation, aletsch says what to do.
+- The Android app now comes as a ready-made installer.
 - With an Android phone on a computer, only some of the messages are checked against screenshots, so that this takes a quarter of the time at most.
 - The guide explains that keeping the chat screens saves photo thumbnails.
 - LINE's line "Unread messages below" is no longer saved.

@@ -4,7 +4,13 @@
 
 Back up LINE chats on the phone itself, without a computer. Requires Android 8 or later.
 
-There is no ready-made installer yet; you need to [build it yourself](#building).
+## Installing
+
+1. On the phone, download [aletsch-android.apk](https://github.com/frakw/aletsch/releases/latest/download/aletsch-android.apk).
+2. Open the downloaded file. If the phone does not allow apps from unknown sources, follow its prompt to allow your browser, then return to install.
+3. Google Play Protect may warn that the app is not from the store. Make sure the file came from the link above before you install it.
+
+Afterwards you can turn off the permission to install unknown apps. A new version can be installed over the old one and keeps your backups. A version you built yourself has to be uninstalled first; export your backups before you do.
 
 ## How to use it
 

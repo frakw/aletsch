@@ -194,6 +194,10 @@ fn hint(error: &str) -> Option<&'static str> {
             "iPad 的開發者模式沒有打開。請到「設定 › 隱私權與安全性 › 開發者模式」打開，再開始一次。",
         ),
         (
+            "allow the automation",
+            "iPad 正在等你允許自動化。請保持解鎖，再開始一次，並在 iPad 詢問時輸入密碼。",
+        ),
+        (
             "The iPad is locked",
             "iPad 鎖住了。請解鎖並保持亮著，再開始一次。",
         ),

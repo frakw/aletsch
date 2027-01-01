@@ -17,7 +17,7 @@
 | Android 手機 | 用 USB 接上 Windows 或 Mac 電腦，不需要 root |
 | iPad（實驗性） | 用線接上 Mac，需要 Xcode 和 Apple 帳號，[步驟較多](docs/usage.md#ipad接-mac) |
 
-另有不必接電腦的 [Android App](docs/android-app.md)，目前是實驗版，還沒有現成的安裝檔。不支援 iPhone 和網頁版 LINE。
+另有不必接電腦的 [Android App](docs/android-app.md)（實驗性）。不支援 iPhone 和網頁版 LINE。
 
 ## 快速開始
 
@@ -47,7 +47,7 @@
 ## 更多文件
 
 - [使用說明](docs/usage.md)：各平台的步驟、常用選項、很長的聊天怎麼備份
-- [Android App](docs/android-app.md)
+- [Android App](docs/android-app.md)：下載、安裝和使用
 - [隱私與安全](docs/privacy.md)
 - [準確度與已知限制](docs/accuracy.md)
 - [辨識模式](docs/picture-mode.md)（實驗性）：只看畫面截圖來備份

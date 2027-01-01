@@ -94,7 +94,7 @@ An app on an iPad cannot read another app, so aletsch uses Xcode to install a sm
 
 1. Open the chat in LINE on the iPad and go to its newest message.
 2. Hold the iPad upright, unlocked and connected.
-3. In aletsch, choose **iPad** and press **Start backup**.
+3. In aletsch, choose **iPad** and press **Start backup**. If the iPad asks to allow automation, enter its passcode.
 
 Please do not use the iPad during the backup. It is slower than other devices; for a long chat, use `--since` to read only recent messages.
 
