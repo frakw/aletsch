@@ -28,7 +28,7 @@
 - Fixed: on a Mac, LINE sometimes stopped following the wheel, and the backup ended too early or was saved empty. The list is now moved another way and tried again. If messages were read but not their day, you are told so and no empty file is saved.
 - Fixed: on a Mac, a few messages were saved twice while older ones were being loaded.
 - Fixed: many identical notices in a row could be taken for the newest end of the chat, and everything newer was missing.
-- Mac: where many identical notices stand in a row and their number is not certain, the backup says that something may be missing.
+- Mac: where many identical notices stand in a row their number is not certain (there may be too many of them in the backup), and the backup marks the place as a possible gap.
 - LINE's line "Unread messages below" is no longer saved.
 - Fixed: a trial that did not come to a day said that no message was read.
 - Mac: after it has run for long, LINE may stop telling what is in its chat. You are now told to open LINE again, not only that no chat is open.
