@@ -476,7 +476,7 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     let agreed = reader
         .agreement()
         .filter(|agreement| agreement.characters > 0)
-        .filter(|_| !transcript.lines.is_empty())
+        .filter(|_| cli.trial || !transcript.lines.is_empty())
         .map(|agreement| (agreement.found, agreement.characters));
     drop(reader);
 
@@ -489,6 +489,15 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
             reader: reader_name,
             kept: None,
         });
+    }
+    // A chat of which messages were read, but none could be written, is not given out as read.
+    let seen = status.lock().map_or(0, |status| status.progress.messages);
+    if transcript.lines.is_empty() && seen > 0 {
+        let error = anyhow::anyhow!(
+            "{seen} messages were read, but not the day they are of, so nothing was saved. Read \
+             on for longer, or scroll the chat in LINE a little and try again"
+        );
+        return Err(left(&mut keeper, error));
     }
     std::fs::create_dir_all(&cli.out)
         .with_context(|| format!("the folder {} could not be made", cli.out.display()))?;
@@ -865,14 +874,17 @@ pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
     lines
 }
 
-/// What a trial came to: whether anything was read, and a few lines on it.
-pub fn trial_report(outcome: &Outcome, chinese: bool) -> (bool, Vec<String>) {
+/// What a trial came to: whether anything was read, and a few lines on it. `seen` is how many
+/// messages were read on the way: so short a reading may not come to a day, and messages whose
+/// day is not known are not in the transcript.
+pub fn trial_report(outcome: &Outcome, seen: usize, chinese: bool) -> (bool, Vec<String>) {
     let messages = outcome
         .transcript
         .lines
         .iter()
         .filter(|line| line.time.is_some())
-        .count();
+        .count()
+        .max(seen);
     let good = messages > 0;
     let mut told = vec![match (good, chinese) {
         (true, true) => format!("讀到 {} 則訊息。", crate::helper::grouped(messages)),
@@ -908,10 +920,18 @@ pub fn progress_line(progress: Progress, chinese: bool) -> String {
         })
         .to_string();
     }
-    let oldest = progress
+    // (Not before a day was reached.)
+    let back_to = progress
         .oldest
-        .map(|day| day.format("%Y-%m-%d").to_string())
-        .unwrap_or_else(|| "…".to_string());
+        .map(|day| {
+            let day = day.format("%Y-%m-%d");
+            if chinese {
+                format!("，讀到 {day}")
+            } else {
+                format!(", back to {day}")
+            }
+        })
+        .unwrap_or_default();
     let messages = crate::helper::grouped(progress.messages);
     let checked = match (progress.checked, chinese) {
         (0, _) => String::new(),
@@ -919,9 +939,9 @@ pub fn progress_line(progress: Progress, chinese: bool) -> String {
         (checked, false) => format!(", {checked} checked against the screen"),
     };
     if chinese {
-        format!("已讀 {messages} 則訊息，讀到 {oldest}{checked}")
+        format!("已讀 {messages} 則訊息{back_to}{checked}")
     } else {
-        format!("{messages} messages read, back to {oldest}{checked}")
+        format!("{messages} messages read{back_to}{checked}")
     }
 }
 
@@ -1010,5 +1030,37 @@ mod tests {
             ..Settings::default()
         };
         assert!(asks_kind(&wanted, false));
+    }
+
+    #[test]
+    fn a_trial_that_came_to_no_day_still_tells_what_was_read() {
+        let outcome = Outcome {
+            transcript: Transcript {
+                format: crate::line::FORMAT,
+                source: "line-macos".to_string(),
+                title: String::new(),
+                reached_start: false,
+                ended: crate::line::Ended::Time,
+                read_back_to: None,
+                gaps: 0,
+                kind: None,
+                screens: None,
+                lines: Vec::new(),
+            },
+            text: PathBuf::new(),
+            json: PathBuf::new(),
+            agreed: None,
+            reader: String::new(),
+            kept: None,
+        };
+        let (good, told) = trial_report(&outcome, 47, true);
+        assert!(good && told[0].contains("47"), "{told:?}");
+        assert!(!trial_report(&outcome, 0, true).0);
+        let on_the_way = Progress {
+            rows: 50,
+            messages: 47,
+            ..Progress::default()
+        };
+        assert_eq!(progress_line(on_the_way, true), "已讀 47 則訊息");
     }
 }

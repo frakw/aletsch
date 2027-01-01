@@ -124,7 +124,8 @@ impl Backup {
         if job.finished() {
             match job.outcome() {
                 Ok(outcome) if self.trial => {
-                    let (good, told) = trial_report(&outcome, self.chinese);
+                    let (good, told) =
+                        trial_report(&outcome, self.status.progress.messages, self.chinese);
                     self.trial_good = good;
                     self.result = told;
                 }
@@ -211,6 +212,10 @@ fn hint(error: &str) -> Option<&'static str> {
         (
             "Xcode is needed",
             "讀 iPad 需要 Xcode。請先從 App Store 安裝。",
+        ),
+        (
+            "but not the day they are of",
+            "讀到了訊息，但還沒讀到日期，所以沒有存檔。請讓它讀久一點，或在 LINE 捲動一下聊天再試一次。",
         ),
         (
             "LINE tells nothing of its chat",

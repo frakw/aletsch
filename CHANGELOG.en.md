@@ -25,6 +25,8 @@
 - Fixed: on Windows, the screenshot check often counted correct messages as "agree less than 80%". Photos are no longer checked, nothing is compared while the list is moving, and only messages that agree less than half are pointed out.
 - The window has a list of your backups: view them, export TXT or JSON, look at the kept screens, or delete them to free space.
 - The window shows a backup as chat bubbles, and has Try it out, Help, a light or dark look, and a link to GitHub.
+- Fixed: on a Mac, LINE sometimes stopped following the wheel, and the backup ended too early or was saved empty. The list is now moved another way and tried again. If messages were read but not their day, you are told so and no empty file is saved.
+- Fixed: a trial that did not come to a day said that no message was read.
 - Mac: after it has run for long, LINE may stop telling what is in its chat. You are now told to open LINE again, not only that no chat is open.
 - **Try it out** in the window now stands beside **Start backup**.
 - The Android app has the list of backups, the chat view, the light or dark look and the link to GitHub too.

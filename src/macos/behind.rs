@@ -13,10 +13,9 @@
 //! followed, and a reading ends where another chat was opened.
 
 use super::{
-    AX_VALUE_POINT, AX_VALUE_SIZE, CFBooleanGetValue, CGEventCreateScrollWheelEvent2,
-    CGEventPostToPid, CGEventSetIntegerValueField, CGEventSetLocation, Cf, CfRef, MacLine,
-    OnScreen, Pair, SCROLL_UNIT_PIXEL, all_windows, app_in_front, attribute, pair_attribute,
-    set_flag, text_attribute,
+    AX_VALUE_POINT, AX_VALUE_SIZE, CFBooleanGetValue, CGEventPostToPid,
+    CGEventSetIntegerValueField, CGEventSetLocation, Cf, CfRef, MacLine, OnScreen, Pair,
+    all_windows, app_in_front, attribute, pair_attribute, set_flag, strokes, text_attribute,
 };
 use crate::line::{Window, strip_member_count};
 use crate::ui::{Frame, Node, Role, Screen};
@@ -250,23 +249,20 @@ impl MacLine {
             a: list.x + list.width / 2.0,
             b: list.y + list.height / 2.0,
         };
-        // SAFETY: creates an owned event, or null; the calls below get a live event.
-        let event = Cf::new(unsafe {
-            CGEventCreateScrollWheelEvent2(std::ptr::null(), SCROLL_UNIT_PIXEL, 1, pixels, 0, 0)
-        })
-        .context("could not create a scroll event")?;
-        // SAFETY: `event` is live; posting copies it.
-        unsafe {
-            CGEventSetLocation(event.0, middle);
-            CGEventSetIntegerValueField(event.0, FIELD_WINDOW, window.number);
-            set_window_location(
-                event.0,
-                Pair {
-                    a: middle.a - window.frame.x,
-                    b: middle.b - window.frame.y,
-                },
-            );
-            CGEventPostToPid(self.pid, event.0);
+        for event in strokes(pixels, self.rouse || pixels < 0)? {
+            // SAFETY: `event` is live; posting copies it.
+            unsafe {
+                CGEventSetLocation(event.0, middle);
+                CGEventSetIntegerValueField(event.0, FIELD_WINDOW, window.number);
+                set_window_location(
+                    event.0,
+                    Pair {
+                        a: middle.a - window.frame.x,
+                        b: middle.b - window.frame.y,
+                    },
+                );
+                CGEventPostToPid(self.pid, event.0);
+            }
         }
         Ok(true)
     }

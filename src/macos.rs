@@ -92,6 +92,8 @@ const SCROLL_UNIT_PIXEL: u32 = 0;
 /// The fields of a mouse event that name the window it is meant for.
 const FIELD_WINDOW_UNDER_POINTER: u32 = 91;
 const FIELD_WINDOW_THAT_CAN_HANDLE: u32 = 92;
+/// The field of a scroll event that says which part of a movement of the fingers it is.
+const FIELD_SCROLL_PHASE: u32 = 99;
 /// `kCFNumberSInt64Type`
 const NUMBER_I64: isize = 4;
 
@@ -238,6 +240,9 @@ pub struct MacLine {
     ways: Vec<(f64, bool)>,
     /// How far the wheel is turned for each unit the list is to go: see [`Reach`].
     reach: Reach,
+    /// Whether the list stands still, and is moved as by fingers on a trackpad: see
+    /// [`strokes`].
+    rouse: bool,
     /// Set where LINE's window stays behind others: see [`behind`].
     behind: Option<behind::Behind>,
     /// In how many looks a row told nothing however long it was waited for.
@@ -286,6 +291,33 @@ impl Reach {
             self.factor = (self.factor / share).clamp(0.5, 3.0);
         }
     }
+}
+
+/// The events that move a list by so much: one turn of a wheel, or a whole movement of two
+/// fingers on a trackpad. LINE was seen to do nothing for a wheel any more in all its lists, in
+/// the background and in front, while it went on taking clicks and showing what is new; after
+/// one whole movement of the fingers the wheel worked again.
+fn strokes(pixels: i32, as_by_fingers: bool) -> Result<Vec<Cf>> {
+    /// A movement begins, goes on, and ends.
+    const MOVEMENT: [i64; 3] = [1, 2, 4];
+    let event = |pixels: i32, phase: Option<i64>| {
+        // SAFETY: creates an owned event, or null; it is live where its field is set.
+        let event = Cf::new(unsafe {
+            CGEventCreateScrollWheelEvent2(std::ptr::null(), SCROLL_UNIT_PIXEL, 1, pixels, 0, 0)
+        })
+        .context("could not create a scroll event")?;
+        if let Some(phase) = phase {
+            unsafe { CGEventSetIntegerValueField(event.0, FIELD_SCROLL_PHASE, phase) };
+        }
+        Ok(event)
+    };
+    if !as_by_fingers {
+        return Ok(vec![event(pixels, None)?]);
+    }
+    MOVEMENT
+        .into_iter()
+        .map(|phase| event(if phase == 2 { pixels } else { 0 }, Some(phase)))
+        .collect()
 }
 
 fn set_flag(element: CfRef, name: &str, on: bool) -> bool {
@@ -390,6 +422,7 @@ impl MacLine {
             was_in_front: None,
             ways: Vec::new(),
             reach: Reach::default(),
+            rouse: false,
             behind: None,
             wordless: 0,
             stood: Vec::new(),
@@ -558,6 +591,24 @@ impl MacLine {
                 self.wordless += 1;
                 if trace {
                     eprintln!("  a row goes on telling nothing");
+                    // (Its shape only: nothing of what the chat says.)
+                    for row in rows
+                        .iter()
+                        .filter(|row| crate::line::row_text(row).is_none())
+                    {
+                        let parts: Vec<_> = row
+                            .walk()
+                            .iter()
+                            .map(|n| (n.native_role.clone(), n.label.len(), n.value.len()))
+                            .collect();
+                        eprintln!("    at {:?}: {parts:?}", row.frame);
+                    }
+                    for two in rows.windows(2) {
+                        let room = two[1].frame.y - two[0].frame.bottom();
+                        if room > 4.0 {
+                            eprintln!("    room of {room} under {:?}", two[0].frame);
+                        }
+                    }
                 }
                 break;
             } else {
@@ -733,26 +784,9 @@ impl Screen for MacLine {
             b: list.y + list.height / 2.0,
         };
         let mode = std::env::var("ALETSCH_SCROLL").unwrap_or_default();
-        let lines = mode.contains("lines");
-        let amount = if lines {
-            (pixels / 40.0).round() as i32
-        } else {
-            pixels.round() as i32
-        };
-        // SAFETY: creates an owned event, or null; the calls below get a live event.
-        let event = Cf::new(unsafe {
-            CGEventCreateScrollWheelEvent2(
-                std::ptr::null(),
-                if lines { 1 } else { SCROLL_UNIT_PIXEL },
-                1,
-                amount,
-                0,
-                0,
-            )
-        })
-        .context("could not create a scroll event")?;
+        let events = strokes(pixels.round() as i32, self.rouse || pixels < 0.0)?;
         // SAFETY: `event` is live; posting copies it.
-        let post = |mark: i64| unsafe {
+        let post_one = |event: &Cf, mark: i64| unsafe {
             CGEventSetIntegerValueField(event.0, crate::macpanel::FIELD_MARK, mark);
             if mode.contains("pid") {
                 CGEventSetLocation(event.0, middle);
@@ -768,6 +802,9 @@ impl Screen for MacLine {
                 }
                 CGEventPost(if mode.contains("hid") { 0 } else { SESSION_TAP }, event.0);
             }
+        };
+        let post = |mark: i64| {
+            events.iter().for_each(|event| post_one(event, mark));
             Ok(())
         };
         crate::macpanel::past_the_cover((middle.a, middle.b), post)?;
@@ -851,19 +888,24 @@ impl Screen for MacLine {
     fn went(&mut self, moved: Option<f64>) {
         if let Some(moved) = moved {
             self.reach.went(moved);
+            if moved.abs() >= 1.0 {
+                self.rouse = false;
+            }
         }
     }
 
     fn in_place(&mut self) -> bool {
+        // A list that stands still is not at its end before it was moved as by fingers too.
+        let tried = std::mem::replace(&mut self.rouse, true);
         if self.behind.is_some() {
             // A window that is gone altogether is told by the next look at the rows.
-            return self.bring_back().unwrap_or(false);
+            return self.bring_back().unwrap_or(false) && tried;
         }
         let in_front = attribute(self.app.0, "AXFrontmost")
             // SAFETY: the value is a boolean of the system, alive as long as `value`.
             .is_some_and(|value| unsafe { CFBooleanGetValue(value.0) } != 0);
         if in_front {
-            return true;
+            return tried;
         }
         // Something else came in front (the user turned to it): LINE comes back.
         if let Ok(window) = self.main_window() {
