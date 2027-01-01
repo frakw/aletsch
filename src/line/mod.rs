@@ -2538,6 +2538,9 @@ impl<'a> Reader<'a> {
         let mut before = Vec::new();
         let mut same = 0;
         let mut arrived = false;
+        // The end as it looked when it was last tried whether the list can be moved.
+        let mut tried: Option<Vec<Seen>> = None;
+        let mut tries = 0;
         // Two looks of a picture that are read the same are rare enough to be believed at once.
         let (most, enough) = if self.screen.reads_pictures() {
             (200, 1)
@@ -2569,6 +2572,37 @@ impl<'a> Reader<'a> {
             {
                 arrived = false;
                 same = 0;
+            }
+            // LINE may take no notice of the wheel, and a list that stands still for that is
+            // not at its end. It is there when it was moved away and came back to this place.
+            if arrived
+                && self.screen.may_ignore_the_wheel()
+                && !self.control.stopping()
+                && all_alike(&now).is_none()
+                && !tried.as_ref().is_some_and(|end| stands(end, &now, sways))
+                && tries < if tried.is_some() { 8 } else { 4 }
+            {
+                tries += 1;
+                arrived = false;
+                same = 0;
+                self.screen.scroll(list, list.height * 0.5)?;
+                self.settle();
+                let moved = seen(&self.screen.rows_in_view(list)?, view, both);
+                if !stands(&now, &moved, sways) {
+                    tried = Some(now);
+                    before = moved;
+                    for _ in 0..self.screen.turns_at_once() {
+                        self.screen.scroll(list, -list.height * 3.0)?;
+                    }
+                    self.settle();
+                    continue;
+                }
+                // (A chat that is in view as a whole never moves: after some tries it is
+                // taken as it is.)
+                self.screen.in_place();
+                if std::env::var_os("ALETSCH_TRACE").is_some() {
+                    eprintln!("the list takes no notice of the wheel, try {tries}");
+                }
             }
             if arrived || self.control.stopping() {
                 break;
@@ -5340,6 +5374,8 @@ mod tests {
         wordless: (usize, usize),
         /// How far the list stands from its beginning or end in every second look at it.
         sways: f64,
+        /// So many turns of the wheel it takes no notice of, where that may happen.
+        deaf: Option<usize>,
     }
 
     /// The same chat asked beside its screen: whether it is in front, and LINE's memory.
@@ -5430,9 +5466,16 @@ mod tests {
                 self.scrolls_elsewhere.set(self.scrolls_elsewhere.get() + 1);
                 return Ok(true);
             }
+            if let Some(turns @ 1..) = self.deaf {
+                self.deaf = Some(turns - 1);
+                return Ok(true);
+            }
             let most = self.rows.len() as f64 * 60.0 - LIST.height;
             self.at = (self.at + distance).clamp(0.0, most);
             Ok(true)
+        }
+        fn may_ignore_the_wheel(&self) -> bool {
+            self.deaf.is_some()
         }
         fn waits_for_rest(&self) -> bool {
             true
@@ -5475,6 +5518,7 @@ mod tests {
             scrolls_elsewhere: elsewhere.clone(),
             wordless: (0, 0),
             sways: 0.0,
+            deaf: None,
         };
         let front = std::rc::Rc::new(std::cell::Cell::new(gone_at == 0));
         let control = Arc::new(Control::default());
@@ -5487,6 +5531,31 @@ mod tests {
         let trouble = reader.trouble().is_some();
         drop(reader);
         (transcript, trouble, elsewhere.get())
+    }
+
+    #[test]
+    fn a_list_that_takes_no_notice_of_the_wheel_is_not_taken_for_its_newest_end() {
+        let words = |n: usize| format!("Alice, {n}, 上午 9:{:02}", n % 60);
+        for deaf in [0, 3, 5] {
+            let mut screen = Fake {
+                at: 1200.0,
+                rows: std::iter::once("2026年12月30日".to_string())
+                    .chain((0..60).map(words))
+                    .collect(),
+                looks: 0,
+                breaks_at: 0,
+                gone_at: 0,
+                lingers: false,
+                scrolls_elsewhere: std::rc::Rc::default(),
+                wordless: (usize::MAX, 0),
+                sways: 0.0,
+                deaf: Some(deaf),
+            };
+            let control = Arc::new(Control::default());
+            let mut reader = Reader::new(&mut screen, "line-mac", Options::default(), control);
+            let transcript = reader.read_open_chat().unwrap();
+            assert_eq!((transcript.lines.len(), transcript.gaps), (60, 0), "{deaf}");
+        }
     }
 
     #[test]
@@ -5511,6 +5580,7 @@ mod tests {
                 scrolls_elsewhere: std::rc::Rc::default(),
                 wordless: (usize::MAX, 0),
                 sways: 0.0,
+                deaf: None,
             };
             let control = Arc::new(Control::default());
             let mut reader = Reader::new(&mut screen, "line-mac", Options::default(), control);
@@ -5708,6 +5778,7 @@ mod tests {
                 scrolls_elsewhere: std::rc::Rc::default(),
                 wordless: (31, until),
                 sways: 0.0,
+                deaf: None,
             };
             let control = Arc::new(Control::default());
             let mut reader = Reader::new(&mut screen, "line-mac", Options::default(), control);
@@ -5751,6 +5822,7 @@ mod tests {
             scrolls_elsewhere: std::rc::Rc::default(),
             wordless: (0, 0),
             sways: 6.0,
+            deaf: None,
         };
         let limit = Some(Duration::from_secs(20));
         let options = Options { since: None, limit };
@@ -5981,6 +6053,7 @@ mod tests {
             scrolls_elsewhere: std::rc::Rc::default(),
             wordless: (0, 0),
             sways: 0.0,
+            deaf: None,
         };
         let front = std::rc::Rc::new(std::cell::Cell::new(false));
         let mut reader = Reader::new(

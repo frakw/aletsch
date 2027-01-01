@@ -860,6 +860,10 @@ impl Screen for MacLine {
         self.reading_behind(title);
     }
 
+    fn may_ignore_the_wheel(&self) -> bool {
+        true
+    }
+
     /// (LINE goes only so far for one event, however far it is told to.)
     fn turns_at_once(&self) -> usize {
         20

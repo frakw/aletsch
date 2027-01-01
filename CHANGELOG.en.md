@@ -30,6 +30,7 @@
 - Fixed: many identical notices in a row could be taken for the newest end of the chat, and everything newer was missing.
 - Fixed: many identical notices in a row were not counted rightly on a Mac. Where their number stays uncertain, the backup marks the place as a possible gap.
 - Fixed: on a Mac reading could go on at a quarter of its speed after LINE had once scrolled further than asked.
+- Fixed: in the foreground on a Mac, LINE at times ignores scrolling for a moment, which was taken for the newest message, so newer messages were missed. aletsch now makes sure first that the list can be scrolled.
 - Fixed: with an Android phone on a computer, the finger could land on an announcement and the chat did not scroll.
 - Backing up an Android phone from a computer is faster.
 - When the iPad is waiting for you to allow automation, aletsch says what to do.

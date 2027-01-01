@@ -156,6 +156,12 @@ pub trait Screen {
         true
     }
 
+    /// Whether the app at times takes no notice of the wheel for a while, so that a list that
+    /// stands still is not yet at its end.
+    fn may_ignore_the_wheel(&self) -> bool {
+        false
+    }
+
     /// Whether the rows of the list stand edge to edge, so that room between two of them is a
     /// row that told nothing.
     fn rows_touch(&self) -> bool {
