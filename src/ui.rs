@@ -193,10 +193,10 @@ pub trait Screen {
         None
     }
 
-    /// The button that goes to the newest message at once, where the app shows one that has no
-    /// name of its own.
-    fn to_newest<'n>(&self, _window: &'n Node, _list: Frame) -> Option<&'n Node> {
-        None
+    /// Press the button that goes to the newest message at once and wait until the chat went
+    /// there, where the app shows one that has no name of its own. Whether it was pressed.
+    fn to_newest(&mut self, _window: &Node, _list: Frame) -> bool {
+        false
     }
 
     /// The next look reads every row from the app again. Whether the last ones told only what

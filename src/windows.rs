@@ -1100,14 +1100,43 @@ impl Screen for WinLine {
         Ok(true)
     }
 
-    fn to_newest<'n>(&self, window: &'n Node, list: Frame) -> Option<&'n Node> {
-        let arrow = looks::arrow_down(window, list);
-        trace(if arrow.is_some() {
-            "to the newest message by LINE's own button"
-        } else {
-            "no button to the newest message"
-        });
-        arrow
+    fn to_newest(&mut self, window: &Node, list: Frame) -> bool {
+        let Some(arrow) = looks::arrow_down(window, list) else {
+            trace("no button to the newest message");
+            return false;
+        };
+        if let Err(error) = self.press(arrow.handle) {
+            trace(&format!("the button to the newest message: {error:#}"));
+            return false;
+        }
+        // LINE puts other rows into the list then. Turned in the middle of that, the wheel
+        // would hold it where it was: the button goes when LINE is done.
+        let began = Instant::now();
+        let mut asked = false;
+        while began.elapsed() < Duration::from_secs(8) && !self.stopping() {
+            sleep(Duration::from_millis(150));
+            // A click told to LINE's window may come to nothing while something lies over it.
+            if !asked && began.elapsed() > Duration::from_millis(1500) {
+                asked = true;
+                if let Err(error) = self.invoke(arrow.handle) {
+                    trace(&format!("the button could not be asked to act: {error:#}"));
+                }
+            }
+            let Some(bulk) = self.bulk.take() else {
+                sleep(Duration::from_secs(1));
+                break;
+            };
+            let outline = self.outline(&bulk);
+            self.bulk = Some(bulk);
+            if outline.is_ok_and(|outline| !outline.buttons.contains(&arrow.frame)) {
+                break;
+            }
+        }
+        trace(&format!(
+            "to the newest message by LINE's own button: {} ms",
+            began.elapsed().as_millis()
+        ));
+        true
     }
 
     fn first_row(&mut self, list: Frame) -> Option<f64> {

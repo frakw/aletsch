@@ -2396,19 +2396,17 @@ impl<'a> Reader<'a> {
 
         // To the newest message first: the chat may stand further up. LINE for Android
         // and for Windows shows a button that goes there at once.
-        if let Ok(root) = self.screen.read()
-            && let Some(button) = root
+        if let Ok(root) = self.screen.read() {
+            if let Some(button) = root
                 .walk()
                 .into_iter()
                 .find(|node| node.id() == "chat_ui_scroll_to_bottom_button")
-                .or_else(|| self.screen.to_newest(&root, list))
-        {
-            // Where it cannot be pressed the list is moved, as without it.
-            let pressed = self.screen.press(button.handle);
-            if button.id() == "chat_ui_scroll_to_bottom_button" {
-                pressed?;
+            {
+                self.screen.press(button.handle)?;
+                self.settle();
+            } else if self.screen.to_newest(&root, list) {
+                self.settle();
             }
-            self.settle();
         }
         // Far back in a long chat that takes many turns of the wheel.
         let mut before = Vec::new();
@@ -3069,6 +3067,7 @@ impl<'a> Reader<'a> {
         const STANDS: usize = 8;
         let mut last = f64::NAN;
         let mut stood = 0;
+        let mut first = true;
         for _ in 0..2000 {
             let Some(end) = self.screen.end_of_list(list) else {
                 return false;
@@ -3083,9 +3082,15 @@ impl<'a> Reader<'a> {
             }
             last = end;
             let under = (end - list.bottom()).max(0.0) + 100.0;
-            if self.control.stopping() || !matches!(self.screen.go(list, -under), Ok(true)) {
+            if self.control.stopping() {
                 return false;
             }
+            // While it still moves, what was told before is not done yet: told more, a slow
+            // computer would be at it for minutes.
+            if (first || stood > 0) && !matches!(self.screen.go(list, -under), Ok(true)) {
+                return false;
+            }
+            first = false;
             sleep(ASK);
         }
         false
@@ -3112,6 +3117,7 @@ impl<'a> Reader<'a> {
         let mut nearer = (f64::INFINITY, Instant::now());
         let mut at_top: Option<Instant> = None;
         let mut turned: Option<Instant> = None;
+        let mut stands_at = f64::NAN;
         let mut asked = 0;
         while !ending() {
             asked += 1;
@@ -3146,7 +3152,10 @@ impl<'a> Reader<'a> {
                     return true;
                 }
             }
-            if turned.is_none_or(|at| at.elapsed() > AGAIN) {
+            // (Not while it still moves by what it was told before.)
+            let moves = (top - stands_at).abs() >= 1.0;
+            stands_at = top;
+            if turned.is_none_or(|at| at.elapsed() > AGAIN && !moves) {
                 if !matches!(self.screen.go(list, short.max(0.0) + 100.0), Ok(true)) {
                     return false;
                 }
