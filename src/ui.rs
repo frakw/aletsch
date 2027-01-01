@@ -187,6 +187,18 @@ pub trait Screen {
         None
     }
 
+    /// Where the first row of the list stands at this moment, asked for alone. `None` where
+    /// that cannot be.
+    fn first_row(&mut self, _list: Frame) -> Option<f64> {
+        None
+    }
+
+    /// The button that goes to the newest message at once, where the app shows one that has no
+    /// name of its own.
+    fn to_newest<'n>(&self, _window: &'n Node, _list: Frame) -> Option<&'n Node> {
+        None
+    }
+
     /// The next look reads every row from the app again. Whether the last ones told only what
     /// was gathered.
     fn tell_anew(&mut self) -> bool {

@@ -725,7 +725,7 @@ pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
             .filter(|line| line.seen.is_some_and(|seen| seen < least))
             .count()
     };
-    let (checked, doubtful) = (seen(101), seen(80));
+    let (checked, doubtful) = (seen(101), seen(50));
     let cut = transcript.lines.iter().filter(|line| line.cut).count();
     let mut lines = Vec::new();
     if chinese {
@@ -761,7 +761,7 @@ pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
         }
         if let Some((found, all)) = outcome.agreed {
             lines.push(format!(
-                "畫面對照：{checked} 則訊息對照過，文字相符 {:.1}%，其中 {doubtful} 則相符不到八成（JSON 內 seen 欄位）",
+                "畫面對照：{checked} 則訊息對照過，文字相符 {:.1}%，其中 {doubtful} 則相符不到一半（JSON 內 seen 欄位）",
                 found as f64 * 100.0 / all as f64
             ));
         }
@@ -816,7 +816,7 @@ pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
         }
         if let Some((found, all)) = outcome.agreed {
             lines.push(format!(
-                "Against the screen: {checked} messages checked, {:.1}% of their text agrees, {doubtful} agree less than 80% (`seen` in the JSON)",
+                "Against the screen: {checked} messages checked, {:.1}% of their text agrees, {doubtful} agree less than half (`seen` in the JSON)",
                 found as f64 * 100.0 / all as f64
             ));
         }
@@ -859,18 +859,16 @@ pub fn progress_line(progress: Progress, chinese: bool) -> String {
         .oldest
         .map(|day| day.format("%Y-%m-%d").to_string())
         .unwrap_or_else(|| "…".to_string());
+    let messages = crate::helper::grouped(progress.messages);
     let checked = match (progress.checked, chinese) {
         (0, _) => String::new(),
         (checked, true) => format!("，已核對 {checked} 則"),
         (checked, false) => format!(", {checked} checked against the screen"),
     };
     if chinese {
-        format!("已讀 {} 則訊息，讀到 {oldest}{checked}", progress.messages)
+        format!("已讀 {messages} 則訊息，讀到 {oldest}{checked}")
     } else {
-        format!(
-            "{} messages read, back to {oldest}{checked}",
-            progress.messages
-        )
+        format!("{messages} messages read, back to {oldest}{checked}")
     }
 }
 

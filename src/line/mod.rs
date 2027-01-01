@@ -2395,14 +2395,19 @@ impl<'a> Reader<'a> {
         };
 
         // To the newest message first: the chat may stand further up. LINE for Android
-        // shows a button that goes there at once.
+        // and for Windows shows a button that goes there at once.
         if let Ok(root) = self.screen.read()
             && let Some(button) = root
                 .walk()
                 .into_iter()
                 .find(|node| node.id() == "chat_ui_scroll_to_bottom_button")
+                .or_else(|| self.screen.to_newest(&root, list))
         {
-            self.screen.press(button.handle)?;
+            // Where it cannot be pressed the list is moved, as without it.
+            let pressed = self.screen.press(button.handle);
+            if button.id() == "chat_ui_scroll_to_bottom_button" {
+                pressed?;
+            }
             self.settle();
         }
         // Far back in a long chat that takes many turns of the wheel.
@@ -2416,7 +2421,13 @@ impl<'a> Reader<'a> {
             (3000, 2)
         };
         for _ in 0..most {
-            let now = seen(&self.screen.rows_in_view(list)?, view, both);
+            let rows = match self.screen.rows_in_view(list) {
+                Ok(rows) => rows,
+                // The look was broken off: one more tells what is there.
+                Err(_) if self.control.stopping() => break,
+                Err(error) => return Err(error),
+            };
+            let now = seen(&rows, view, both);
             // Once may be a list that had not begun to move, or LINE fetching what comes next.
             let sways = self.screen.sways() - 1.0;
             same = if stands(&before, &now, sways) {
@@ -2474,9 +2485,20 @@ impl<'a> Reader<'a> {
             let mut slowest = Duration::ZERO;
             // How many rows were there when the list was last read as a whole.
             let mut whole = 0;
+            let mut broken_off = false;
             loop {
                 let rows = match self.rows(list) {
                     Ok(rows) => rows,
+                    // A look that the user broke off: what was read before is kept, and where
+                    // that is nothing yet, one more look tells what is there.
+                    Err(_) if self.control.stopping() && !broken_off => {
+                        broken_off = true;
+                        if all.is_empty() {
+                            continue;
+                        }
+                        ended = Ended::Stopped;
+                        break;
+                    }
                     Err(error) if !all.is_empty() => {
                         self.trouble = Some(error);
                         ended = Ended::Failed;
@@ -5404,6 +5426,76 @@ mod tests {
         }
         fn describe(&self) -> String {
             "made up".to_string()
+        }
+    }
+
+    /// A list whose looks are broken off when the user stops in the middle of one.
+    struct BrokenOff(Whole, Arc<Control>, usize);
+
+    impl Screen for BrokenOff {
+        fn read(&mut self) -> Result<Node> {
+            self.0.read()
+        }
+        fn tells_all_rows(&self) -> bool {
+            true
+        }
+        fn rows_in_view(&mut self, list: Frame) -> Result<Vec<Node>> {
+            if self.0.whole_looks + 1 == self.2 && !self.1.stopping() {
+                self.1.want_stop();
+                anyhow::bail!("stopped by the user");
+            }
+            self.0.rows_in_view(list)
+        }
+        fn press(&mut self, _handle: usize) -> Result<()> {
+            Ok(())
+        }
+        fn scroll(&mut self, list: Frame, distance: f64) -> Result<bool> {
+            self.0.fetch();
+            self.0.scroll(list, distance)
+        }
+        fn today(&self) -> NaiveDate {
+            self.0.today()
+        }
+        fn describe(&self) -> String {
+            self.0.describe()
+        }
+    }
+
+    #[test]
+    fn a_look_that_the_user_broke_off_loses_nothing_that_was_read() {
+        // In the first look, on the way to the newest message, and in a later one.
+        for (look, least) in [(1, 39), (6, 39)] {
+            let mut rows = vec!["2026年12月30日".to_string()];
+            rows.extend((0..200).map(|n| format!("Alice, text {n}, 上午 9:{:02}", n / 10)));
+            // (What stands before the first day that is told has no date, and is left out.)
+            rows.insert(rows.len() - 39, "2026年12月31日".to_string());
+            let control = Arc::new(Control::default());
+            let whole = Whole {
+                from: rows.len() - 40,
+                rows,
+                at: 0.0,
+                top_since: None,
+                fetches: 0,
+                gathered: false,
+                known: 0,
+                whole_looks: 0,
+                changes: None,
+            };
+            let mut screen = BrokenOff(whole, control.clone(), look);
+            let options = Options {
+                since: None,
+                limit: None,
+            };
+            let transcript = Reader::new(&mut screen, "line-windows", options, control)
+                .read_open_chat()
+                .unwrap();
+            assert_eq!(transcript.ended, Ended::Stopped, "{look}");
+            assert!(
+                transcript.lines.len() >= least,
+                "{look}: {}",
+                transcript.lines.len()
+            );
+            assert_eq!(transcript.gaps, 0);
         }
     }
 

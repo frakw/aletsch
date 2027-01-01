@@ -22,6 +22,10 @@
 - Fixed: LINE sometimes shows the place of a message without its text. Such messages were left out without notice. They are now waited for, and otherwise marked as a possible gap.
 - Fixed: if the chat was left during a backup, the file could wrongly say that the beginning was reached.
 - Fixed: backing up the same chat again, or another chat with the same name, overwrote the earlier files. A new file is now made, such as `(2)`.
+- Fixed: on Windows, the screenshot check often counted correct messages as "agree less than 80%". Photos are no longer checked, nothing is compared while the list is moving, and only messages that agree less than half are pointed out.
+- Windows: a backup begins sooner where the chat stands far back: LINE's own button to the newest message is pressed.
+- Windows: Stop no longer waits for the whole list while the backup is only starting.
+- Windows: no black console window is left beside the app window.
 - `--no-panel` now works on Windows too.
 
 ## 0.2.0

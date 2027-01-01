@@ -42,8 +42,10 @@ use looks::{FIRST, Gathered, Grasp, Id, Pace};
 const MAIN_WINDOW: &str = "AllInOneWindow";
 /// With `ALETSCH_TRACE` set, the steps are told on the error output, for diagnosis.
 fn trace(step: &str) {
+    static BEGAN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let began = BEGAN.get_or_init(Instant::now);
     if std::env::var_os("ALETSCH_TRACE").is_some() {
-        eprintln!("windows: {step}");
+        eprintln!("windows: {:.1} s: {step}", began.elapsed().as_secs_f64());
     }
 }
 
@@ -566,9 +568,15 @@ impl WinLine {
             element.FindAllBuildCache(TreeScope_Children, &self.all, &bulk.alone)
         })?;
         let mut ids = Vec::new();
+        // While LINE fetches messages this takes long: the user need not wait for its end.
+        // (A look that begins after they asked to stop is the last one, and is finished.)
+        let stopped = self.stopping();
         let rows = rows
             .into_iter()
             .map(|row| {
+                if !stopped && self.stopping() {
+                    anyhow::bail!("stopped by the user");
+                }
                 // SAFETY: as in `connect`.
                 let row = unsafe { row.BuildUpdatedCache(&bulk.whole)? };
                 ids.push(self.id(&row));
@@ -688,6 +696,32 @@ impl WinLine {
         }
         listed.by_top = true;
         Ok(Older::Came)
+    }
+
+    fn stopping(&self) -> bool {
+        self.control
+            .as_ref()
+            .is_some_and(|control| control.stopping())
+    }
+
+    /// Where the first or the last row of the list that was read last stands now.
+    fn edge_row(&self, list: Frame, last: bool) -> Option<Frame> {
+        let listed = self.listed.as_ref()?;
+        let bulk = self.bulk.as_ref()?;
+        // SAFETY: as in `connect`.
+        unsafe {
+            let place = framed(listed.element.CurrentBoundingRectangle());
+            if apart(&place, &list) > 4.0 {
+                return None;
+            }
+            let walker = self._automation.CreateTreeWalker(&self.all).ok()?;
+            let row = if last {
+                walker.GetLastChildElementBuildCache(&listed.element, &bulk.alone)
+            } else {
+                walker.GetFirstChildElementBuildCache(&listed.element, &bulk.alone)
+            };
+            Some(Self::cached(&row.ok()?).ok()?.frame)
+        }
     }
 
     fn element(&self, handle: usize) -> Result<&IUIAutomationElement> {
@@ -979,6 +1013,7 @@ impl Screen for WinLine {
         }
         self.listed = None;
         self.looks += 1;
+        let stopped = self.stopping();
         let began = Instant::now();
         let mut grasp = self.pace.grasp();
         let mut rows = Vec::new();
@@ -992,6 +1027,7 @@ impl Screen for WinLine {
                     self.pace.answered();
                     rows = read;
                 }
+                Err(error) if !stopped && self.stopping() => return Err(error),
                 Err(error) => {
                     trace(&format!("the list in bulk: {error:#}"));
                     self.pace.failed();
@@ -1064,21 +1100,22 @@ impl Screen for WinLine {
         Ok(true)
     }
 
+    fn to_newest<'n>(&self, window: &'n Node, list: Frame) -> Option<&'n Node> {
+        let arrow = looks::arrow_down(window, list);
+        trace(if arrow.is_some() {
+            "to the newest message by LINE's own button"
+        } else {
+            "no button to the newest message"
+        });
+        arrow
+    }
+
+    fn first_row(&mut self, list: Frame) -> Option<f64> {
+        self.edge_row(list, false).map(|row| row.y)
+    }
+
     fn end_of_list(&mut self, list: Frame) -> Option<f64> {
-        let listed = self.listed.as_ref()?;
-        let bulk = self.bulk.as_ref()?;
-        // SAFETY: as in `connect`.
-        unsafe {
-            let place = framed(listed.element.CurrentBoundingRectangle());
-            if apart(&place, &list) > 4.0 {
-                return None;
-            }
-            let walker = self._automation.CreateTreeWalker(&self.all).ok()?;
-            let last = walker
-                .GetLastChildElementBuildCache(&listed.element, &bulk.alone)
-                .ok()?;
-            Some(Self::cached(&last).ok()?.frame.bottom())
-        }
+        self.edge_row(list, true).map(|row| row.bottom())
     }
 
     fn older(&mut self, list: Frame) -> Result<Older> {

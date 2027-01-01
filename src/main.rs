@@ -320,6 +320,22 @@ fn run(cli: Cli) -> Result<()> {
     Ok(())
 }
 
+/// Close a console that Windows made for this program alone, as it does when nobody typed its
+/// name in one. Whether that is how it was started. (From Windows 11 24H2 on none is made, for
+/// the manifest says so.)
+#[cfg(all(feature = "gui", windows))]
+fn leave_own_console() -> bool {
+    use windows::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+    let mut ids = [0u32; 2];
+    // SAFETY: the list is ours and as long as told.
+    let here = unsafe { GetConsoleProcessList(&mut ids) };
+    if here == 1 {
+        // SAFETY: the console is not used any more.
+        let _ = unsafe { FreeConsole() };
+    }
+    here <= 1
+}
+
 /// Whether the program was opened the way an app is (from the Finder, by a double click in
 /// Explorer) and not from a terminal: then it shows its window instead of starting to read.
 #[cfg(feature = "gui")]
@@ -334,16 +350,7 @@ fn opened_as_app() -> bool {
     }
     #[cfg(windows)]
     {
-        use windows::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
-        // A console of its own, made for this program alone: nobody typed its name.
-        let mut ids = [0u32; 2];
-        // SAFETY: the list is ours and as long as told.
-        let alone = unsafe { GetConsoleProcessList(&mut ids) } == 1;
-        if alone {
-            // SAFETY: the console is not used any more.
-            let _ = unsafe { FreeConsole() };
-        }
-        alone
+        leave_own_console()
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
@@ -821,7 +828,11 @@ fn main() {
             notches,
         ),
         #[cfg(feature = "gui")]
-        Some(Command::Gui) => settings(&cli).map(gui::run),
+        Some(Command::Gui) => {
+            #[cfg(windows)]
+            leave_own_console();
+            settings(&cli).map(gui::run)
+        }
         #[cfg(feature = "gui")]
         None if opened_as_app() => {
             // An app has no folder it was started in: the backups go to Documents/aletsch.

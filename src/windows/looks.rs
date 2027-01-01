@@ -1,7 +1,7 @@
 //! What of reading LINE's window in bulk needs no Windows: how large a part is asked for at
 //! once, and whether two readings of the same window told the same.
 
-use crate::ui::{Node, Role};
+use crate::ui::{Frame, Node, Role};
 use std::time::Duration;
 
 /// The longest LINE's window may be held by one question. LINE answers where it also draws,
@@ -113,6 +113,33 @@ pub fn outer_lists(root: &Node) -> Vec<(&Node, usize)> {
     found
 }
 
+/// The round button with an arrow down that LINE lays over the lower right corner of a chat
+/// while it stands further up. It has no name: it is told by its form and place. What is in a
+/// list is never taken for it.
+pub fn arrow_down(window: &Node, list: Frame) -> Option<&Node> {
+    let middle = (
+        window.frame.x + window.frame.width / 2.0,
+        window.frame.y + window.frame.height / 2.0,
+    );
+    let (wide, high) = (window.frame.width, window.frame.height);
+    let fits = window.role == Role::Button
+        && window.label.is_empty()
+        && (wide - high).abs() <= 2.0
+        && (30.0..=120.0).contains(&wide)
+        && middle.0 > list.x + list.width * 0.85
+        && middle.0 < list.x + list.width
+        && middle.1 > list.bottom() - high * 2.0
+        && middle.1 < list.bottom();
+    if fits {
+        return Some(window);
+    }
+    window
+        .children
+        .iter()
+        .filter(|inner| inner.role != Role::List)
+        .find_map(|inner| arrow_down(inner, list))
+}
+
 /// By what a system tells one element of a window from every other.
 pub type Id = Vec<i32>;
 
@@ -131,6 +158,12 @@ pub struct Gathered {
     rows: Vec<Node>,
 }
 
+/// A row and what is in it, further down by so much.
+fn moved(row: &mut Node, by: f64) {
+    row.frame.y += by;
+    row.children.iter_mut().for_each(|child| moved(child, by));
+}
+
 impl Gathered {
     pub fn new(ids: Vec<Id>, rows: Vec<Node>) -> Option<Self> {
         let told = !rows.is_empty() && ids.len() == rows.len() && ids.iter().all(|i| !i.is_empty());
@@ -143,8 +176,9 @@ impl Gathered {
 
     /// Where the first row stands now.
     pub fn stands_at(&mut self, top: f64) {
-        if let Some(first) = self.rows.first_mut() {
-            first.frame.y = top;
+        let by = self.rows.first().map_or(0.0, |first| top - first.frame.y);
+        if by != 0.0 {
+            self.rows.iter_mut().for_each(|row| moved(row, by));
         }
     }
 
@@ -184,6 +218,11 @@ impl Gathered {
         };
         let over = OVER.min(self.rows.len());
         let (mut ids, mut rows): (Vec<Id>, Vec<Node>) = std::mem::take(top).into_iter().unzip();
+        // The known rows went as far as the last one that was read again.
+        let by = rows.last().map_or(0.0, |row| {
+            row.frame.y - self.rows[begins + over - 1].frame.y
+        });
+        self.rows.iter_mut().for_each(|row| moved(row, by));
         ids.extend(self.ids.drain(..).skip(begins + over));
         rows.extend(self.rows.drain(..).skip(begins + over));
         (self.ids, self.rows) = (ids, rows);
@@ -194,7 +233,6 @@ impl Gathered {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::Frame;
 
     fn node(role: Role, label: &str, y: f64, children: Vec<Node>) -> Node {
         Node {
@@ -312,6 +350,13 @@ mod tests {
         );
         assert_eq!(gathered.rows().len(), 60);
         assert_eq!(gathered.rows()[59].label, words(139));
+        // The known rows go along with those that were read again.
+        let mut again = read(60, 92);
+        again[31].1.frame.y = 500.0;
+        assert!(gathered.lay(&mut again));
+        assert_eq!(gathered.rows()[32].frame.y, 500.0);
+        gathered.stands_at(-40.0);
+        assert_eq!(gathered.rows()[32].frame.y, 460.0);
         // The day went up, over what came in under it, and is not there twice.
         let day = |rest: Vec<(Id, Node)>| [top(&[(7, "day")]), rest].concat();
         let (ids, rows) = day(read(100, 140)).into_iter().unzip();
@@ -334,5 +379,41 @@ mod tests {
         assert!(!known().lay(&mut read(110, 130)));
         // A list that does not tell its rows apart is not gathered.
         assert!(Gathered::new(vec![vec![]], vec![node(Role::Row, "a", 0.0, vec![])]).is_none());
+    }
+
+    #[test]
+    fn only_the_arrow_over_the_end_of_the_chat_goes_to_the_newest_message() {
+        // As LINE for Windows was seen to lay them out.
+        let at = |label: &str, x: f64, y: f64, width: f64, height: f64| {
+            let mut button = node(Role::Button, label, y, vec![]);
+            (button.frame.x, button.frame.width, button.frame.height) = (x, width, height);
+            button
+        };
+        let mut list = node(
+            Role::List,
+            "",
+            189.0,
+            vec![at("", 1391.0, 689.0, 46.0, 46.0)],
+        );
+        (list.frame.x, list.frame.width, list.frame.height) = (719.0, 720.0, 553.0);
+        let place = list.frame;
+        let others = vec![
+            list,
+            at("", 731.0, 153.0, 18.0, 18.0),
+            at("", 719.0, 189.0, 680.0, 60.0),
+            at("", 1410.0, 204.0, 16.0, 24.0),
+            at("send", 1391.0, 689.0, 46.0, 46.0),
+        ];
+        let window = |children| node(Role::Window, "", 0.0, children);
+        assert!(arrow_down(&window(others.clone()), place).is_none());
+        let arrow = at("", 1391.0, 689.0, 46.0, 46.0);
+        let whole = window(
+            [
+                others,
+                vec![node(Role::Other, "", 0.0, vec![arrow.clone()])],
+            ]
+            .concat(),
+        );
+        assert_eq!(arrow_down(&whole, place).unwrap().frame, arrow.frame);
     }
 }
