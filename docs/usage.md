@@ -127,7 +127,7 @@ iPad 上的 App 不能讀取別的 App，所以 aletsch 會用 Xcode 在 iPad �
 | `aletsch --no-panel` | 不蓋住 LINE，也不顯示進度 |
 | `aletsch gui` | 打開視窗 |
 
-按 Ctrl-C 可以中途停止，已經讀到的內容會存下來。`aletsch --help` 會列出所有選項。
+按 Ctrl-C 可以中途停止，已經讀到的內容會存下來。最舊的那一天如果只讀到一半，還不知道日期，就不會寫進備份檔；想保留完整的日子，請用 `--since` 指定日期。`aletsch --help` 會列出所有選項。
 
 ## 備份時的遮罩
 

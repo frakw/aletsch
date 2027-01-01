@@ -127,7 +127,7 @@ When run this way, aletsch saves the backup to the current folder, not to the `a
 | `aletsch --no-panel` | Do not cover LINE, and show no progress over it |
 | `aletsch gui` | Open the window |
 
-Press Ctrl-C to stop early. Everything read so far is saved. `aletsch --help` lists all options.
+Press Ctrl-C to stop early. Everything read so far is saved, except the oldest day if it was only partly read, because its date is not known yet. To get whole days, use `--since` with a date. `aletsch --help` lists all options.
 
 ## The cover during a backup
 
