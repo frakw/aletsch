@@ -630,7 +630,14 @@ impl Backup {
                     "{} {} {}",
                     self.words("有", "Messages may be missing in"),
                     open.written.gaps,
-                    self.words("處可能少了訊息", "places"),
+                    self.words(
+                        "處可能少了訊息",
+                        if open.written.gaps == 1 {
+                            "place"
+                        } else {
+                            "places"
+                        }
+                    ),
                 )))
             })
             .child(self.deeds(look, 0, entry, false, cx))

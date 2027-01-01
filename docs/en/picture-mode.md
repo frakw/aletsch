@@ -2,7 +2,7 @@
 
 [← Home](../../README.en.md) · [中文](../picture-mode.md)
 
-aletsch normally reads the text LINE provides to screen readers, which is the most accurate source. Picture mode does not use that text at all. It relies only on screenshots and text recognition.
+aletsch normally reads the text LINE provides to screen readers, which is more accurate than recognizing text in screenshots. Picture mode does not use that text at all. It relies only on screenshots and text recognition.
 
 **Use the default mode for normal backups.** Picture mode makes reading mistakes and can miss messages.
 
@@ -15,13 +15,15 @@ aletsch --source picture --ocr http://HOST:PORT              # LINE on a compute
 aletsch --android --source picture --ocr http://HOST:PORT    # Android phone with a computer
 ```
 
+Replace `HOST` and `PORT` with the address of your service. On a Mac, put `./` before the command; see [Using the terminal](usage.md#using-the-terminal).
+
 Screenshots are sent to the service you choose. Please read the [privacy notes](privacy.md) first.
 
 ## Accuracy
 
-A message counts as "readable" when at least 85% of its text matches the default mode, not counting spaces, punctuation and emoji. A program does this comparison, not a person.
+A program compares each message with the text from the default mode, not counting spaces, punctuation and emoji. A message meets the mark when at least 85% is the same. 99% in the table means that about 99 of 100 messages meet the mark, not that 1 character in 100 is wrong.
 
-| Platform | Tested on | Readable | Missed messages |
+| Platform | Tested on | Messages that meet the mark | Missed messages |
 |---|---|---|---|
 | Windows | 4 chats, 57 to 268 messages | 98% to 99% | At most 1 per chat |
 | Mac | 4 chats, 70 to 184 messages | 96% to 99% | 0.5% to 1.4% |

@@ -392,6 +392,11 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
                 // It does not meet what was saved before: neither may take the other's place.
                 name += Words.of("（", " (") + transcript.lines.get(0).date + Words.of(" 到 ", " to ")
                         + transcript.lines.get(read - 1).date + Words.of("）", ")");
+                String free = name;
+                for (int n = 2; new File(folder, free + ".json").exists() || new File(folder, free + ".txt").exists(); n++) {
+                    free = name + " (" + n + ")";
+                }
+                name = free;
                 beside = Words.of("和先前的備份接不起來，已另存成一個新檔案。", "It could not be joined to the earlier backup, so it was saved as a separate file.");
             } else if (kept != transcript) {
                 beside = Words.of("這次讀到 ", "Read this time: ") + read + Words.of(" 行，已接上先前的備份。", " lines, joined to the earlier backup.");

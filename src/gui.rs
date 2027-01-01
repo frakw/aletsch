@@ -676,7 +676,7 @@ impl Render for Backup {
             let on = self.settings.ipad_setup;
             let switch = look.switch(
                 "setup",
-                self.words("第一次設定，或簽章過期", "First time, or the signature ran out"),
+                self.words("第一次設定，或簽章過期", "First-time setup, or the signature expired"),
                 self.words(
                     "iPad 備份是實驗性功能，需要 Xcode。會用你的 Apple 帳號建立憑證、註冊這台 iPad，並安裝測試程式。免費帳號的簽章 7 天後要重做。",
                     "iPad backup is experimental and needs Xcode. This creates a certificate with your Apple account, registers the iPad there and installs a test program. With a free account this has to be done again after 7 days.",

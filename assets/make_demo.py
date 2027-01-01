@@ -92,6 +92,7 @@ def main():
     steps = len(offsets)
     whole = steps * PERIOD + HOLD
     css, body, over = [], [], []
+    still = 2 * PERIOD + 2.2
     count = [0]
 
     def at(seconds):
@@ -313,12 +314,14 @@ def main():
         f'<path d="M{fx + 36} {fy + 60} l4.5 5 l8 -9.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></g></g>'
     )
 
+    # For those who asked for less motion: one picture, in which two looks are being joined.
+    css.append(f"@media(prefers-reduced-motion:reduce){{*{{animation-play-state:paused!important;animation-delay:-{still:.2f}s!important}}}}")
     css.append("@keyframes round{0%{opacity:0}1.5%,97.5%{opacity:1}100%{opacity:0}}")
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" '
         'font-family="-apple-system,BlinkMacSystemFont,\'Segoe UI\',\'PingFang TC\',\'Microsoft JhengHei\',\'Noto Sans TC\',sans-serif" '
-        'role="img" aria-label="aletsch reads a chat: it moves the chat back, takes the rows the app tells of, '
-        'finds again what it has read before, and writes the new lines down">'
+        'role="img" aria-label="aletsch scrolls through a LINE chat, reads the messages, matches overlapping '
+        'sections and saves the conversation as text files">'
         f'<defs><style>{"".join(css)}</style></defs>'
         '<rect width="1000" height="560" rx="16" fill="#f7f2ee"/>'
         f'<g style="animation:round {whole:.2f}s linear infinite">{"".join(win)}{"".join(sheet)}{"".join(body)}{sheet_end}{"".join(over)}</g></svg>\n'

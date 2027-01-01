@@ -427,6 +427,14 @@ public final class SelfTest {
             below.lines.remove(below.lines.size() - 1);
         }
         check("parts that do not meet", Transcript.kept(below, newer), null);
+        // Two chats with one title: a whole reading of one does not take the other's place.
+        Transcript other = Transcript.fromJson(joined.json());
+        for (Transcript.Line line : other.lines) {
+            line.text = "other: " + line.text;
+        }
+        check("another chat of this title, whole", Transcript.kept(other, joined), null);
+        check("another chat of this title, as far back", Transcript.kept(newer, other), null);
+        check("the same chat again, whole", Transcript.kept(joined, newer) == joined, "true");
         newer.title = "another";
         check("another chat", Transcript.join(newer, joined), null);
         check("not ours", Transcript.fromJson("{\"format\": \"x\"}") + " " + Transcript.fromJson("[LINE]"), "null null");

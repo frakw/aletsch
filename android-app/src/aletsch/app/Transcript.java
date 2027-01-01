@@ -115,12 +115,16 @@ final class Transcript {
 
     /**
      * What is to be kept of a reading and the one saved before: the two joined, whichever of
-     * them is the newer. The new one alone where it is whole or nothing was saved; null where
-     * the two do not meet, and the new one has to be kept beside the other.
+     * them is the newer. The new one alone where nothing was saved, or where it has what was
+     * saved and goes as far back; null where the two do not meet, or are of two chats with one
+     * title, and the new one has to be kept beside the other.
      */
     static Transcript kept(Transcript now, Transcript saved) {
-        if (saved == null || saved.lines.isEmpty() || now.ended == Ended.BEGINNING && !now.fromHere) {
+        if (saved == null || saved.lines.isEmpty()) {
             return now;
+        }
+        if (now.ended == Ended.BEGINNING && !now.fromHere) {
+            return now.has(saved) ? now : null;
         }
         Transcript joined = now.fromHere ? join(saved, now) : join(now, saved);
         if (joined != null) {
@@ -128,7 +132,23 @@ final class Transcript {
         }
         // One that goes as far back and as far on as the saved one takes its place.
         boolean covers = !now.lines.isEmpty() && !now.fromHere && !now.lines.get(0).date.isAfter(saved.lines.get(0).date);
-        return covers ? now : null;
+        return covers && now.has(saved) ? now : null;
+    }
+
+    /**
+     * Whether most of what another reading has is here too, so that the two are of one chat.
+     * (Not all of it: messages are taken back, and media loses its words when it expires.)
+     */
+    private boolean has(Transcript other) {
+        java.util.Set<List<Object>> here = new java.util.HashSet<List<Object>>();
+        for (Line line : lines) {
+            here.add(java.util.Arrays.<Object>asList(line.date, line.time, line.text));
+        }
+        int found = 0;
+        for (Line line : other.lines) {
+            found += here.contains(java.util.Arrays.<Object>asList(line.date, line.time, line.text)) ? 1 : 0;
+        }
+        return found * 2 >= other.lines.size();
     }
 
     /** What `json` wrote, read back; null where the text is not that. */
@@ -412,7 +432,7 @@ final class Transcript {
         }
         if (gaps > 0) {
             zh += (zh.isEmpty() ? "" : "；") + "有 " + gaps + " 處可能少了訊息";
-            en += (en.isEmpty() ? "" : "; ") + "messages may be missing in " + gaps + " places";
+            en += (en.isEmpty() ? "" : "; ") + "messages may be missing in " + gaps + (gaps == 1 ? " place" : " places");
         }
         return zh.isEmpty() ? null : "不完整：" + zh + "。Incomplete: " + en + ".";
     }

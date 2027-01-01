@@ -12,7 +12,7 @@ This page does not cover [picture mode](picture-mode.md), which relies on screen
 
 ## Compared with LINE's own chat history
 
-We exported chats with LINE's own chat history feature on the phone and compared them, message by message, with backups made by aletsch 0.2.0 and the versions leading up to it (December 2026).
+We exported chats with LINE's own chat history feature on the phone and compared them, message by message, with backups made by aletsch 0.2.0 and the versions leading up to it (December 2026). These results come from a few devices and chats and may differ on yours.
 
 LINE's history counts each photo in a group sent together; aletsch counts the group as one message. A lower count does not always mean something is missing.
 
@@ -28,9 +28,9 @@ More than 90% of the difference in the two communities comes from photos sent to
 
 ## Android app
 
-The test in the table was read in five parts. LINE on that phone had already loaded those messages before. When old messages were loaded for the first time, an earlier version missed or misread a few of them. The causes are fixed. We then tested two chats again. One was compared with the file LINE exports: all 451 messages were correct. The other repeats the same short texts with expired photos in between: the app and the computer read the same 664 lines.
+The test in the table was read in five parts. LINE on that phone had already loaded those messages before. When old messages were loaded for the first time, an earlier version missed or misread a few of them. The causes are fixed. We then tested two chats again. One was compared with the file LINE exports: all 451 messages were correct. The other repeats the same short texts with expired photos in between: the app and the computer read the same 664 lines. Agreement between the two does not prove that nothing is missing, but it shows that the result is stable.
 
-This is the result of one phone and one chat. For important chats, we suggest also keeping a copy made with LINE's own chat history feature.
+All of these tests were done on one phone. For important chats, we suggest also keeping a copy made with LINE's own chat history feature.
 
 ## iPad
 

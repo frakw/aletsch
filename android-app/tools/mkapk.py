@@ -24,7 +24,7 @@ PACKAGE = "aletsch.app"
 # The attributes of Android that are used, with the numbers Android knows them by.
 ATTRIBUTES = {
     "theme": 0x01010000, "label": 0x01010001, "icon": 0x01010002, "name": 0x01010003, "permission": 0x01010006,
-    "exported": 0x01010010, "description": 0x01010020, "resource": 0x01010025,
+    "exported": 0x01010010, "allowBackup": 0x01010280, "description": 0x01010020, "resource": 0x01010025,
     "minSdkVersion": 0x0101020C, "versionCode": 0x0101021B, "versionName": 0x0101021C,
     "targetSdkVersion": 0x01010270, "accessibilityEventTypes": 0x01010380,
     "packageNames": 0x01010381, "accessibilityFeedbackType": 0x01010382,

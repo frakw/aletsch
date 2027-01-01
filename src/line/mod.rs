@@ -3435,8 +3435,9 @@ pub fn note(transcript: &Transcript) -> Option<String> {
     if transcript.gaps > 0 {
         zh.push(format!("有 {} 處可能少了訊息", transcript.gaps));
         en.push(format!(
-            "messages may be missing in {} places",
-            transcript.gaps
+            "messages may be missing in {} place{}",
+            transcript.gaps,
+            if transcript.gaps == 1 { "" } else { "s" }
         ));
     }
     // Read to the end of what a computer has, and joined everywhere: then it is not known.
@@ -5759,7 +5760,10 @@ mod tests {
         // Asked for more than a row, nothing says which way it was.
         let way = strip.way_among_alike(&same(100.0), 2.0 * room, Kept::Gone);
         assert_eq!(way, None);
-        assert_eq!(strip.way_among_alike(&same(100.0), asked, Kept::Untold), None);
+        assert_eq!(
+            strip.way_among_alike(&same(100.0), asked, Kept::Untold),
+            None
+        );
     }
 
     #[test]

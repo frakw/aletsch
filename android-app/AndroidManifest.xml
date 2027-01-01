@@ -9,7 +9,8 @@
     <queries>
         <package android:name="jp.naver.line.android" />
     </queries>
-    <application android:label="Aletsch" android:icon="@drawable/icon"
+    <!-- No copy of the backups to the cloud by Android itself. -->
+    <application android:allowBackup="false" android:label="Aletsch" android:icon="@drawable/icon"
         android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
         <activity android:name="aletsch.app.MainActivity" android:exported="true">
             <intent-filter>

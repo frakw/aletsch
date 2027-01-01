@@ -238,8 +238,8 @@ public final class MainActivity extends Page {
                         good ? look.good : look.terra, ReadService.state);
             } else {
                 tell(card, Words.of("可以開始備份", "Ready to back up"), look.ink,
-                        Words.of("按下後會切換到 LINE。打開要備份的聊天，就會自動開始。",
-                                "This takes you to LINE. Open the chat you want to back up and it starts by itself."));
+                        Words.of("按下後會切換到 LINE。打開要備份的聊天，就會自動開始；如果 LINE 已經開著某個聊天，會直接備份那一個。",
+                                "This takes you to LINE. Open the chat you want to back up and it starts by itself. If a chat is already open in LINE, that one is backed up."));
             }
             put(card, look.button(Words.of("開始備份", "Start backup"), true, start), 16);
         }

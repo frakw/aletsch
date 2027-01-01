@@ -7,17 +7,17 @@ Each backup creates two files, named after the chat:
 - [`example.txt`](example.txt) is for reading. Its format is close to LINE's own chat history file.
 - [`example.json`](example.json) is for programs and holds more detail.
 
-The chat and names in the samples are made up. The samples are deliberately incomplete, to show what that looks like.
+The chat and names in the samples are made up. They show on purpose how a file warns you when a backup stopped early and may lack messages. A backup that was read to the end has no such warnings.
 
 ## TXT
 
-One line per message: time, sender and text, separated by tabs. A date line comes before each day.
+Each message has its time, sender and text, separated by tabs. Line breaks inside a message are kept, and the lines that follow begin with two tabs. A date line comes before each day.
 
-- Your own messages appear under 我 ("me"). Change this with `--me`.
+- Your own messages appear under 我 ("me"). Change this with `--me`. In the Android app, change it in the settings; the default is "Me" when the app is in English.
 - Photos, stickers and the like are written as `[照片]` (photo) or `[貼圖]` (sticker).
 - "Incomplete" below the title means the start of the chat was not reached, or some parts could not be joined.
-- Notices such as "someone joined" have no sender. LINE does not show their time, so the time of the previous message is used.
-- Messages you unsent yourself are left out of the TXT file but are in the JSON file.
+- Notices such as "someone joined" have no sender. LINE does not show their time, so the time of the previous message that day is used, or `00:00` if there is none yet.
+- When you unsend a message, LINE leaves a notice that you did. The JSON file keeps that notice and the TXT file leaves it out. Neither file has the original message.
 
 ## JSON
 
@@ -26,12 +26,13 @@ One line per message: time, sender and text, separated by tabs. A date line come
 | Field | Meaning |
 |---|---|
 | `format` | Format version, currently `aletsch-transcript/2` |
-| `source` | `line-windows`, `line-mac`, `line-android` (with a computer) or `line-android-app` |
+| `source` | `line-windows`, `line-mac`, `line-android` (with a computer), `line-android-app` or `line-ipad` |
 | `title` | Chat name |
 | `reached_start` | Whether the start of the whole chat was definitely reached. Always `false` for LINE on a computer, which cannot tell whether the phone has older messages |
 | `ended` | Why reading stopped; see below |
 | `read_back_to` | The oldest day read, if the start was not reached |
-| `gaps` | Number of places that could not be joined, where messages may be missing |
+| `read_from` | The day reading went back from; only when a chat is backed up in parts. Newer messages are not in this file, and that day may not be whole |
+| `gaps` | Number of places where messages may be missing, one or many at each |
 | `kind` | Chat type; only with `--chat-kind` |
 | `screens` | Folder with the saved screens; only with `--keep-screens` |
 | `lines` | All messages, oldest first |
