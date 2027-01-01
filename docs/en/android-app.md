@@ -31,7 +31,7 @@ If Android shows "Restricted setting", open the app info page for Aletsch, choos
 
 ## Where the backup is
 
-Files are saved in the app's own folder, `Android/data/aletsch.app/files/`. In the app you can open the backup or save a copy elsewhere.
+Files are saved in the app's own folder, `Android/data/aletsch.app/files/`. **Backups** in the app lists every one of them. You can view one as a chat, export it as TXT or JSON, or delete it to free space. Deleting cannot be undone.
 
 The app has no network permission and does not send backups anywhere. The backup files are not encrypted, so keep them safe.
 
@@ -47,7 +47,7 @@ The parts are joined automatically. If they cannot be joined, the new part is sa
 
 ## Trying it out
 
-**Try it out** in the app runs on a made-up chat, without opening LINE.
+**Try it out** in the app runs on a made-up chat, without opening LINE. No backup is kept.
 
 ## Limits
 

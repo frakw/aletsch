@@ -466,8 +466,8 @@ impl Render for Backup {
             self.words("已讀到的內容會存下來。", "What was read will be saved.")
         } else if running && background && !phone {
             self.words(
-                "電腦可以照常使用，但請不要縮小或關閉 LINE，也不要切換聊天。",
-                "You can use the computer, but please do not minimize or close LINE, or open another chat in it.",
+                "電腦可以照常使用，但請不要關閉 LINE，也不要切換聊天。",
+                "You can use the computer, but please do not close LINE or open another chat in it.",
             )
         } else if running && background {
             self.words(

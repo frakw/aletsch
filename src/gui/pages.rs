@@ -517,17 +517,10 @@ impl Backup {
         let parts = [
             (
                 self.words("怎麼用", "How to use it"),
-                if on_mac {
                     self.words(
-                        "在 LINE 打開要備份的聊天，按「開始備份」，等它讀完。LINE 可以被其他視窗蓋住，但不要縮到最小或關閉，也不要切換聊天。按「停止」會保留已經讀到的內容。",
-                        "Open the chat in LINE, press Start backup, and wait until it finishes. Other windows may cover LINE, but do not minimize or close it, or open another chat in it. If you press Stop, everything read so far is kept.",
-                    )
-                } else {
-                    self.words(
-                        "在 LINE 打開要備份的聊天，按「開始備份」，等它讀完。LINE 可以被其他視窗蓋住，但不要關閉它，也不要切換聊天。按「停止」會保留已經讀到的內容。",
-                        "Open the chat in LINE, press Start backup, and wait until it finishes. Other windows may cover LINE, but do not close it or open another chat in it. If you press Stop, everything read so far is kept.",
-                    )
-                },
+                        "在 LINE 打開要備份的聊天，按「開始備份」，等它讀完。LINE 可以被其他視窗蓋住，但不要關閉，也不要切換聊天；縮小的話，它會自己回來。按「停止」會保留已經讀到的內容。",
+                        "Open the chat in LINE, press Start backup, and wait until it finishes. Other windows may cover LINE, but do not close it or open another chat in it. If you minimize it, it comes back by itself. If you press Stop, everything read so far is kept.",
+                    ),
             ),
             (
                 self.words("第一次使用", "The first time"),
@@ -567,8 +560,8 @@ impl Backup {
             (
                 self.words("試讀", "Try it out"),
                 self.words(
-                    "讀目前打開的聊天約 15 秒，看看能不能正常讀取，不會存下任何內容。",
-                    "Reads the open chat for about 15 seconds to see whether it works. Nothing is saved.",
+                    "讀目前打開的聊天約半分鐘，看看能不能正常讀取，不會存下任何內容。",
+                    "Reads the open chat for about half a minute to see whether it works. Nothing is saved.",
                 ),
             ),
             (

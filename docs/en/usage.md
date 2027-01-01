@@ -5,7 +5,7 @@
 ## Windows
 
 1. Download `aletsch-windows-x64.zip` and unzip it.
-2. Open the chat in LINE for Windows. Keep the LINE window open; other windows may cover it.
+2. Open the chat in LINE for Windows. Keep the LINE window open; other windows may cover it. If you minimize it, it comes back by itself.
 3. Double-click `aletsch.exe` and press **Start backup**.
 4. The backup is saved to the `aletsch` folder in Documents.
 
@@ -99,6 +99,13 @@ Please do not use the iPad during the backup. It is slower than other devices; f
 With a free account the signature runs out after 7 days. Turn on **First time, or the signature ran out** once more then.
 
 When you no longer need it, delete the app named Look from the iPad and turn Developer Mode off.
+
+## What else the window offers
+
+- **Try it out** reads the open chat for about half a minute to see whether it can be read. Nothing is saved.
+- **Backups** lists every backup in the backup folder. You can view one as a chat, export it as TXT or JSON, look at the screens that were kept, or delete it to free space. Deleting cannot be undone.
+- **Help** has the steps in short.
+- **The icons at the top right** switch between the light and the dark look, and open this project on GitHub.
 
 ## Using the terminal
 
