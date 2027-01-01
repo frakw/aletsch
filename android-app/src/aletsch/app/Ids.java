@@ -20,6 +20,9 @@ final class Ids {
     static final int CHAT_UI_ROW_IMAGE = 0x7f01000b;
     /** `@drawable/logo` */
     static final int LOGO = 0x7f030000;
+    static final int GITHUB = 0x7f030003;
+    static final int SUN = 0x7f030004;
+    static final int MOON = 0x7f030005;
 
     private Ids() {}
 }

@@ -1,6 +1,5 @@
 package aletsch.app;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.content.DialogInterface;
@@ -21,20 +20,13 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
-import android.widget.Toast;
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 
 /** The app's screen: what to do next, the last backup, and the settings. */
-public final class MainActivity extends Activity {
-    private static final int SAVE_TEXT = 1;
-    private static final int SAVE_JSON = 2;
+public final class MainActivity extends Page {
     private static final int[] MINUTES = {0, 5, 10, 20, 30, 60};
 
     private static String starting() {
@@ -42,7 +34,6 @@ public final class MainActivity extends Activity {
     }
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private Look look;
     /** The parts that change with what goes on, and what they were last drawn from. */
     private LinearLayout next;
     private LinearLayout last;
@@ -51,21 +42,10 @@ public final class MainActivity extends Activity {
     private String drawn;
     private boolean shown;
 
-    /** The bars of the system in the colours of the screen. */
-    static void dress(Activity screen, Look look) {
-        screen.getWindow().setStatusBarColor(look.ground);
-        screen.getWindow().setNavigationBarColor(look.ground);
-        screen.getWindow().setBackgroundDrawable(look.shape(look.ground, 0, 0));
-        // LIGHT_STATUS_BAR | LIGHT_NAVIGATION_BAR: dark signs on a light ground.
-        screen.getWindow().getDecorView().setSystemUiVisibility(look.dark ? 0 : 0x2000 | 0x10);
-    }
-
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        Settings.language(this);
-        look = new Look(this);
-        dress(this, look);
+        dress();
         LinearLayout all = look.column();
         all.setPadding(look.dp(20), look.dp(20), look.dp(20), look.dp(32));
 
@@ -75,6 +55,23 @@ public final class MainActivity extends Activity {
         names.addView(look.text("Aletsch", 24, look.ink, true));
         names.addView(look.text(Words.of("阿萊奇備份器", "Backs up your LINE chats"), 14, look.soft, false));
         header.addView(names, look.part(14));
+        header.addView(look.sign(look.dark ? Ids.SUN : Ids.MOON, look.dark ? Words.of("亮色", "Light look") : Words.of("暗色", "Dark look"), new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                Settings.dark(MainActivity.this, !look.dark);
+                recreate();
+            }
+        }));
+        header.addView(look.sign(Ids.GITHUB, "GitHub", new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                try {
+                    startActivity(new Intent("android.intent.action.VIEW").setData(Uri.parse("https://github.com/frakw/aletsch")));
+                } catch (RuntimeException none) {
+                    say(Words.of("這支手機沒有瀏覽器。", "There is no browser on this phone."));
+                }
+            }
+        }));
         all.addView(header, look.under(0));
 
         next = look.column();
@@ -84,6 +81,12 @@ public final class MainActivity extends Activity {
         all.addView(next, look.under(0));
         all.addView(guide, look.under(0));
         all.addView(last, look.under(0));
+        all.addView(look.button(Words.of("備份列表", "Backups"), false, new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                startActivity(new Intent(MainActivity.this, ShelfActivity.class));
+            }
+        }), look.under(18));
         all.addView(settings, look.under(0));
 
         LinearLayout foot = look.row();
@@ -120,10 +123,6 @@ public final class MainActivity extends Activity {
 
     private void put(LinearLayout into, View view, double room) {
         into.addView(view, look.under(room));
-    }
-
-    private static String number(int count) {
-        return String.format(java.util.Locale.ROOT, "%,d", count);
     }
 
     // ---- what to do next
@@ -163,10 +162,6 @@ public final class MainActivity extends Activity {
         }
         startActivity(open);
         return true;
-    }
-
-    private void say(String words) {
-        Toast.makeText(this, words, 1).show();
     }
 
     /** The system's page about an app. */
@@ -372,55 +367,23 @@ public final class MainActivity extends Activity {
         put(card, look.button(Words.of("開啟", "Open"), false, new View.OnClickListener() {
             @Override
             public void onClick(View view) {
-                startActivity(new Intent(MainActivity.this, BackupActivity.class));
+                startActivity(new Intent(MainActivity.this, BackupActivity.class).putExtra("json", kept.json.getPath()));
             }
         }), 14);
         LinearLayout row = look.row();
         row.addView(look.button(Words.of("另存文字檔", "Save text file"), false, new View.OnClickListener() {
             @Override
             public void onClick(View view) {
-                save(kept.text, "text/plain", SAVE_TEXT);
+                save(kept.text, "text/plain");
             }
         }), look.part(0));
         row.addView(look.button(Words.of("另存 JSON", "Save JSON"), false, new View.OnClickListener() {
             @Override
             public void onClick(View view) {
-                save(kept.json, "application/json", SAVE_JSON);
+                save(kept.json, "application/json");
             }
         }), look.part(10));
         put(card, row, 10);
-    }
-
-    /** Let the user pick where a copy goes, with Android's own picker. */
-    private void save(File file, String type, int which) {
-        Intent pick = new Intent("android.intent.action.CREATE_DOCUMENT");
-        pick.addCategory("android.intent.category.OPENABLE");
-        pick.setType(type);
-        pick.putExtra("android.intent.extra.TITLE", file.getName());
-        startActivityForResult(pick, which);
-    }
-
-    @Override
-    protected void onActivityResult(int which, int result, Intent data) {
-        super.onActivityResult(which, result, data);
-        Settings.Last kept = Settings.last(this);
-        Uri to = data == null ? null : data.getData();
-        if (result != -1 || kept == null || to == null) {
-            return;
-        }
-        try {
-            InputStream in = new FileInputStream(which == SAVE_TEXT ? kept.text : kept.json);
-            OutputStream out = getContentResolver().openOutputStream(to);
-            byte[] part = new byte[1 << 16];
-            for (int read = in.read(part); read > 0; read = in.read(part)) {
-                out.write(part, 0, read);
-            }
-            out.close();
-            in.close();
-            say(Words.of("已另存。", "Saved."));
-        } catch (Exception error) {
-            say(Words.of("另存失敗：", "Could not save: ") + error);
-        }
     }
 
     // ---- settings
@@ -528,11 +491,6 @@ public final class MainActivity extends Activity {
         return minutes == 0 ? Words.of("不限", "None") : minutes + Words.of(" 分鐘", " minutes");
     }
 
-    private AlertDialog.Builder dialog(String title) {
-        // THEME_DEVICE_DEFAULT_DARK and _LIGHT.
-        return new AlertDialog.Builder(this, look.dark ? 4 : 5).setTitle(title);
-    }
-
     private void askSince(final LocalDate now) {
         String[] ways = {Words.of("全部", "All messages"), Words.of("選一天…", "Pick a day…")};
         dialog(Words.of("從哪一天開始", "Start from")).setItems(ways, new DialogInterface.OnClickListener() {
@@ -611,13 +569,13 @@ public final class MainActivity extends Activity {
                         + "怎麼用\n按「開始備份」，在 LINE 打開要備份的聊天，等它讀完。過程中請不要操作 LINE。按「停止」會保留已經讀到的內容。\n\n"
                         + "備份什麼\n只備份文字。照片、貼圖和檔案只會留下 [照片] 這類標記。\n\n"
                         + "很長的聊天\nLINE 載入太多舊訊息會當掉，所以一次最多讀 " + number(ReadService.linesPerStart(this)) + " 行。停下來之後，畫面上會出現接著備份的步驟。\n\n"
-                        + "試讀\n用一個虛構的聊天跑一次，不需要 LINE。\n\n"
+                        + "試讀\n用一個虛構的聊天跑一次，不需要 LINE，也不會留下備份。\n\n"
                         + "這是實驗版，重要的聊天請自己核對一次。",
                 "Aletsch backs up the text of your LINE chats to this phone. It only scrolls the chat. It never types or sends anything, and it has no network permission. The backup files are not encrypted, so keep them safe.\n\n"
                         + "How to use it\nTap Start backup, open the chat in LINE, and wait until it finishes. Please do not use LINE meanwhile. If you tap Stop, everything read so far is kept.\n\n"
                         + "What is backed up\nText only. Photos, stickers and files are noted with marks such as [照片] (photo).\n\n"
                         + "Very long chats\nLINE crashes when too many old messages are loaded, so Aletsch reads at most " + number(ReadService.linesPerStart(this)) + " lines at a time. When it stops there, the steps to continue appear on this screen.\n\n"
-                        + "Try it out\nRuns on a made-up chat, without LINE.\n\n"
+                        + "Try it out\nRuns on a made-up chat, without LINE. No backup is kept.\n\n"
                         + "This version is experimental. Please check the backup of an important chat yourself."))
                 .setPositiveButton(Words.of("關閉", "Close"), null).show();
     }

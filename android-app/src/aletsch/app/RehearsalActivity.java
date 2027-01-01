@@ -172,7 +172,7 @@ public final class RehearsalActivity extends Activity {
         super.onCreate(saved);
         Settings.language(this);
         look = new Look(this);
-        MainActivity.dress(this, look);
+        Page.dress(this, look);
         makeUp();
         LinearLayout screen = look.column();
         screen.setBackgroundColor(look.ground);

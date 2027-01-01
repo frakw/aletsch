@@ -402,9 +402,10 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         }
         File text = new File(folder, name + ".txt");
         File json = new File(folder, name + ".json");
-        write(text, transcript.export(ownName));
-        write(json, transcript.json());
         if (expected == null) {
+            // (Of a rehearsal nothing is kept: it is no backup.)
+            write(text, transcript.export(ownName));
+            write(json, transcript.json());
             Settings.last(this, transcript, text, json);
         }
         handOn();

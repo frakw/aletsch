@@ -10,6 +10,7 @@ public class TextView extends android.view.View {
     public void setLineSpacing(float add, float mult) { throw new RuntimeException("outline"); }
     public void setTextIsSelectable(boolean selectable) { throw new RuntimeException("outline"); }
     public void setSingleLine(boolean singleLine) { throw new RuntimeException("outline"); }
+    public void setMaxWidth(int maxPixels) { throw new RuntimeException("outline"); }
     public void setMinHeight(int minHeight) { throw new RuntimeException("outline"); }
     public void setMinWidth(int minWidth) { throw new RuntimeException("outline"); }
     public CharSequence getText() { throw new RuntimeException("outline"); }

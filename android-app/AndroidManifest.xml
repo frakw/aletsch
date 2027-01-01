@@ -17,6 +17,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name="aletsch.app.ShelfActivity" android:exported="false" />
         <activity android:name="aletsch.app.BackupActivity" android:exported="false" />
         <activity android:name="aletsch.app.RehearsalActivity" android:exported="false" />
         <service android:name="aletsch.app.ReadService" android:label="Aletsch"

@@ -36,7 +36,7 @@ final class Look {
 
     Look(Context context) {
         this.context = context;
-        dark = (context.getResources().getConfiguration().uiMode & 0x30) == 0x20;
+        dark = Settings.dark(context);
         density = context.getResources().getDisplayMetrics().density;
         ground = dark ? 0xff1b1512 : 0xfff7f2ee;
         card = dark ? 0xff2a211d : 0xfffffdfb;
@@ -105,6 +105,29 @@ final class Look {
         logo.setImportantForAccessibility(2);
         logo.setLayoutParams(new LinearLayout.LayoutParams(dp(size), dp(size)));
         return logo;
+    }
+
+    /** A drawing to be pressed, in the colour of the words. */
+    ImageView sign(int drawing, String words, View.OnClickListener pressed) {
+        ImageView sign = new ImageView(context);
+        sign.setImageResource(drawing);
+        sign.setColorFilter(ink);
+        sign.setContentDescription(words);
+        sign.setPadding(dp(10), dp(10), dp(10), dp(10));
+        sign.setBackground(pressed(ground, 22, 0, terra));
+        sign.setOnClickListener(pressed);
+        sign.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+        return sign;
+    }
+
+    /** A small button for what is done now and then. */
+    Button quiet(String words, View.OnClickListener pressed) {
+        Button button = button(words, false, pressed);
+        button.setTextSize(14);
+        button.setPadding(dp(8), dp(6), dp(8), dp(6));
+        button.setMinHeight(dp(44));
+        button.setMinimumHeight(dp(44));
+        return button;
     }
 
     LinearLayout column() {

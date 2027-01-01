@@ -8,5 +8,6 @@ public class LinearLayout extends android.view.ViewGroup {
     }
     public LinearLayout(android.content.Context context) { super(context); }
     public void setOrientation(int orientation) { throw new RuntimeException("outline"); }
+    public void setBaselineAligned(boolean aligned) { throw new RuntimeException("outline"); }
     public void setGravity(int gravity) { throw new RuntimeException("outline"); }
 }

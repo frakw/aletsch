@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Leads to the light look. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M12 7 C14.76 7 17 9.24 17 12 C17 14.76 14.76 17 12 17 C9.24 17 7 14.76 7 12 C7 9.24 9.24 7 12 7 Z" android:fillColor="#ffffff" />
+    <path android:pathData="M19.60 13.00 L22.80 13.00 L22.80 11.00 L19.60 11.00 Z" android:fillColor="#ffffff" />
+    <path android:pathData="M16.67 18.08 L18.93 20.34 L20.34 18.93 L18.08 16.67 Z" android:fillColor="#ffffff" />
+    <path android:pathData="M11.00 19.60 L11.00 22.80 L13.00 22.80 L13.00 19.60 Z" android:fillColor="#ffffff" />
+    <path android:pathData="M5.92 16.67 L3.66 18.93 L5.07 20.34 L7.33 18.08 Z" android:fillColor="#ffffff" />
+    <path android:pathData="M4.40 11.00 L1.20 11.00 L1.20 13.00 L4.40 13.00 Z" android:fillColor="#ffffff" />
+    <path android:pathData="M7.33 5.92 L5.07 3.66 L3.66 5.07 L5.92 7.33 Z" android:fillColor="#ffffff" />
+    <path android:pathData="M13.00 4.40 L13.00 1.20 L11.00 1.20 L11.00 4.40 Z" android:fillColor="#ffffff" />
+    <path android:pathData="M18.08 7.33 L20.34 5.07 L18.93 3.66 L16.67 5.92 Z" android:fillColor="#ffffff" />
+</vector>

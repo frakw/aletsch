@@ -45,6 +45,7 @@ REFERENCES = {
     "@android:style/Theme.DeviceDefault.Light.NoActionBar": 0x0103012C,
     "@xml/reader": 0x7F020000,
     "@drawable/logo": 0x7F030000, "@drawable/icon_front": 0x7F030001, "@drawable/icon": 0x7F030002,
+    "@drawable/github": 0x7F030003, "@drawable/sun": 0x7F030004, "@drawable/moon": 0x7F030005,
 }
 NUMBERS = {"minSdkVersion", "targetSdkVersion", "versionCode", "notificationTimeout",
            "strokeLineCap", "strokeLineJoin"}
@@ -58,7 +59,7 @@ IDS = [
     "chat_ui_row_timestamp", "chat_ui_row_system_msg_text", "chat_ui_row_image",
 ]
 XML_FILES = ["reader"]
-DRAWABLES = ["logo", "icon_front", "icon"]
+DRAWABLES = ["logo", "icon_front", "icon", "github", "sun", "moon"]
 
 
 def chunk(kind, header, body):

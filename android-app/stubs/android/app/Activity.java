@@ -8,5 +8,6 @@ public class Activity extends android.content.Context {
     public void startActivityForResult(android.content.Intent intent, int requestCode) { throw new RuntimeException("outline"); }
     public android.view.Window getWindow() { throw new RuntimeException("outline"); }
     public void recreate() { throw new RuntimeException("outline"); }
+    public android.content.Intent getIntent() { throw new RuntimeException("outline"); }
     public void finish() { throw new RuntimeException("outline"); }
 }

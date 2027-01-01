@@ -46,6 +46,16 @@ final class Settings {
         language(context);
     }
 
+    /** Whether the screens are dark: as the user chose, else as the device is set. */
+    static boolean dark(Context context) {
+        String chosen = kept(context).getString("look", "");
+        return chosen.isEmpty() ? (context.getResources().getConfiguration().uiMode & 0x30) == 0x20 : chosen.equals("dark");
+    }
+
+    static void dark(Context context, boolean dark) {
+        kept(context).edit().putString("look", dark ? "dark" : "light").apply();
+    }
+
     static LocalDate day(String text) {
         try {
             return LocalDate.parse(text);
