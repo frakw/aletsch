@@ -20,7 +20,8 @@ extension Look {
         let there = line.wait(for: .runningForeground, timeout: 15)
         guard let wire = Wire(port: port) else { return XCTFail("nothing can be listened to") }
         guard wire.line() == key else { return XCTFail("somebody else called") }
-        wire.answer(["hello": 1, "front": there, "screen": Shape.four(XCUIApplication(bundleIdentifier: "com.apple.springboard").frame)])
+        let quick = Rest.skipped()
+        wire.answer(["hello": 1, "quick": quick, "front": there, "screen": Shape.four(XCUIApplication(bundleIdentifier: "com.apple.springboard").frame)])
         while let asked = wire.line() {
             let words = asked.split(separator: " ")
             switch words.first {
@@ -114,6 +115,23 @@ extension Shape {
 
     private static func part(_ depth: Int) -> (XCUIElementSnapshot) -> [String: Any] {
         { ["kind": name($0.elementType), "depth": depth, "label": $0.label, "value": $0.value.map { "\($0)" } ?? "", "id": $0.identifier, "at": four($0.frame)] }
+    }
+}
+
+/// Before and after each touch XCTest waits until every app in front has nothing left to do: two
+/// seconds of a chat that stands still long before. XCTest has a switch for that, one of its own
+/// that it tells nobody of. Where it is gone one day, reading is only slower.
+enum Rest {
+    static func skipped() -> Bool {
+        guard let kind = NSClassFromString("XCUIApplicationProcess") else { return false }
+        let yes: @convention(block) (AnyObject) -> Bool = { _ in true }
+        return ["shouldSkipPreEventQuiescence", "shouldSkipPostEventQuiescence"].allSatisfy { name in
+            guard let asked = class_getInstanceMethod(kind, NSSelectorFromString(name)),
+                  let type = method_getTypeEncoding(asked), ["B", "c"].contains(String(cString: type).first.map(String.init) ?? "")
+            else { return false }
+            method_setImplementation(asked, imp_implementationWithBlock(yes))
+            return true
+        }
     }
 }
 

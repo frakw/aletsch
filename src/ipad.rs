@@ -410,6 +410,9 @@ impl PadLine {
         way.set_read_timeout(Some(Duration::from_secs(90)))?;
         self.way = Some(BufReader::new(way));
         let hello = self.ask(&key)?;
+        if std::env::var_os("ALETSCH_TRACE").is_some() && hello["quick"] != true {
+            eprintln!("ipad: XCTest waits around each touch, for its switch is gone");
+        }
         if hello["front"] != true {
             bail!("LINE did not come to the front on the iPad. Is it installed and signed in?");
         }
