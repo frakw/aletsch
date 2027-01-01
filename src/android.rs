@@ -438,7 +438,7 @@ impl AndroidLine {
     /// The layout of the screen as Android describes it.
     pub fn dump(&self) -> Result<String> {
         // Once nothing has moved for a moment, or after a second and a half at most.
-        if let Some(xml) = self.helped("dump 120 1500") {
+        if let Some(xml) = self.helped("dump 60 1500") {
             let xml = String::from_utf8_lossy(&xml).to_string();
             // Android counts a list as scrolled further the further down it shows: the rows
             // then moved up the screen.
@@ -521,6 +521,31 @@ pub fn covers_of(root: &Node, list: &Node) -> Vec<Frame> {
         .map(|n| n.frame)
         .filter(|f| f.width > 0.0 && f.height > 0.0 && overlap(f, &l))
         .collect()
+}
+
+/// Where a finger is put down and where it is lifted to move a list by this far. LINE lays an
+/// announcement, and in some chats an advertisement, over the top of the list: a finger put
+/// down on those moves nothing, so it is put down under them.
+fn finger(list: Frame, covers: &[Frame], distance: f64) -> (f64, f64) {
+    let room = list.height * 0.8;
+    let distance = distance.clamp(-room, room);
+    let from = list.y + list.height / 2.0 - distance / 2.0;
+    let middle = list.x + list.width / 2.0;
+    let highest = covers
+        .iter()
+        .filter(|c| c.x <= middle && middle <= c.x + c.width)
+        .map(|c| c.bottom() + list.height * 0.01)
+        // (What reaches further down than this is no banner.)
+        .filter(|bottom| *bottom < list.y + list.height * 0.45)
+        .fold(list.y + list.height * 0.27, f64::max);
+    if distance > 0.0 && from < highest {
+        (
+            highest,
+            (highest + distance).min(list.y + list.height * 0.97),
+        )
+    } else {
+        (from, from + distance)
+    }
 }
 
 /// Whether two places share any of the screen.
@@ -821,6 +846,16 @@ impl Screen for AndroidLine {
         self.scrolled.get()
     }
 
+    fn step_part(&self) -> f64 {
+        // As the app on the device does. Without the helper nothing tells how far the list went,
+        // and more rows in common are needed.
+        if matches!(*self.helper.borrow(), Some(Ok(_))) {
+            0.65
+        } else {
+            0.5
+        }
+    }
+
     fn shown(&mut self, list: Frame) -> Result<Option<crate::keep::Shown>> {
         let png = self.screenshot()?;
         // Something else may have come in front since the rows were read.
@@ -888,15 +923,13 @@ impl Screen for AndroidLine {
 
     fn scroll(&mut self, list: Frame, distance: f64) -> Result<bool> {
         let x = list.x + list.width / 2.0;
-        let room = list.height * 0.8;
-        let distance = distance.clamp(-room, room);
-        let from = list.y + list.height / 2.0 - distance / 2.0;
-        let to = from + distance;
+        let (from, to) = finger(list, &self.covers, distance);
+        let distance = to - from;
         self.latest = None;
         // A finger that rests before it lifts: lifted in motion, it would fling the list on by
         // an unknown amount.
         if self
-            .helped(&format!("drag {x:.0} {from:.0} {x:.0} {to:.0} 220 160"))
+            .helped(&format!("drag {x:.0} {from:.0} {x:.0} {to:.0} 120 80"))
             .is_some()
         {
             self.dragged.set(true);
@@ -937,6 +970,28 @@ impl Screen for AndroidLine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_finger_is_put_down_under_the_banners() {
+        let list = Frame {
+            x: 0.0,
+            y: 271.0,
+            width: 1008.0,
+            height: 1798.0,
+        };
+        let banner = |y: f64, height: f64| Frame { y, height, ..list };
+        // An advertisement and an announcement under it.
+        let covers = [banner(271.0, 225.0), banner(496.0, 133.0)];
+        let (from, to) = finger(list, &covers, 1169.0);
+        assert!(from > 629.0 && to < list.bottom());
+        assert_eq!((to - from).round(), 1169.0);
+        // Higher banners: under them too, and as far as there is room.
+        let (from, to) = finger(list, &[banner(271.0, 600.0)], 1169.0);
+        assert!(from > 871.0 && to < list.bottom() && to - from > 1000.0);
+        // A short way, and one back, go over the middle.
+        assert_eq!(finger(list, &covers, 400.0), (970.0, 1370.0));
+        assert_eq!(finger(list, &covers, -400.0), (1370.0, 970.0));
+    }
 
     #[test]
     fn the_heap_in_use_is_that_of_the_fullest_process() {

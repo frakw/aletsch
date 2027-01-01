@@ -32,6 +32,7 @@ Your system may block the app the first time. The [user guide](docs/en/usage.md)
 
 - **Included**: message text, senders, dates and times, saved as a TXT and a JSON file.
 - **Not included**: photos, videos, stickers and files. The backup only marks where they were, for example `[照片]` (photo).
+- **Optional: keep the chat screens.** When the original photos have expired, you can at least keep the thumbnails LINE still shows. [How to turn it on](docs/en/usage.md#keeping-the-chat-screens)
 - One chat at a time.
 - The backup is for you to keep and read. **It cannot be restored into LINE.** To move to a new phone, use LINE's built-in backup.
 

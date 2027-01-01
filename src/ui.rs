@@ -168,6 +168,11 @@ pub trait Screen {
         false
     }
 
+    /// How much of the list's height it is moved by at a time at most, on the way through a chat.
+    fn step_part(&self) -> f64 {
+        0.5
+    }
+
     /// How far the list may stand from where it was though it did not go: one that gives way to
     /// a finger at its end comes to rest a few points beside it.
     fn sways(&self) -> f64 {

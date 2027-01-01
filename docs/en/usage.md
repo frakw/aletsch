@@ -159,6 +159,11 @@ LINE keeps every message you scroll past in memory and crashes when there are to
 
 Add `--keep-screens`, or turn on **Also keep the screens** in the window, to save the screens as images. You also get a web page where you can click a message to see the original screen.
 
+Expired photos usually cannot be recovered, and LINE's own text export only says that there was a photo. Keeping the screens saves at least the thumbnails.
+
+- You get what was on the screen, not the original files: a thumbnail of a photo, the cover of a video, the name of a file.
+- Only what LINE still shows can be saved. Back up important chats while the thumbnails are still there.
+- On a Mac, choose **Foreground**. Screens cannot be kept from an iPad or by the Android app.
 - The images are not encrypted and show the chat in full. Keep them safe.
 - On a phone, expect about 6 to 7 MB per hundred messages, and more if there are many photos.
 - The backup takes longer.

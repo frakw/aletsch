@@ -11,6 +11,7 @@ use crate::android::AndroidLine;
 use crate::ui::{Frame, Node, Role, Screen};
 use anyhow::Result;
 use chrono::NaiveDate;
+use std::time::Instant;
 
 /// One line of text found in a picture.
 #[derive(Debug, Clone, PartialEq)]
@@ -292,6 +293,8 @@ pub struct HybridPhone {
     covered: usize,
     /// The picture the latest look at the rows was laid against, if it took one.
     picture: Option<Vec<u8>>,
+    /// No message is looked at before then: the list stands still meanwhile, most of a second.
+    not_before: Option<Instant>,
 }
 
 impl HybridPhone {
@@ -302,6 +305,7 @@ impl HybridPhone {
             seen: std::collections::HashMap::new(),
             covered: 0,
             picture: None,
+            not_before: None,
         }
     }
 
@@ -309,7 +313,13 @@ impl HybridPhone {
     /// screen. What the app told stays; the picture only says how much of it could be seen.
     /// `covers` is what lies over the elements on the screen: under it the picture shows the
     /// cover, not the element, so such an element is not judged.
+    ///
+    /// A quarter of the time goes into this at most: messages that come by meanwhile are not
+    /// looked at.
     fn see(&mut self, roots: &mut [Node], covers: &[Frame], list: Frame) -> Result<()> {
+        if self.not_before.is_some_and(|then| Instant::now() < then) {
+            return Ok(());
+        }
         let hidden = |frame: &Frame| covers.iter().any(|c| crate::android::overlap(c, frame));
         let mut texts = Vec::new();
         for root in roots.iter_mut() {
@@ -329,7 +339,7 @@ impl HybridPhone {
         if texts.is_empty() {
             return Ok(());
         }
-        let began = std::time::Instant::now();
+        let began = Instant::now();
         let png = self.phone.screenshot()?;
         let pictured = began.elapsed();
         let frames: Vec<Frame> = texts.iter().map(|node| node.frame).collect();
@@ -389,6 +399,7 @@ impl HybridPhone {
             self.seen.insert(node.value.clone(), (of, found));
         }
         self.picture = Some(png);
+        self.not_before = Some(Instant::now() + began.elapsed() * 3);
         Ok(())
     }
 }
@@ -443,6 +454,10 @@ impl Screen for HybridPhone {
 
     fn scrolled(&self) -> Option<f64> {
         self.phone.scrolled()
+    }
+
+    fn step_part(&self) -> f64 {
+        self.phone.step_part()
     }
 
     fn shown(&mut self, list: Frame) -> Result<Option<crate::keep::Shown>> {

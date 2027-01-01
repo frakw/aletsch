@@ -6,7 +6,7 @@
 
 LINE provides the text, sender and time of each message on screen to screen readers. The default mode reads this same information rather than recognizing text in images, so recognition cannot introduce typos. LINE does sometimes shorten or leave out content; see [Known limits](#known-limits).
 
-When it runs on a computer, aletsch also runs text recognition on screenshots to point out messages worth a second look. This never changes the text in the backup. The Android app does not have this check.
+When it runs on a computer, aletsch also runs text recognition on screenshots to point out messages worth a second look. This never changes the text in the backup. With an Android phone on a computer, only some messages are checked. Background backups on a Mac, the iPad and the Android app do not have this check.
 
 This page does not cover [picture mode](picture-mode.md), which relies on screenshots alone.
 
@@ -51,7 +51,7 @@ LINE on a computer does not always have every message. In the Windows friend cha
 | Mac (background) | About 1,200 |
 | Windows | 400 to 630 |
 | Android app (phone) | 400 to 700 |
-| Android with a computer, no screenshot check (emulator) | 134 |
+| Android with a computer (phone) | 330 to 470 |
 | iPad with a Mac | About 120 |
 
 On Windows, LINE itself loads old messages more slowly as the chat gets longer, and reading slows down with it. On a Mac, a community chat of more than 14,000 lines took 12 minutes, with no slowdown.

@@ -771,15 +771,15 @@ impl Render for Backup {
             self.words("同時保留聊天畫面", "Also keep the screens"),
             if drawn {
                 self.words(
-                    "方便日後對照。圖片沒有加密，每一百則約占 6 到 7 MB，照片多時會更大。",
-                    "To look back at later. The images are not encrypted. Expect 6 to 7 MB per hundred messages, more with many photos.",
+                    "留下照片縮圖和貼圖的樣子，不含原檔。圖片沒有加密，每一百則約占 6 到 7 MB，照片多時會更大。",
+                    "Shows photo thumbnails and stickers as they looked, not the original files. The images are not encrypted. Expect 6 to 7 MB per hundred messages, more with many photos.",
                 )
             } else if pad {
                 self.words("iPad 還不能保留畫面。", "Not possible on an iPad yet.")
             } else {
                 self.words(
-                    "背景備份不能保留畫面，需要時請改用「前景」。",
-                    "Not possible in the background. Choose Foreground for this.",
+                    "可以留下照片縮圖和貼圖的樣子。背景備份不能保留畫面，需要時請改用「前景」。",
+                    "Shows photo thumbnails and stickers as they looked. Not possible in the background. Choose Foreground for this.",
                 )
             },
             self.settings.keep_screens && drawn,

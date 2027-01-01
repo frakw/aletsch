@@ -2793,7 +2793,7 @@ impl<'a> Reader<'a> {
         }
 
         // Then back in time, a part of a screen at a time, until the app has nothing older.
-        let full_step = (list.height * 0.5).round();
+        let full_step = (list.height * self.screen.step_part()).round();
         let mut step = full_step;
         let mut strip = Strip {
             touch: self.screen.rows_touch(),
