@@ -26,6 +26,10 @@
 - The window has a list of your backups: view them, export TXT or JSON, look at the kept screens, or delete them to free space.
 - The window shows a backup as chat bubbles, and has Try it out, Help, a light or dark look, and a link to GitHub.
 - Fixed: on a Mac, LINE sometimes stopped following the wheel, and the backup ended too early or was saved empty. The list is now moved another way and tried again. If messages were read but not their day, you are told so and no empty file is saved.
+- Fixed: on a Mac, a few messages were saved twice while older ones were being loaded.
+- Fixed: many identical notices in a row could be taken for the newest end of the chat, and everything newer was missing.
+- Mac: where many identical notices stand in a row and their number is not certain, the backup says that something may be missing.
+- LINE's line "Unread messages below" is no longer saved.
 - Fixed: a trial that did not come to a day said that no message was read.
 - Mac: after it has run for long, LINE may stop telling what is in its chat. You are now told to open LINE again, not only that no chat is open.
 - **Try it out** in the window now stands beside **Start backup**.

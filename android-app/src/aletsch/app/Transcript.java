@@ -11,6 +11,15 @@ final class Transcript {
     static final String SOURCE = "line-android-app";
 
     /** One line of a chat. */
+    /**
+     * What LINE writes over the first message that was not read yet, in each of its languages. It is
+     * no part of the chat: it is gone once the chat was seen.
+     */
+    private static final java.util.Set<String> UNREAD_BELOW = new java.util.HashSet<>(java.util.Arrays.asList(
+            "以下為尚未閱讀的訊息", "未读消息", "ここから未読メッセージ", "Unread messages below",
+            "ข้อความที่ยังไม่อ่าน", "읽지않은 메시지", "Pesan yang belum dibaca", "Mensajes sin leer",
+            "Okunmayan Mesaj", "Непрочитанные сообщение внизу"));
+
     static final class Line {
         LocalDate date;
         /** `HH:MM`, as LINE shows it; null for a line LINE shows no time with: a notice. */
@@ -300,7 +309,7 @@ final class Transcript {
                 line.text = item.text;
                 lines.add(line);
             } else if (item.kind == Item.NOTICE) {
-                if (day == null || item.text.isEmpty()) {
+                if (day == null || item.text.isEmpty() || UNREAD_BELOW.contains(item.text.trim())) {
                     continue;
                 }
                 Line line = new Line();

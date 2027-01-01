@@ -574,8 +574,10 @@ public final class SelfTest {
         Transcript told = new Transcript();
         told.title = "Book club";
         told.lines.addAll(Transcript.toLines(new ArrayList<Item>(Arrays.asList(Item.date(LocalDate.of(2026, 1, 2)),
-                Item.message(Item.UNKNOWN, "", "hi", LocalTime.of(9, 0)), Item.notice("a notice"))), LocalDate.of(2026, 1, 5), "Book club"));
+                Item.message(Item.UNKNOWN, "", "hi", LocalTime.of(9, 0)), Item.notice("以下為尚未閱讀的訊息"),
+                Item.notice("Unread messages below"), Item.notice("a notice"))), LocalDate.of(2026, 1, 5), "Book club"));
         check("nobody known in the text", told.export("me").contains("09:00\t[LINE 沒有說是誰]\thi\n09:00\ta notice\n"), true);
+        check("the line over the unread messages is left out", told.lines.size(), 2);
         check("nobody known in the JSON", told.json().split("\"sender\": null", -1).length, 2);
     }
 

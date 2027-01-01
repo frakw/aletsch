@@ -318,6 +318,18 @@ impl Placed {
                 && room.is_some_and(|room| same_room(room, (self.at, self.at + self.height))))
     }
 
+    /// Whether this is the message `other`, higher or lower now: it says the same, and the two
+    /// take the same room for the most part. The first message LINE has loaded shows the name
+    /// of who sent it, and no longer does once the one before is there, by the same person:
+    /// then its lower end stays where it was and its upper one does not.
+    fn lies_over(&self, other: &Placed) -> bool {
+        let shared = (self.at + self.height).min(other.at + other.height) - self.at.max(other.at);
+        self.stretch == other.stretch
+            && other.whole()
+            && self.entry == other.entry
+            && shared > self.height.min(other.height) / 2.0
+    }
+
     /// Whether this can only be a day where `other` is none. In a picture the day that floats
     /// under the top of a list on its way looks like a divider, and lies over a row that is
     /// not seen for it: that row, once it is, is not to be taken for the day.
@@ -456,6 +468,8 @@ fn laid_over(known: Vec<Seen>, now: Vec<Seen>) -> (Vec<Seen>, bool, (usize, usiz
 /// place.
 #[derive(Default)]
 struct Strip {
+    /// Among rows that all read the same: whether it was told already that there may be more.
+    unsure_how_many: bool,
     rows: Vec<Placed>,
     /// Added to a row's place on screen to get its place in the chat.
     offset: f64,
@@ -1215,6 +1229,23 @@ impl Strip {
         if self.read && !self.exact && found.is_some() && other {
             self.gaps += 1;
         }
+        // Rows that all read the same tell how far the list went only but for whole rows. Where
+        // it went otherwise than asked (LINE puts older messages in and goes to another place by
+        // itself), nobody knows how many of them lie between the two looks.
+        // Told once for all the rows that read so.
+        let alike = all_alike(&now).is_some();
+        if !self.read
+            && !self.sure
+            && self.begun
+            && !self.unsure_how_many
+            && alike
+            && all_alike(&self.last).is_some()
+            && moved.is_some_and(|moved| (moved - expected).abs() > SAME_PLACE)
+        {
+            self.gaps += 1;
+            self.unsure_how_many = true;
+        }
+        self.unsure_how_many &= alike;
         self.begun = true;
         // Where the way the list went was only taken from the finger, the place may be off by
         // a little, and rows known already would be taken for new ones. They are looked for
@@ -1338,6 +1369,12 @@ impl Strip {
                     self.rows.iter().position(|known| {
                         !self.read && known.is_at(at, room) && known.entry == row.entry
                     })
+                })
+                .or_else(|| {
+                    let all = !self.read && !self.sure && row.whole();
+                    self.rows
+                        .iter()
+                        .position(|known| all && placed.lies_over(known))
                 })
                 .or_else(|| {
                     self.rows.iter().position(|known| {
@@ -1808,6 +1845,17 @@ fn stands(before: &[Seen], now: &[Seen], sways: f64) -> bool {
     alike(before, now) || sways > 0.0 && (less(before, now) || less(now, before))
 }
 
+/// How far apart the rows of a look stand, if all that are in view as a whole read the same:
+/// then nothing in it says where in the chat it is. LINE writes one and the same notice more
+/// than a hundred times in a row where somebody took back or was given many messages.
+fn all_alike(rows: &[Seen]) -> Option<f64> {
+    let whole: Vec<&Seen> = rows.iter().filter(|row| row.whole()).collect();
+    let (first, second) = (whole.first()?, whole.get(1)?);
+    let room = second.top - first.top;
+    (whole.len() >= 4 && room >= 1.0 && whole.iter().all(|row| row.entry == first.entry))
+        .then_some(room)
+}
+
 /// Whether reading goes on though the time allowed for it is over: where no day was seen
 /// yet, for as long again at most.
 fn reads_on(dated: bool, read_for: Duration, limit: Option<Duration>) -> bool {
@@ -1835,6 +1883,21 @@ fn undated(entries: &[Entry]) -> usize {
         })
         .count()
 }
+
+/// What LINE writes over the first message that was not read yet, in each of its languages. It
+/// is no part of the chat: it is gone once the chat was seen.
+const UNREAD_BELOW: [&str; 10] = [
+    "以下為尚未閱讀的訊息",
+    "未读消息",
+    "ここから未読メッセージ",
+    "Unread messages below",
+    "ข้อความที่ยังไม่อ่าน",
+    "읽지않은 메시지",
+    "Pesan yang belum dibaca",
+    "Mensajes sin leer",
+    "Okunmayan Mesaj",
+    "Непрочитанные сообщение внизу",
+];
 
 /// Where the divider of a day was probably not made out: the times of a day run back there and
 /// do not come back within the next messages. (Where they do, a message or two arrived late:
@@ -2015,7 +2078,7 @@ fn to_lines_from(
             }
             Item::Notice(text) => {
                 let Some(date) = day else { continue };
-                if text.is_empty() {
+                if text.is_empty() || UNREAD_BELOW.contains(&text.trim()) {
                     continue;
                 }
                 lines.push(Line {
@@ -2434,6 +2497,16 @@ impl<'a> Reader<'a> {
                 0
             };
             arrived = same >= enough;
+            // Where every row reads the same, a list that went on looks as one that stands.
+            if arrived
+                && !self.screen.reads_pictures()
+                && !self.control.stopping()
+                && let Some(room) = all_alike(&now)
+                && self.goes_on(list, view, both, &now, room)?
+            {
+                arrived = false;
+                same = 0;
+            }
             if arrived || self.control.stopping() {
                 break;
             }
@@ -2934,7 +3007,15 @@ impl<'a> Reader<'a> {
                 }
             }
             asked = step;
-            if let Err(error) = self.screen.scroll(list, step) {
+            // Rows that all read the same look as before when the list went by whole rows: it
+            // is moved by half a row less, and then only one that stands looks so.
+            if !strip.sure
+                && !strip.read
+                && let Some(room) = all_alike(&strip.last)
+            {
+                asked = ((step / room).floor() - 0.5).max(0.5) * room;
+            }
+            if let Err(error) = self.screen.scroll(list, asked) {
                 self.trouble = Some(error);
                 ended = Ended::Failed;
                 break;
@@ -2986,7 +3067,8 @@ impl<'a> Reader<'a> {
         // A divider that was not made out in the pictures puts what stands under it under the
         // day before. Where the times tell that, it is said: in the place itself, and as one
         // where the chat is not whole.
-        if self.screen.reads_pictures() {
+        // (An app that tells its rows tells its days too, but for those that told nothing.)
+        if self.screen.reads_pictures() || silent > 0 {
             for at in missed_days(&entries).into_iter().rev() {
                 gaps += 1;
                 if trace {
@@ -3055,6 +3137,30 @@ impl<'a> Reader<'a> {
         let offset = strip.offset;
         self.keep_look(list, &rows, &mut shots, strip.stretch, |at| at + offset);
         strip.shots = shots;
+    }
+
+    /// Whether a list whose rows in view all read the same can still be moved to newer ones.
+    /// It is moved by some rows and a half, so that rows that went stand between the places
+    /// where they stood; at its end it stays. (LINE may have to fetch what comes next first.)
+    fn goes_on(
+        &mut self,
+        list: Frame,
+        view: View,
+        edges: Edges,
+        stood: &[Seen],
+        room: f64,
+    ) -> Result<bool> {
+        let sways = self.screen.sways() - 1.0;
+        let by = ((list.height * 0.15 / room).ceil() + 0.5) * room;
+        for _ in 0..4 {
+            self.screen.scroll(list, -by)?;
+            self.settle();
+            let rows = self.screen.rows_in_view(list)?;
+            if !stands(stood, &seen(&rows, view, edges), sways) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Give a list that was moved the time to come to rest, unless the screen waits for that
@@ -3362,6 +3468,18 @@ mod tests {
         assert!(ends_at_the_limit(&("字".repeat(994) + "...")));
         assert!(!ends_at_the_limit(&"字".repeat(997)));
         assert!(!ends_at_the_limit("well..."));
+    }
+
+    #[test]
+    fn what_line_writes_over_the_unread_messages_is_no_part_of_the_chat() {
+        let day = NaiveDate::from_ymd_opt(2026, 3, 1).unwrap();
+        let mut entries = vec![Entry::Item(Item::Date(day))];
+        for text in UNREAD_BELOW.into_iter().chain(["Bob joined the chat"]) {
+            entries.push(Entry::Item(Item::Notice(text.into())));
+        }
+        let lines = to_lines(entries, None, day, "Book club");
+        let texts: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(texts, ["Bob joined the chat"]);
     }
 
     #[test]
@@ -5294,6 +5412,101 @@ mod tests {
         let trouble = reader.trouble().is_some();
         drop(reader);
         (transcript, trouble, elsewhere.get())
+    }
+
+    #[test]
+    fn a_hundred_notices_that_read_the_same_are_not_taken_for_the_newest_end() {
+        let words = |n: usize| format!("Alice, {n}, 上午 9:{:02}", n % 60);
+        let chat = |newer: usize| -> Vec<String> {
+            std::iter::once("2026年12月30日".to_string())
+                .chain((0..30).map(words))
+                .chain((0..150).map(|_| "Bob took back a message".to_string()))
+                .chain((30..30 + newer).map(words))
+                .collect()
+        };
+        // The list stands among the notices at first. With nothing newer they are its end.
+        for newer in [30, 0] {
+            let mut screen = Fake {
+                at: (newer + 100) as f64 * 60.0,
+                rows: chat(newer),
+                looks: 0,
+                breaks_at: 0,
+                gone_at: 0,
+                lingers: false,
+                scrolls_elsewhere: std::rc::Rc::default(),
+                wordless: (usize::MAX, 0),
+                sways: 0.0,
+            };
+            let control = Arc::new(Control::default());
+            let mut reader = Reader::new(&mut screen, "line-mac", Options::default(), control);
+            let transcript = reader.read_open_chat().unwrap();
+            let of = |time: bool| {
+                let lines = transcript.lines.iter();
+                lines.filter(|line| line.time.is_some() == time).count()
+            };
+            assert_eq!((of(true), of(false), transcript.gaps), (30 + newer, 150, 0));
+        }
+    }
+
+    #[test]
+    fn a_message_that_loses_the_name_over_it_is_not_written_twice() {
+        let bob = || Sender::Named("Bob".to_string());
+        let row = |top, height, text: &str, minute| message(top, height, bob(), text, minute);
+        let mut strip = Strip::default();
+        // The first one loaded, with the name over it, and a long one under it.
+        strip.add(
+            vec![row(139.0, 74.0, "b", 10), row(213.0, 518.0, "c", 14)],
+            0.0,
+        );
+        // (Nothing fits once older ones came, so the list is moved back a little first.)
+        strip.add(vec![row(106.0, 518.0, "c", 14)], -107.0);
+        // Older ones came, one by the same person, and the name stands over that one now.
+        strip.add(
+            vec![
+                row(75.0, 171.0, "a", 2),
+                row(246.0, 52.0, "b", 10),
+                row(298.0, 518.0, "c", 14),
+            ],
+            192.0,
+        );
+        assert_eq!((strip.rows.len(), strip.gaps), (3, 0));
+        // The same words in the same minute once more are another message.
+        strip.add(
+            vec![
+                row(100.0, 52.0, "b", 10),
+                row(152.0, 171.0, "a", 2),
+                row(323.0, 52.0, "b", 10),
+            ],
+            77.0,
+        );
+        assert_eq!(strip.rows.len(), 4);
+    }
+
+    #[test]
+    fn a_jump_among_rows_that_read_the_same_is_told_as_a_gap() {
+        let same = |top: f64| look(top, &["taken back"; 6]);
+        let mut strip = Strip::default();
+        strip.add(same(100.0), 0.0);
+        strip.add(same(110.0), 110.0);
+        assert_eq!(strip.gaps, 0);
+        // Asked to go on by 110, and the rows stand where only 100 or 150 can be. Told once.
+        strip.add(same(110.0), 110.0);
+        strip.add(same(110.0), 110.0);
+        assert_eq!(strip.gaps, 1);
+        // One row that reads otherwise tells the place.
+        let mut strip = Strip::default();
+        strip.add(
+            look(
+                100.0,
+                &["a", "taken back", "taken back", "taken back", "taken back"],
+            ),
+            0.0,
+        );
+        strip.add(
+            look(200.0, &["a", "taken back", "taken back", "taken back"]),
+            110.0,
+        );
+        assert_eq!(strip.gaps, 0);
     }
 
     #[test]
