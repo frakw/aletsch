@@ -36,7 +36,9 @@ This is the result of one phone and one chat. For important chats, we suggest al
 
 We read the same 13 days of one community chat on an iPad and on a Mac. Both gave 1,094 lines. 1,092 matched, all with the same time; 2 messages were read wrongly, and the cause has been fixed.
 
-This is one iPad and one chat. Reading to the very beginning of a chat, and whether your own messages are marked as yours, have not been tested yet.
+We read another chat, with a friend, to its beginning and compared it with the history exported from LINE on the phone. All 113 messages on the iPad were correct, including the user's own. The export has 451 messages; LINE on the iPad does not show the other 338. That is why backups from an iPad are also marked as possibly incomplete.
+
+This is one iPad and two chats. Holding the iPad sideways, and an iPhone, have not been tested.
 
 ## LINE on a computer may be missing messages
 
