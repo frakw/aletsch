@@ -155,6 +155,12 @@ Add `--keep-screens`, or turn on **Also keep the screens** in the window, to sav
 - The backup takes longer.
 - To remove them, delete the folder ending in `screens` and the `.html` file of the same name. The text backup is not affected.
 
+## Backing up the same chat again
+
+Each backup is saved as a new file, and earlier ones are never overwritten. The second gets `(2)` in its name, and so on. Delete old files yourself when you no longer need them.
+
+The Android app joins new messages to the earlier backup instead.
+
 ## Is the backup complete?
 
 Look at the line below the title in the TXT file:

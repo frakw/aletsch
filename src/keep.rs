@@ -247,9 +247,14 @@ impl Keeper {
         }
     }
 
+    /// The name the chat is kept under.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     /// The chat of this title is about to be read.
     pub fn open(&mut self, title: &str) {
-        self.name = crate::job::file_name(title);
+        self.name = crate::job::free_name(&self.out, title);
         let called = folder_name(&self.name);
         // What an earlier reading that broke off has left is not touched.
         let mut part = self.out.join(format!("{called} (unfinished)"));
@@ -341,7 +346,7 @@ impl Keeper {
         let folder = self.out.join(folder_name(&self.name));
         std::fs::create_dir_all(&folder)
             .with_context(|| format!("the folder {} could not be made", folder.display()))?;
-        // The pictures of an earlier reading belonged to the transcript just replaced.
+        // (The name was free when the reading began: pictures in it now belong to nothing.)
         for entry in std::fs::read_dir(&folder)?.flatten() {
             if entry.file_name().to_str().is_some_and(is_ours) {
                 let _ = std::fs::remove_file(entry.path());

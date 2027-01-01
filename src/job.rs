@@ -150,6 +150,25 @@ pub(crate) fn file_name(title: &str) -> String {
     }
 }
 
+/// The name a backup of this chat is written under: one that nothing in the folder has yet. An
+/// earlier backup may hold more than the new one, or be of another chat with the same title, so
+/// it is never written over.
+pub(crate) fn free_name(out: &std::path::Path, title: &str) -> String {
+    let name = file_name(title);
+    let taken = |name: &str| {
+        [".txt", ".json", ".html", " screens"]
+            .iter()
+            .any(|ending| out.join(format!("[LINE] {name}{ending}")).exists())
+    };
+    let mut free = name.clone();
+    let mut nth = 2;
+    while taken(&free) {
+        free = format!("{name} ({nth})");
+        nth += 1;
+    }
+    free
+}
+
 /// Pictures kept in a folder to be read in place of a device (`ALETSCH_REPLAY`), in the order
 /// of their names, the newest end of the chat first. `ALETSCH_REPLAY_KIND` says what they
 /// are of: `desk` or `desk:1.25` (LINE's window on a computer, and how much larger than at
@@ -453,7 +472,11 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
 
     std::fs::create_dir_all(&cli.out)
         .with_context(|| format!("the folder {} could not be made", cli.out.display()))?;
-    let name = file_name(&transcript.title);
+    // (The screens were given their name when the reading began, and the transcript tells it.)
+    let name = match &keeper {
+        Some(keeper) => keeper.name().to_string(),
+        None => free_name(&cli.out, &transcript.title),
+    };
     let text = cli.out.join(format!("[LINE] {name}.txt"));
     let json = cli.out.join(format!("[LINE] {name}.json"));
     std::fs::write(&text, as_export(&transcript, &cli.me))?;
@@ -884,6 +907,21 @@ mod tests {
         fn chat_in_front(&mut self) -> Option<bool> {
             None
         }
+    }
+
+    #[test]
+    fn a_backup_never_takes_the_place_of_an_earlier_one() {
+        let out = std::env::temp_dir().join(format!("aletsch-names-{}", std::process::id()));
+        std::fs::create_dir_all(&out).unwrap();
+        assert_eq!(free_name(&out, "a/b"), "a_b");
+        std::fs::write(out.join("[LINE] a_b.txt"), "").unwrap();
+        assert_eq!(free_name(&out, "a/b"), "a_b (2)");
+        // Also where only one of its files, or its screens, are left.
+        std::fs::write(out.join("[LINE] a_b (2).json"), "").unwrap();
+        std::fs::create_dir_all(out.join("[LINE] a_b (3) screens")).unwrap();
+        assert_eq!(free_name(&out, "a/b"), "a_b (4)");
+        assert_eq!(free_name(&out, "b"), "b");
+        std::fs::remove_dir_all(&out).unwrap();
     }
 
     #[test]

@@ -20,6 +20,7 @@
 - Fixed: on a Mac, a chat standing far back was sometimes not read from its newest message.
 - Fixed: LINE sometimes shows the place of a message without its text. Such messages were left out without notice. They are now waited for, and otherwise marked as a possible gap.
 - Fixed: if the chat was left during a backup, the file could wrongly say that the beginning was reached.
+- Fixed: backing up the same chat again, or another chat with the same name, overwrote the earlier files. A new file is now made, such as `(2)`.
 - `--no-panel` now works on Windows too.
 
 ## 0.2.0
