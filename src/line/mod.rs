@@ -2300,7 +2300,7 @@ impl<'a> Reader<'a> {
         let list = window
             .message_list
             .map(|list| list.frame)
-            .context("LINE shows no chat. Open the chat to back up in LINE, then run this again")?;
+            .context(no_chat(&root))?;
         (self.window)(root.frame, list);
         Ok((window.title.unwrap_or_default(), list))
     }
@@ -3291,6 +3291,28 @@ fn says_own_unsent(notice: &str) -> bool {
         "คุณยกเลิกข้อความ",
     ];
     OWN.iter().any(|own| notice.trim_start().starts_with(own))
+}
+
+/// Why no chat is found in a window. LINE for Mac, after it has run for long, may go on handing
+/// out the parts of its chat as they once were: then each of them says it is not there any more,
+/// whatever chat is opened, until LINE is started again.
+fn no_chat(root: &Node) -> &'static str {
+    let gone = root
+        .walk()
+        .into_iter()
+        .filter(|n| {
+            (n.native_role.is_empty() || n.native_role.starts_with('!'))
+                && n.label.is_empty()
+                && n.frame.width <= 0.0
+                && n.frame.height <= 0.0
+        })
+        .count();
+    if gone >= 3 {
+        "LINE tells nothing of its chat. If a chat is open, quit LINE, open it again, \
+         open the chat and run this again"
+    } else {
+        "LINE shows no chat. Open the chat to back up in LINE, then run this again"
+    }
 }
 
 #[cfg(test)]
@@ -5074,6 +5096,14 @@ mod tests {
             handle: 0,
             children,
         }
+    }
+
+    #[test]
+    fn a_chat_that_line_tells_nothing_of_is_not_taken_for_none_open() {
+        let gone = || node(Role::Other, "", (0.0, 0.0, 0.0, 0.0), Vec::new());
+        let whole = |parts| node(Role::Window, "LINE", (0.0, 0.0, 900.0, 700.0), parts);
+        assert!(no_chat(&whole(vec![gone(), gone(), gone()])).contains("quit LINE"));
+        assert!(no_chat(&whole(vec![gone()])).starts_with("LINE shows no chat."));
     }
 
     #[test]

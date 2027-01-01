@@ -213,6 +213,10 @@ fn hint(error: &str) -> Option<&'static str> {
             "讀 iPad 需要 Xcode。請先從 App Store 安裝。",
         ),
         (
+            "LINE tells nothing of its chat",
+            "讀不到 LINE 的聊天。如果聊天已經開著，請結束 LINE 再重新打開，然後再試一次。",
+        ),
+        (
             "LINE shows no chat",
             "LINE 沒有開著聊天。請先打開要備份的聊天。",
         ),
@@ -607,13 +611,27 @@ impl Render for Backup {
                 ),
             );
         }
-        let now = now.child(div().flex().child(if running {
-            look.button("stop", self.words("停止", "Stop"), true, !stopping)
-                .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
+        let now = now.child(if running {
+            div().flex().child(
+                look.button("stop", self.words("停止", "Stop"), true, !stopping)
+                    .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
+            )
         } else {
-            look.button("start", self.words("開始備份", "Start backup"), true, true)
-                .on_click(cx.listener(|this, _, _, cx| this.start(false, cx)))
-        }));
+            // The trial stands beside it: below the settings it went out of view.
+            div()
+                .flex()
+                .gap_3()
+                .child(
+                    look.button("start", self.words("開始備份", "Start backup"), true, true)
+                        .on_click(cx.listener(|this, _, _, cx| this.start(false, cx))),
+                )
+                .child(
+                    look.button("trial", self.words("試讀", "Try it out"), false, true)
+                        .flex_none()
+                        .w(px(120.0))
+                        .on_click(cx.listener(|this, _, _, cx| this.start(true, cx))),
+                )
+        });
 
         // Where LINE is, and for a phone whether its own screen is used.
         let mut from = look.choices();
@@ -804,22 +822,13 @@ impl Render for Backup {
             .child(div().h(px(1.0)).bg(rgb(look.line)))
             .child(tongues);
 
-        let try_out = look.button("trial", self.words("試讀", "Try it out"), false, !running);
-        let foot = div()
-            .flex()
-            .gap_3()
-            .child(if running {
-                try_out
-            } else {
-                try_out.on_click(cx.listener(|this, _, _, cx| this.start(true, cx)))
-            })
-            .child(
-                look.button("help", self.words("說明", "Help"), false, true)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.page = Page::Help;
-                        cx.notify();
-                    })),
-            );
+        let foot = div().flex().child(
+            look.button("help", self.words("說明", "Help"), false, true)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.page = Page::Help;
+                    cx.notify();
+                })),
+        );
 
         div()
             .id("page")

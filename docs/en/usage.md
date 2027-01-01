@@ -27,6 +27,8 @@ Background backup does not check the text against screenshots and cannot keep th
 
 Either way, keep the screen unlocked during the backup.
 
+If a chat is open but cannot be read, quit LINE and open it again. This can happen after LINE has been running for a long time.
+
 If the app still does not open, run this in [Terminal](#using-the-terminal) and try again. Make sure you got the files from the [official download page](https://github.com/frakw/aletsch/releases/latest).
 
 ```
