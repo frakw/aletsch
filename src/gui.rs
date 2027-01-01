@@ -1,7 +1,7 @@
 //! A small window for those who would rather press a button than type a command: Start, Stop,
 //! how far the run is, and what it came to. It runs the same backup as the command line.
 
-use aletsch::job::{Job, Settings, Status, chinese, progress_line, report};
+use aletsch::job::{Job, Settings, Status, chinese, progress_line, report, trial_report};
 use gpui::{
     App, Bounds, Context, Div, FontWeight, Image, ImageFormat, SharedString, Stateful,
     TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowOptions, div, img, prelude::*,
@@ -11,6 +11,12 @@ use gpui_platform::application;
 use std::sync::Arc;
 use std::time::Duration;
 
+mod pages;
+use pages::{Open, Page};
+
+/// Where the program comes from.
+const HOME_PAGE: &str = "https://github.com/frakw/aletsch";
+
 struct Backup {
     settings: Settings,
     /// The phone that was named when the window was opened, if one was.
@@ -18,6 +24,25 @@ struct Backup {
     /// The iPad that was named then.
     pad: String,
     logo: Arc<Image>,
+    /// The mark of GitHub, for a light and for a dark window.
+    github: [Arc<Image>; 2],
+    /// What leads to the light and to the dark window.
+    lamps: [Arc<Image>; 2],
+    /// Whether the window is dark, where the user chose; else it goes by the system.
+    dark: Option<bool>,
+    page: Page,
+    /// The backups in the folder, once it was looked at.
+    shelf: Option<Vec<aletsch::shelf::Entry>>,
+    open: Option<Open>,
+    /// The backup that is about to be deleted, by its file, until that is confirmed.
+    asking: Option<std::path::PathBuf>,
+    /// What an export or a removal came to.
+    note: Option<String>,
+    /// Whether the run is, or was, only a trial.
+    trial: bool,
+    trial_good: bool,
+    /// The backup the last run made.
+    made: Option<std::path::PathBuf>,
     chinese: bool,
     job: Option<Job>,
     status: Status,
@@ -41,16 +66,19 @@ impl Backup {
             && self.settings.background
     }
 
-    fn start(&mut self, cx: &mut Context<Self>) {
+    fn start(&mut self, trial: bool, cx: &mut Context<Self>) {
         if self.job.is_some() {
             return;
         }
+        self.trial = trial;
         self.result.clear();
         self.failed = None;
+        self.made = None;
         self.status = Status::default();
         let mut settings = self.settings.clone();
         settings.keep_screens &= !self.draws_nothing() && settings.ipad.is_none();
         settings.background &= settings.ipad.is_none();
+        settings.trial = trial;
         let job = Job::start(settings);
         #[cfg(target_os = "macos")]
         if self.settings.android.is_none() && self.settings.covers() {
@@ -95,7 +123,15 @@ impl Backup {
         }
         if job.finished() {
             match job.outcome() {
-                Ok(outcome) => self.result = report(&outcome, self.chinese),
+                Ok(outcome) if self.trial => {
+                    let (good, told) = trial_report(&outcome, self.chinese);
+                    self.trial_good = good;
+                    self.result = told;
+                }
+                Ok(outcome) => {
+                    self.result = report(&outcome, self.chinese);
+                    self.made = Some(outcome.json);
+                }
                 Err(error) => self.failed = Some(format!("{error:#}")),
             }
             self.job = None;
@@ -218,9 +254,17 @@ struct Look {
 }
 
 impl Look {
-    fn of(window: &Window) -> Self {
-        match window.appearance() {
-            WindowAppearance::Dark | WindowAppearance::VibrantDark => Self {
+    fn is_dark(self) -> bool {
+        self.ground < 0x80_0000
+    }
+
+    fn of(window: &Window, chosen: Option<bool>) -> Self {
+        let dark = chosen.unwrap_or(matches!(
+            window.appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        ));
+        match dark {
+            true => Self {
                 ground: 0x1b1512,
                 card: 0x2a211d,
                 well: 0x3a2f29,
@@ -230,7 +274,7 @@ impl Look {
                 terra: 0xdd957a,
                 on_terra: 0x2a1610,
             },
-            _ => Self {
+            false => Self {
                 ground: 0xf7f2ee,
                 card: 0xfffdfb,
                 well: 0xf3e9e2,
@@ -374,7 +418,23 @@ impl Look {
 
 impl Render for Backup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let look = Look::of(window);
+        let look = Look::of(window, self.dark);
+        let other = match self.page {
+            Page::Home => None,
+            Page::Shelf => Some(self.shelf_page(look, cx)),
+            Page::Help => Some(self.help_page(look, cx)),
+            Page::Chat => Some(self.chat_page(look, cx)),
+            Page::Screen(at) => Some(self.screen_page(look, at, cx)),
+        };
+        if let Some(other) = other {
+            return div()
+                .size_full()
+                .bg(rgb(look.ground))
+                .text_color(rgb(look.ink))
+                .text_sm()
+                .child(other)
+                .into_any_element();
+        }
         let running = self.job.is_some();
         let stopping = self.job.as_ref().is_some_and(Job::stopping);
         let phone = self.settings.android.is_some();
@@ -385,10 +445,18 @@ impl Render for Backup {
         let done = !running && !self.result.is_empty();
         let title = if stopping {
             self.words("正在停止", "Stopping")
+        } else if running && self.trial {
+            self.words("試讀中", "Trying it out")
         } else if running {
             self.words("備份進行中", "Backing up")
+        } else if self.failed.is_some() && self.trial {
+            self.words("試讀失敗", "The trial failed")
         } else if self.failed.is_some() {
             self.words("備份沒有完成", "The backup did not finish")
+        } else if done && self.trial && self.trial_good {
+            self.words("試讀成功", "The trial worked")
+        } else if done && self.trial {
+            self.words("試讀沒有讀到訊息", "The trial read nothing")
         } else if done {
             self.words("備份結束", "The backup has ended")
         } else {
@@ -447,6 +515,7 @@ impl Render for Backup {
                 div()
                     .flex()
                     .flex_col()
+                    .flex_1()
                     .child(
                         div()
                             .text_xl()
@@ -454,6 +523,35 @@ impl Render for Backup {
                             .child("Aletsch"),
                     )
                     .child(look.small(self.words("阿萊奇備份器", "LINE chat backup"))),
+            )
+            .child(
+                look.quiet("backups", self.words("備份列表", "Backups"))
+                    .on_click(cx.listener(|this, _, _, cx| this.show_shelf(cx))),
+            )
+            .child(
+                div()
+                    .id("lamp")
+                    .flex_none()
+                    .p_1()
+                    .cursor_pointer()
+                    .hover(|style| style.opacity(0.7))
+                    .child(img(self.lamps[usize::from(!look.is_dark())].clone()).size(px(24.0)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let dark = !look.is_dark();
+                        this.dark = Some(dark);
+                        aletsch::lang::choose_dark(dark);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .id("github")
+                    .flex_none()
+                    .p_1()
+                    .cursor_pointer()
+                    .hover(|style| style.opacity(0.7))
+                    .child(img(self.github[usize::from(look.is_dark())].clone()).size(px(24.0)))
+                    .on_click(|_, _, cx| cx.open_url(HOME_PAGE)),
             );
 
         let mut now = look
@@ -496,12 +594,25 @@ impl Render for Backup {
             }
             now = now.child(lines);
         }
+        if done && self.made.is_some() {
+            now = now.child(
+                div().flex().child(
+                    look.button(
+                        "view",
+                        self.words("檢視備份", "View the backup"),
+                        false,
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.show_last(cx))),
+                ),
+            );
+        }
         let now = now.child(div().flex().child(if running {
             look.button("stop", self.words("停止", "Stop"), true, !stopping)
                 .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
         } else {
             look.button("start", self.words("開始備份", "Start backup"), true, true)
-                .on_click(cx.listener(|this, _, _, cx| this.start(cx)))
+                .on_click(cx.listener(|this, _, _, cx| this.start(false, cx)))
         }));
 
         // Where LINE is, and for a phone whether its own screen is used.
@@ -693,6 +804,23 @@ impl Render for Backup {
             .child(div().h(px(1.0)).bg(rgb(look.line)))
             .child(tongues);
 
+        let try_out = look.button("trial", self.words("試讀", "Try it out"), false, !running);
+        let foot = div()
+            .flex()
+            .gap_3()
+            .child(if running {
+                try_out
+            } else {
+                try_out.on_click(cx.listener(|this, _, _, cx| this.start(true, cx)))
+            })
+            .child(
+                look.button("help", self.words("說明", "Help"), false, true)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.page = Page::Help;
+                        cx.notify();
+                    })),
+            );
+
         div()
             .id("page")
             .size_full()
@@ -707,6 +835,7 @@ impl Render for Backup {
             .child(header)
             .child(now)
             .child(settings)
+            .child(foot)
             .child(look.small(format!(
                 "{} {}",
                 self.words("存到：", "Saved to:"),
@@ -716,6 +845,7 @@ impl Render for Backup {
                 "只備份文字，不包含照片、影片和檔案。",
                 "Text only. Photos, videos and files are not backed up.",
             )))
+            .into_any_element()
     }
 }
 
@@ -744,6 +874,27 @@ pub fn run(settings: Settings) {
                             ImageFormat::Svg,
                             include_bytes!("../assets/logo.svg").to_vec(),
                         )),
+                        github: ["#2a211d", "#f5ece6"].map(|ink| {
+                            let mark = include_str!("../assets/github.svg").replace("#2a211d", ink);
+                            Arc::new(Image::from_bytes(ImageFormat::Svg, mark.into_bytes()))
+                        }),
+                        lamps: [
+                            include_str!("../assets/sun.svg"),
+                            include_str!("../assets/moon.svg"),
+                        ]
+                        .map(|lamp| {
+                            let lamp = lamp.as_bytes().to_vec();
+                            Arc::new(Image::from_bytes(ImageFormat::Svg, lamp))
+                        }),
+                        dark: aletsch::lang::dark(),
+                        page: Page::Home,
+                        shelf: None,
+                        open: None,
+                        asking: None,
+                        note: None,
+                        trial: false,
+                        trial_good: false,
+                        made: None,
                         chinese,
                         job: None,
                         status: Status::default(),
@@ -754,7 +905,10 @@ pub fn run(settings: Settings) {
                     };
                     // For trying the window out without a hand on the mouse.
                     if std::env::var_os("ALETSCH_GUI_START").is_some() {
-                        backup.start(cx);
+                        backup.start(false, cx);
+                    }
+                    if let Some(page) = std::env::var_os("ALETSCH_GUI_PAGE") {
+                        backup.try_page(&page.to_string_lossy(), cx);
                     }
                     backup
                 })

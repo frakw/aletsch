@@ -23,6 +23,8 @@
 - Fixed: if the chat was left during a backup, the file could wrongly say that the beginning was reached.
 - Fixed: backing up the same chat again, or another chat with the same name, overwrote the earlier files. A new file is now made, such as `(2)`.
 - Fixed: on Windows, the screenshot check often counted correct messages as "agree less than 80%". Photos are no longer checked, nothing is compared while the list is moving, and only messages that agree less than half are pointed out.
+- The window has a list of your backups: view them, export TXT or JSON, look at the kept screens, or delete them to free space.
+- The window shows a backup as chat bubbles, and has Try it out, Help, a light or dark look, and a link to GitHub.
 - Windows: a backup begins sooner where the chat stands far back: LINE's own button to the newest message is pressed.
 - Windows: Stop no longer waits for the whole list while the backup is only starting.
 - Windows: no black console window is left beside the app window.

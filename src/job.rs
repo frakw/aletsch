@@ -54,7 +54,12 @@ pub struct Settings {
     /// Read LINE where it is in nobody's way: on a second screen of the Android device that
     /// nobody sees, or in its window behind the others on a Mac.
     pub background: bool,
+    /// Only try whether the chat can be read, for some seconds: nothing is written.
+    pub trial: bool,
 }
+
+/// How long a trial reads.
+const TRIAL: Duration = Duration::from_secs(15);
 
 impl Default for Settings {
     fn default() -> Self {
@@ -77,6 +82,7 @@ impl Default for Settings {
             no_panel: false,
             watch: false,
             background: false,
+            trial: false,
         }
     }
 }
@@ -398,7 +404,11 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     };
     let options = Options {
         since: cli.since,
-        limit: cli.minutes.map(|minutes| Duration::from_secs(minutes * 60)),
+        limit: if cli.trial {
+            Some(TRIAL)
+        } else {
+            cli.minutes.map(|minutes| Duration::from_secs(minutes * 60))
+        },
     };
     let for_progress = Arc::clone(&status);
     let for_window = Arc::clone(&status);
@@ -426,7 +436,7 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
     }) {
         reader = reader.beside(beside);
     }
-    if cli.keep_screens {
+    if cli.keep_screens && !cli.trial {
         reader = reader.keep_screens(crate::keep::Keeper::new(&cli.out));
     }
     let read = reader.read_open_chat();
@@ -470,6 +480,16 @@ fn read_once(cli: &Settings, control: Arc<Control>, status: Arc<Mutex<Status>>) 
         .map(|agreement| (agreement.found, agreement.characters));
     drop(reader);
 
+    if cli.trial {
+        return Ok(Outcome {
+            transcript,
+            text: PathBuf::new(),
+            json: PathBuf::new(),
+            agreed,
+            reader: reader_name,
+            kept: None,
+        });
+    }
     std::fs::create_dir_all(&cli.out)
         .with_context(|| format!("the folder {} could not be made", cli.out.display()))?;
     // (The screens were given their name when the reading began, and the transcript tells it.)
@@ -843,6 +863,39 @@ pub fn report(outcome: &Outcome, chinese: bool) -> Vec<String> {
         }
     }
     lines
+}
+
+/// What a trial came to: whether anything was read, and a few lines on it.
+pub fn trial_report(outcome: &Outcome, chinese: bool) -> (bool, Vec<String>) {
+    let messages = outcome
+        .transcript
+        .lines
+        .iter()
+        .filter(|line| line.time.is_some())
+        .count();
+    let good = messages > 0;
+    let mut told = vec![match (good, chinese) {
+        (true, true) => format!("讀到 {} 則訊息。", crate::helper::grouped(messages)),
+        (true, false) => format!("{} messages were read.", crate::helper::grouped(messages)),
+        (false, true) => "沒有讀到訊息。請確認 LINE 開著要備份的聊天。".to_string(),
+        (false, false) => {
+            "No message was read. Make sure LINE shows the chat to back up.".to_string()
+        }
+    }];
+    if let Some((found, of)) = outcome.agreed {
+        let percent = found * 100 / of.max(1);
+        told.push(if chinese {
+            format!("和畫面截圖對照，{percent}% 的字相符。")
+        } else {
+            format!("{percent}% of the characters agree with the picture of the screen.")
+        });
+    }
+    told.push(if chinese {
+        "這次只是試讀，沒有存下任何內容。".to_string()
+    } else {
+        "This was only a trial: nothing was saved.".to_string()
+    });
+    (good, told)
 }
 
 /// One line of where a run stands.

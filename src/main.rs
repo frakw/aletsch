@@ -235,6 +235,7 @@ fn settings(cli: &Cli) -> Result<Settings> {
         no_panel: cli.no_panel,
         watch: cli.watch,
         background: cli.in_background || (!cli.in_foreground && goes_behind(cli)),
+        trial: false,
     })
 }
 

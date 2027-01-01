@@ -20,6 +20,7 @@ pub mod lang;
 pub mod line;
 pub mod ocr;
 pub mod plain;
+pub mod shelf;
 pub mod sight;
 pub mod ui;
 pub mod vlm;

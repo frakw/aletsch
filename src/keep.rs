@@ -223,13 +223,13 @@ fn final_name(at: usize) -> String {
 }
 
 /// Whether this program calls a picture so.
-fn is_ours(name: &str) -> bool {
+pub(crate) fn is_ours(name: &str) -> bool {
     name.strip_suffix(".png")
         .is_some_and(|number| number.len() >= 4 && number.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The folder of the pictures of a chat, beside its transcript.
-fn folder_name(chat: &str) -> String {
+pub(crate) fn folder_name(chat: &str) -> String {
     format!("[LINE] {chat} screens")
 }
 
