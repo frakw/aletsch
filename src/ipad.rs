@@ -692,6 +692,10 @@ impl Screen for PadLine {
         true
     }
 
+    fn sways(&self) -> f64 {
+        8.0
+    }
+
     fn lost(&self) -> usize {
         // A place where neither a day could be read nor a row told anything.
         self.rooms

@@ -146,6 +146,12 @@ pub trait Screen {
         false
     }
 
+    /// How far the list may stand from where it was though it did not go: one that gives way to
+    /// a finger at its end comes to rest a few points beside it.
+    fn sways(&self) -> f64 {
+        1.0
+    }
+
     /// Whether the screen itself saw that another chat was opened.
     fn elsewhere(&self) -> bool {
         false

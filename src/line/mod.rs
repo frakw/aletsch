@@ -2761,7 +2761,8 @@ impl<'a> Reader<'a> {
             // (Where the device tells that the list went, it is not its beginning, though a photo
             // that fell together may make it look just as it did before.)
             let went = strip.sure && !strip.read && expected.abs() > list.height * 0.1;
-            still = if gained == 0 && !went && moved.is_some_and(|m| m.abs() < 1.0) {
+            let sways = self.screen.sways();
+            still = if gained == 0 && !went && moved.is_some_and(|m| m.abs() < sways) {
                 still + 1
             } else {
                 0
@@ -4925,6 +4926,8 @@ mod tests {
         scrolls_elsewhere: std::rc::Rc<std::cell::Cell<usize>>,
         /// A row that has no words yet, and up to which look.
         wordless: (usize, usize),
+        /// How far the list stands from its beginning in every second look at it.
+        sways: f64,
     }
 
     /// The same chat asked beside its screen: whether it is in front, and LINE's memory.
@@ -4980,8 +4983,9 @@ mod tests {
             if self.gone_at > 0 && self.looks >= self.gone_at && !self.lingers {
                 return Ok(Vec::new());
             }
-            let end = LIST.bottom() + self.at;
             let count = self.rows.len() as f64;
+            let begins = self.at >= count * 60.0 - LIST.height && self.looks % 2 == 0;
+            let end = LIST.bottom() + self.at + if begins { self.sways } else { 0.0 };
             Ok(self
                 .rows
                 .iter()
@@ -5019,6 +5023,9 @@ mod tests {
         fn rows_touch(&self) -> bool {
             true
         }
+        fn sways(&self) -> f64 {
+            self.sways + 1.0
+        }
         fn today(&self) -> NaiveDate {
             NaiveDate::from_ymd_opt(2026, 12, 31).unwrap()
         }
@@ -5050,6 +5057,7 @@ mod tests {
             lingers: false,
             scrolls_elsewhere: elsewhere.clone(),
             wordless: (0, 0),
+            sways: 0.0,
         };
         let front = std::rc::Rc::new(std::cell::Cell::new(gone_at == 0));
         let control = Arc::new(Control::default());
@@ -5079,6 +5087,7 @@ mod tests {
                 lingers: false,
                 scrolls_elsewhere: std::rc::Rc::default(),
                 wordless: (31, until),
+                sways: 0.0,
             };
             let control = Arc::new(Control::default());
             let mut reader = Reader::new(&mut screen, "line-mac", Options::default(), control);
@@ -5109,6 +5118,31 @@ mod tests {
     }
 
     #[test]
+    fn a_list_that_gives_way_at_its_beginning_is_read_to_it() {
+        let mut screen = Fake {
+            at: 0.0,
+            rows: std::iter::once("2026年12月30日".to_string())
+                .chain((0..40).map(|n| format!("Alice, 30 {n}, 上午 9:{n:02}")))
+                .collect(),
+            looks: 0,
+            breaks_at: 0,
+            gone_at: 0,
+            lingers: false,
+            scrolls_elsewhere: std::rc::Rc::default(),
+            wordless: (0, 0),
+            sways: 6.0,
+        };
+        let limit = Some(Duration::from_secs(20));
+        let options = Options { since: None, limit };
+        let control = Arc::new(Control::default());
+        let transcript = Reader::new(&mut screen, "line-android", options, control)
+            .read_open_chat()
+            .unwrap();
+        assert_eq!(transcript.ended, Ended::Beginning);
+        assert_eq!((transcript.lines.len(), transcript.gaps), (40, 0));
+    }
+
+    #[test]
     fn a_chat_that_left_and_is_still_told_is_not_taken_for_its_beginning() {
         let mut screen = Fake {
             at: 0.0,
@@ -5121,6 +5155,7 @@ mod tests {
             lingers: true,
             scrolls_elsewhere: std::rc::Rc::default(),
             wordless: (0, 0),
+            sways: 0.0,
         };
         let front = std::rc::Rc::new(std::cell::Cell::new(false));
         let mut reader = Reader::new(

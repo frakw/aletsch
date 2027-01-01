@@ -249,13 +249,18 @@ fn row(row: &Row) -> Option<Node> {
         );
         of_row("", vec![inside])
     };
-    // The words of a message, or of a notice, may end with a time too. Its own time is no text to
-    // LINE, and the smallest of what ends so.
+    // The words of a message may end with a time too. Its own time is the smallest of what ends
+    // so, and for others' messages no text to LINE. A text that stands alone is a notice.
     let area = |part: &Part| part.at[2] * part.at[3];
+    let alone = top().count() < 2;
     let Some((time, clock)) = top()
-        .filter(|part| part.kind == "other")
+        .filter(|part| part.kind == "other" || (part.kind == "text" && !alone))
         .filter_map(|part| Some((part, time_of(part)?)))
-        .min_by(|(a, _), (b, _)| area(a).total_cmp(&area(b)))
+        .min_by(|(a, _), (b, _)| {
+            (a.kind == "text")
+                .cmp(&(b.kind == "text"))
+                .then(area(a).total_cmp(&area(b)))
+        })
     else {
         // Somebody joined, a message was taken back, or a day.
         let says = row.parts.iter().find(|part| !part.label.is_empty())?;
@@ -459,6 +464,27 @@ mod tests {
                 said([320, 178, 514, 60], parts),
                 message(named("Alice"), words, 23, 25)
             );
+            // LINE tells the time of an own message as a text, before or after the words.
+            let time = part("text", 2, "已讀, 晚上11:25", "", [638, 2, 43, 25]);
+            let bubble = [
+                part(
+                    "image",
+                    3,
+                    "",
+                    "charoom_bubble_send.png",
+                    [686, -5, 143, 36],
+                ),
+                part("text", 2, words, "", [686, -5, 143, 36]),
+                part("text", 4, words, "", [700, 3, 112, 20]),
+            ];
+            let before = [&[time.clone()][..], &bubble].concat();
+            let after = [&bubble[..], &[time]].concat();
+            for parts in [before, after] {
+                assert_eq!(
+                    said([320, -5, 514, 36], parts),
+                    message(Sender::Me, words, 23, 25)
+                );
+            }
         }
     }
 
