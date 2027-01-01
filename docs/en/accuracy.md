@@ -32,6 +32,12 @@ The test in the table was read in five parts. LINE on that phone had already loa
 
 This is the result of one phone and one chat. For important chats, we suggest also keeping a copy made with LINE's own chat history feature.
 
+## iPad
+
+We read the same 13 days of one community chat on an iPad and on a Mac. Both gave 1,094 lines. 1,092 matched, all with the same time; 2 messages were read wrongly, and the cause has been fixed.
+
+This is one iPad and one chat. Reading to the very beginning of a chat, and whether your own messages are marked as yours, have not been tested yet.
+
 ## LINE on a computer may be missing messages
 
 LINE on a computer does not always have every message. In the Windows friend chat above, 123 messages existed only on the phone, and nothing on screen showed that they were missing. That is why every backup made from a computer is marked "may be incomplete".
@@ -44,6 +50,7 @@ LINE on a computer does not always have every message. In the Windows friend cha
 | Windows | 170 to 460 |
 | Android app (phone) | 400 to 700 |
 | Android with a computer, no screenshot check (emulator) | 134 |
+| iPad with a Mac | About 120 |
 
 Windows gets slower as the chat gets longer. On a Mac, a community chat of more than 14,000 lines took 12 minutes, with no slowdown.
 
