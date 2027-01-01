@@ -1792,6 +1792,22 @@ pub trait Beside {
 /// How often LINE's memory is asked for: it grows by some tens of MB a minute.
 const MEMORY_EVERY: Duration = Duration::from_secs(45);
 
+/// Whether two looks show the same rows in the same place, or hardly beside it where a list
+/// gives way at its end: then the row at an edge may be in view in only one of them.
+fn stands(before: &[Seen], now: &[Seen], sways: f64) -> bool {
+    let alike = |before: &[Seen], now: &[Seen]| {
+        before.len() == now.len()
+            && before.iter().zip(now).all(|(old, new)| {
+                (old.top - new.top).abs() <= sways
+                    && (&old.text, old.height, &old.entry) == (&new.text, new.height, &new.entry)
+            })
+    };
+    let less = |rows: &[Seen], other: &[Seen]| {
+        rows.len() > 1 && (alike(&rows[1..], other) || alike(&rows[..rows.len() - 1], other))
+    };
+    alike(before, now) || sways > 0.0 && (less(before, now) || less(now, before))
+}
+
 /// Whether reading goes on though the time allowed for it is over: where no day was seen
 /// yet, for as long again at most.
 fn reads_on(dated: bool, read_for: Duration, limit: Option<Duration>) -> bool {
@@ -2399,7 +2415,12 @@ impl<'a> Reader<'a> {
         for _ in 0..most {
             let now = seen(&self.screen.rows_in_view(list)?, view, both);
             // Once may be a list that had not begun to move, or LINE fetching what comes next.
-            same = if now == before { same + 1 } else { 0 };
+            let sways = self.screen.sways() - 1.0;
+            same = if stands(&before, &now, sways) {
+                same + 1
+            } else {
+                0
+            };
             arrived = same >= enough;
             if arrived || self.control.stopping() {
                 break;
@@ -4926,7 +4947,7 @@ mod tests {
         scrolls_elsewhere: std::rc::Rc<std::cell::Cell<usize>>,
         /// A row that has no words yet, and up to which look.
         wordless: (usize, usize),
-        /// How far the list stands from its beginning in every second look at it.
+        /// How far the list stands from its beginning or end in every second look at it.
         sways: f64,
     }
 
@@ -4984,8 +5005,13 @@ mod tests {
                 return Ok(Vec::new());
             }
             let count = self.rows.len() as f64;
-            let begins = self.at >= count * 60.0 - LIST.height && self.looks % 2 == 0;
-            let end = LIST.bottom() + self.at + if begins { self.sways } else { 0.0 };
+            // At its end a list gives way upwards, at its beginning downwards.
+            let sways = match self.looks.is_multiple_of(2) {
+                true if self.at <= 0.0 => -self.sways,
+                true if self.at >= count * 60.0 - LIST.height => self.sways,
+                _ => 0.0,
+            };
+            let end = LIST.bottom() + self.at + sways;
             Ok(self
                 .rows
                 .iter()
@@ -5118,7 +5144,7 @@ mod tests {
     }
 
     #[test]
-    fn a_list_that_gives_way_at_its_beginning_is_read_to_it() {
+    fn a_list_that_gives_way_at_its_ends_is_read_from_one_to_the_other() {
         let mut screen = Fake {
             at: 0.0,
             rows: std::iter::once("2026年12月30日".to_string())

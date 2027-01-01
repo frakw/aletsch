@@ -12,7 +12,7 @@ use crate::ocr::Recognizer;
 use crate::ui::{Frame, Node, Screen};
 use anyhow::{Context, Result, bail};
 use regex::Regex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
@@ -241,6 +241,7 @@ pub struct PadLine {
     eyes: Option<crate::macocr::Vision>,
     /// What stands in the places between rows, by [`pad::Room::between`].
     rooms: HashMap<String, Stands>,
+    passed: Passed,
 }
 
 /// What is known of a place between two rows.
@@ -249,6 +250,60 @@ enum Stands {
     Day(String),
     /// Looked at, and no day could be read there.
     Unread,
+}
+
+/// The part of the list where the place of a day can be looked at. (Under the upper edge LINE
+/// lays the day of what is in view.)
+fn looked_at(list: Frame) -> std::ops::Range<f64> {
+    list.y + 50.0..list.bottom() - 4.0
+}
+
+/// The places of days that came near from above and were not looked at yet.
+#[derive(Default)]
+struct Passed {
+    waiting: HashSet<String>,
+    /// How many went by and out of the tree: what stands over them would be under a wrong day.
+    lost: usize,
+}
+
+impl Passed {
+    /// Takes note of the places in a look. Tells how far the list has to go back for one that
+    /// went by.
+    fn note(
+        &mut self,
+        rooms: &[pad::Room],
+        known: &HashMap<String, Stands>,
+        list: Frame,
+    ) -> Option<f64> {
+        self.waiting.retain(|between| !known.contains_key(between));
+        let gone = |between: &String| !rooms.iter().any(|room| room.between == *between);
+        let before = self.waiting.len();
+        self.waiting.retain(|between| !gone(between));
+        self.lost += before - self.waiting.len();
+        self.over(rooms, known, list);
+        self.under(rooms, list)
+    }
+
+    fn over(&mut self, rooms: &[pad::Room], known: &HashMap<String, Stands>, list: Frame) {
+        let over = rooms.iter().filter(|room| {
+            room.for_a_day()
+                && !room.first()
+                && !known.contains_key(&room.between)
+                && room.frame.y < looked_at(list).start
+        });
+        self.waiting.extend(over.map(|room| room.between.clone()));
+    }
+
+    /// How far a place that was waited for stands under what can be looked at, and some more.
+    fn under(&self, rooms: &[pad::Room], list: Frame) -> Option<f64> {
+        rooms
+            .iter()
+            .filter(|room| self.waiting.contains(&room.between))
+            .map(|room| room.frame.bottom() - looked_at(list).end)
+            .filter(|under| *under > 0.0)
+            .max_by(f64::total_cmp)
+            .map(|under| under + 120.0)
+    }
 }
 
 impl PadLine {
@@ -266,6 +321,7 @@ impl PadLine {
             elsewhere: false,
             eyes: None,
             rooms: HashMap::new(),
+            passed: Passed::default(),
         })
     }
 
@@ -533,8 +589,7 @@ impl PadLine {
     /// The days that stand between the rows of a look. They are read from the screen once, as
     /// soon as the place of one is well in view, and known from then on.
     fn days(&mut self, look: &Look, list: Frame) -> Result<Vec<Node>> {
-        // (Under the upper edge of the list LINE lays the day of what is in view.)
-        let view = list.y + 50.0..list.bottom() - 4.0;
+        let view = looked_at(list);
         let today = self.today();
         let mut days = Vec::new();
         for room in pad::rooms(look) {
@@ -649,6 +704,18 @@ impl Screen for PadLine {
 
     fn rows_in_view(&mut self, list: Frame) -> Result<Vec<Node>> {
         let mut look = self.look()?;
+        // The list may have gone by the place of a day without a look at it: back to it.
+        let mut back = self.passed.note(&pad::rooms(&look), &self.rooms, list);
+        for _ in 0..3 {
+            let Some(way) = back else { break };
+            if std::env::var_os("ALETSCH_TRACE").is_some() {
+                eprintln!("ipad: a place went by: back {way:.0}");
+            }
+            self.ask(&format!("drag {:.0} held", -way))?;
+            self.latest = None;
+            look = self.look()?;
+            back = self.passed.under(&pad::rooms(&look), list);
+        }
         // A picture is taken later than the look that says where: the list, which still glides
         // on a little after a drag, has to stand still first.
         for _ in 0..8 {
@@ -678,6 +745,9 @@ impl Screen for PadLine {
 
     fn scroll(&mut self, list: Frame, distance: f64) -> Result<bool> {
         self.latest = None;
+        if distance < 0.0 {
+            self.passed.waiting.clear();
+        }
         // A finger has to stay within the list. Where the list only has to get to its end, it
         // is thrown.
         let most = list.height - 150.0;
@@ -707,6 +777,7 @@ impl Screen for PadLine {
                 matches!(stands, Stands::Unread) && !between.starts_with('\n')
             })
             .count()
+            + self.passed.lost
     }
 
     fn elsewhere(&self) -> bool {
@@ -726,6 +797,42 @@ impl Screen for PadLine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_place_of_a_day_that_went_by_is_gone_back_to_or_told() {
+        let list = Frame {
+            x: 320.0,
+            y: 90.0,
+            width: 514.0,
+            height: 1024.0,
+        };
+        let room = |between: &str, y: f64| pad::Room {
+            between: between.to_string(),
+            frame: Frame {
+                y,
+                height: 41.0,
+                ..list
+            },
+        };
+        let known = HashMap::from([("read".to_string(), Stands::Day("今天".to_string()))]);
+        let mut passed = Passed::default();
+        // Under the view from the start, in view, over the view; the place before the first row.
+        let rooms = [
+            room("a", 1100.0),
+            room("b", 500.0),
+            room("c", 100.0),
+            room("\nd", 90.0),
+            room("read", 95.0),
+        ];
+        assert_eq!(passed.note(&rooms, &known, list), None);
+        assert_eq!(passed.waiting, HashSet::from(["c".to_string()]));
+        // It went by, and is still told under the list.
+        assert_eq!(passed.note(&[room("c", 1080.0)], &known, list), Some(131.0));
+        assert_eq!(passed.under(&[room("c", 900.0)], list), None);
+        // It went out of what is told.
+        assert_eq!(passed.note(&[room("e", 500.0)], &known, list), None);
+        assert_eq!((passed.lost, passed.waiting.len()), (1, 0));
+    }
 
     #[test]
     fn devices_on_the_cable_are_told_from_those_on_the_network() {

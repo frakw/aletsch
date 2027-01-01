@@ -101,7 +101,7 @@ final class Look: XCTestCase {
                 .withOffset(CGVector(dx: list.midX - app.minX, dy: y - app.minY))
         }
         point(from).press(forDuration: 0, thenDragTo: point(from + distance),
-                          withVelocity: XCUIGestureVelocity(thrown ? 5000 : 1500), thenHoldForDuration: thrown ? 0 : 0.25)
+                          withVelocity: XCUIGestureVelocity(thrown ? 5000 : 3000), thenHoldForDuration: thrown ? 0 : 0.25)
     }
 
     private func stop(_ why: String) {
