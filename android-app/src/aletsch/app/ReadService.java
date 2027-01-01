@@ -364,6 +364,7 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
         reader.kept = kept ? new StringBuilder() : null;
         heldBefore = held;
         running(folder, reader);
+        wroteUnfinished = false;
         ownName = settings.name;
         since = SystemClock.uptimeMillis();
         phase = READING;
@@ -382,21 +383,31 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
                             + " Set LINE to Chinese, Japanese, English or Thai and try again."));
             return;
         }
+        if (LINE.equals(target) && transcript.lines.isEmpty()) {
+            // Nothing to write: an empty file would take the place of an earlier backup.
+            handOn();
+            none(transcript.ended == Transcript.Ended.SINCE
+                    ? Words.of("你指定的日期之後沒有訊息，所以沒有存檔。先前的備份沒有變動。",
+                            "There are no messages from the day you chose on, so nothing was saved. Earlier backups are unchanged.")
+                    : Words.of("還沒讀到任何日期就停止了，所以沒有存檔。先前的備份沒有變動。",
+                            "It stopped before any date was read, so nothing was saved. Earlier backups are unchanged."));
+            return;
+        }
         String name = "[LINE] " + transcript.fileName();
         long writing = SystemClock.uptimeMillis();
         int read = transcript.lines.size();
         String beside = "";
-        if (join && LINE.equals(target) && !transcript.lines.isEmpty()) {
-            Transcript kept = Transcript.kept(transcript, saved(new File(folder, name + ".json")));
+        if (join && LINE.equals(target)) {
+            File last = new File(folder, name + ".json");
+            Transcript before = saved(last);
+            // One that is there but cannot be read is not written over either.
+            boolean strange = before == null && (last.exists() || new File(folder, name + ".txt").exists());
+            Transcript kept = strange ? null : Transcript.kept(transcript, before);
             if (kept == null) {
                 // It does not meet what was saved before: neither may take the other's place.
                 name += Words.of("（", " (") + transcript.lines.get(0).date + Words.of(" 到 ", " to ")
                         + transcript.lines.get(read - 1).date + Words.of("）", ")");
-                String free = name;
-                for (int n = 2; new File(folder, free + ".json").exists() || new File(folder, free + ".txt").exists(); n++) {
-                    free = name + " (" + n + ")";
-                }
-                name = free;
+                name = free(name);
                 beside = Words.of("和先前的備份接不起來，已另存成一個新檔案。", "It could not be joined to the earlier backup, so it was saved as a separate file.");
             } else if (kept != transcript) {
                 beside = Words.of("這次讀到 ", "Read this time: ") + read + Words.of(" 行，已接上先前的備份。", " lines, joined to the earlier backup.");
@@ -618,20 +629,44 @@ public final class ReadService extends AccessibilityService implements Reader.Sc
     }
 
     /** The name of what a run leaves that was cut off: beside an older whole one, not over it. */
+    private boolean wroteUnfinished;
+
     private File unfinished(Transcript transcript, String end) {
         return new File(folder, "[LINE] " + transcript.fileName() + Words.of("（未完成）", " (unfinished)") + end);
     }
 
     private void forget(Transcript transcript) {
-        unfinished(transcript, ".txt").delete();
-        unfinished(transcript, ".json").delete();
+        if (wroteUnfinished) {
+            unfinished(transcript, ".txt").delete();
+            unfinished(transcript, ".json").delete();
+        }
+    }
+
+    /** This name, or with a number after it where there is a file of it already. */
+    private String free(String name) {
+        String free = name;
+        for (int n = 2; new File(folder, free + ".json").exists() || new File(folder, free + ".txt").exists(); n++) {
+            free = name + " (" + n + ")";
+        }
+        return free;
     }
 
     @Override
     public void soFar(Transcript transcript) {
+        if (transcript.lines.isEmpty()) {
+            return;
+        }
         try {
             File text = unfinished(transcript, ".txt");
             File json = unfinished(transcript, ".json");
+            if (!wroteUnfinished && (text.exists() || json.exists())) {
+                // What an earlier run left when it was cut off: it may hold more than this one will.
+                String name = text.getName().substring(0, text.getName().length() - ".txt".length());
+                String free = free(name);
+                text.renameTo(new File(folder, free + ".txt"));
+                json.renameTo(new File(folder, free + ".json"));
+            }
+            wroteUnfinished = true;
             write(text, transcript.export(ownName));
             write(json, transcript.json());
             if (LINE.equals(target)) {

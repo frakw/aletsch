@@ -80,21 +80,13 @@ final class Transcript {
                 || older.lines.get(older.lines.size() - 1).date.isBefore(seam) || !older.lines.get(0).date.isBefore(seam)) {
             return null;
         }
-        // Two chats may have one title: the messages the day begins with have to be the same.
+        // Two chats may have one title, and what `older` has from that day on is left out of the
+        // whole: `newer` has to have it.
         int first = 0;
         while (older.lines.get(first).date.isBefore(seam)) {
             first += 1;
         }
-        boolean meet = false;
-        for (int a = 0; a < Math.min(5, newer.lines.size()); a++) {
-            for (int b = first; b < Math.min(first + 5, older.lines.size()); b++) {
-                Line one = newer.lines.get(a);
-                Line two = older.lines.get(b);
-                meet |= one.date.equals(two.date) && one.text.equals(two.text)
-                        && (one.time == null ? two.time == null : one.time.equals(two.time));
-            }
-        }
-        if (!meet) {
+        if (!newer.has(older.lines.subList(first, older.lines.size()), newer.gaps > older.gaps)) {
             return null;
         }
         Transcript whole = new Transcript();
@@ -115,40 +107,50 @@ final class Transcript {
 
     /**
      * What is to be kept of a reading and the one saved before: the two joined, whichever of
-     * them is the newer. The new one alone where nothing was saved, or where it has what was
-     * saved and goes as far back; null where the two do not meet, or are of two chats with one
-     * title, and the new one has to be kept beside the other.
+     * them is the newer. The new one alone where nothing was saved, or where it goes as far back
+     * and has what was saved. Null in every other case: then the new one has to be kept beside
+     * the other, for nothing that was saved may be lost.
      */
     static Transcript kept(Transcript now, Transcript saved) {
         if (saved == null || saved.lines.isEmpty()) {
             return now;
         }
-        if (now.ended == Ended.BEGINNING && !now.fromHere) {
-            return now.has(saved) ? now : null;
+        if (now.lines.isEmpty()) {
+            return null;
         }
         Transcript joined = now.fromHere ? join(saved, now) : join(now, saved);
         if (joined != null) {
             return joined;
         }
-        // One that goes as far back and as far on as the saved one takes its place.
-        boolean covers = !now.lines.isEmpty() && !now.fromHere && !now.lines.get(0).date.isAfter(saved.lines.get(0).date);
-        return covers && now.has(saved) ? now : null;
+        boolean covers = !now.fromHere && !now.lines.get(0).date.isAfter(saved.lines.get(0).date);
+        return covers && now.has(saved.lines, now.gaps > saved.gaps) ? now : null;
     }
 
     /**
-     * Whether most of what another reading has is here too, so that the two are of one chat.
-     * (Not all of it: messages are taken back, and media loses its words when it expires.)
+     * Whether these lines are here too, so that they may be left out of what is kept. One in ten
+     * may differ, or one of a few: messages are taken back, and media loses its words when it
+     * expires. None where `all` is asked for. Notices alone, which tell no time, prove nothing.
      */
-    private boolean has(Transcript other) {
-        java.util.Set<List<Object>> here = new java.util.HashSet<List<Object>>();
+    private boolean has(List<Line> others, boolean all) {
+        java.util.Map<List<Object>, Integer> here = new java.util.HashMap<List<Object>, Integer>();
         for (Line line : lines) {
-            here.add(java.util.Arrays.<Object>asList(line.date, line.time, line.text));
+            List<Object> key = java.util.Arrays.<Object>asList(line.date, line.time, line.text);
+            Integer count = here.get(key);
+            here.put(key, count == null ? 1 : count + 1);
         }
-        int found = 0;
-        for (Line line : other.lines) {
-            found += here.contains(java.util.Arrays.<Object>asList(line.date, line.time, line.text)) ? 1 : 0;
+        int missing = 0;
+        boolean timed = false;
+        for (Line line : others) {
+            List<Object> key = java.util.Arrays.<Object>asList(line.date, line.time, line.text);
+            Integer count = here.get(key);
+            if (count == null || count == 0) {
+                missing += 1;
+            } else {
+                here.put(key, count - 1);
+                timed |= line.time != null;
+            }
         }
-        return found * 2 >= other.lines.size();
+        return timed && missing <= (all ? 0 : Math.max(1, others.size() / 10));
     }
 
     /** What `json` wrote, read back; null where the text is not that. */

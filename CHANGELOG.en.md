@@ -23,6 +23,7 @@
 
 - Backing up the same chat again, or another chat with the same name, could overwrite the earlier files. On a computer, a new file is now always made. The Android app joins the new messages to the earlier backup, and makes a separate file for a different chat with the same name.
 - Messages could be missing without notice when a chat had been scrolled far back, when it had many identical notices, or when LINE had not provided the text yet. They are now read, or the backup says that messages may be missing.
+- Android app: when no message was read, or an earlier backup could not be opened, that backup could be overwritten. It is now left alone.
 - Some messages were saved twice in chats that repeat the same short texts, or while older messages were loading.
 - When LINE on a Mac ignored scrolling, the backup ended too early or was saved empty.
 - If you left the chat during a backup, the file could wrongly say that the beginning was reached.

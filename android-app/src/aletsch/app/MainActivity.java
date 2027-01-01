@@ -566,13 +566,13 @@ public final class MainActivity extends Page {
     private void help() {
         dialog(Words.of("說明", "Help")).setMessage(Words.of(
                 "Aletsch 把 LINE 聊天的文字備份到這支手機。它只會捲動聊天，不打字、不傳送，也沒有網路權限。備份檔沒有加密，請自己保管好。\n\n"
-                        + "怎麼用\n按「開始備份」，在 LINE 打開要備份的聊天，等它讀完。過程中請不要操作 LINE。按「停止」會保留已經讀到的內容。\n\n"
+                        + "怎麼用\n按「開始備份」，在 LINE 打開要備份的聊天，等它讀完。過程中請不要操作 LINE。按「停止」會保留已經知道日期的訊息；最舊的那一天如果只讀到一半，不會存進去。\n\n"
                         + "備份什麼\n只備份文字。照片、貼圖和檔案只會留下 [照片] 這類標記。\n\n"
                         + "很長的聊天\nLINE 載入太多舊訊息會當掉，所以一次最多讀 " + number(ReadService.linesPerStart(this)) + " 行。停下來之後，畫面上會出現接著備份的步驟。\n\n"
                         + "試讀\n用一個虛構的聊天跑一次，不需要 LINE，也不會留下備份。\n\n"
                         + "這是實驗版，重要的聊天請自己核對一次。",
                 "Aletsch backs up the text of your LINE chats to this phone. It only scrolls the chat. It never types or sends anything, and it has no network permission. The backup files are not encrypted, so keep them safe.\n\n"
-                        + "How to use it\nTap Start backup, open the chat in LINE, and wait until it finishes. Please do not use LINE meanwhile. If you tap Stop, everything read so far is kept.\n\n"
+                        + "How to use it\nTap Start backup, open the chat in LINE, and wait until it finishes. Please do not use LINE meanwhile. If you tap Stop, messages whose date is known are kept; the oldest day is left out if it was only partly read.\n\n"
                         + "What is backed up\nText only. Photos, stickers and files are noted with marks such as [照片] (photo).\n\n"
                         + "Very long chats\nLINE crashes when too many old messages are loaded, so Aletsch reads at most " + number(ReadService.linesPerStart(this)) + " lines at a time. When it stops there, the steps to continue appear on this screen.\n\n"
                         + "Try it out\nRuns on a made-up chat, without LINE. No backup is kept.\n\n"

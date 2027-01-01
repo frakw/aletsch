@@ -435,6 +435,22 @@ public final class SelfTest {
         check("another chat of this title, whole", Transcript.kept(other, joined), null);
         check("another chat of this title, as far back", Transcript.kept(newer, other), null);
         check("the same chat again, whole", Transcript.kept(joined, newer) == joined, "true");
+        // Nothing that was saved is lost: neither the older half, nor what a gap swallowed.
+        Transcript half = Transcript.fromJson(joined.json());
+        half.lines.subList(0, half.lines.size() / 2).clear();
+        check("whole, but LINE has lost the older half", Transcript.kept(half, joined), null);
+        Transcript thin = Transcript.fromJson(joined.json());
+        for (int at = thin.lines.size() - 2; at > 0; at -= 4) {
+            thin.lines.remove(at);
+        }
+        check("whole, but a quarter is not there", Transcript.kept(thin, joined), null);
+        check("whole, where a quarter was not there", Transcript.kept(joined, thin) == joined, "true");
+        Transcript torn = Transcript.fromJson(joined.json());
+        torn.lines.remove(torn.lines.size() / 2);
+        check("one message taken back", Transcript.kept(torn, joined) == torn, "true");
+        torn.gaps = 1;
+        check("one message lost in a gap", Transcript.kept(torn, joined), null);
+        check("nothing read", Transcript.kept(none, joined), null);
         newer.title = "another";
         check("another chat", Transcript.join(newer, joined), null);
         check("not ours", Transcript.fromJson("{\"format\": \"x\"}") + " " + Transcript.fromJson("[LINE]"), "null null");

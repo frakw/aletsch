@@ -109,7 +109,7 @@ An app on an iPad cannot read another app, so aletsch uses Xcode to install a sm
 
 The backup is saved to the `aletsch` folder in Documents on the Mac.
 
-Please do not use or unplug the iPad during the backup. It is slower than other devices; for a long chat, use `--since` to read only recent messages.
+Please do not use or unplug the iPad during the backup. It is slower than other devices. To read only the recent messages of a long chat, [use the terminal](#using-the-terminal), for example `./aletsch --ipad --since 2026-01-01`.
 
 With a free Apple account, the signature expires after 7 days. When it does, turn on **First-time setup, or the signature expired** once more.
 
@@ -157,7 +157,7 @@ However you stop, aletsch saves the messages whose date is known, and the backup
 
 LINE shows the date above each day, and aletsch reads from the bottom up. If the oldest day was only partly read, its messages have no date yet and are not saved. If you stop right after starting, no date may have been read at all, and no backup is made.
 
-To get whole days, choose the day to start from (`--since`).
+To get whole days, choose the day to start from. In the Android app this is in the settings. On a computer, add `--since` in the [terminal](#using-the-terminal); the window does not have this option.
 
 ## The cover during a backup
 
@@ -197,7 +197,7 @@ Expired photos usually cannot be recovered, and LINE's own text export only says
 
 **On a computer**: each backup is saved as a new file, and earlier ones are never overwritten. The second gets `(2)` in its name, and so on. Delete old files yourself when you no longer need them.
 
-**Android app**: new messages are joined to the earlier backup, so the same file is updated. If the new backup already holds what was saved before, it takes its place. If the two do not meet, or it is another chat with the same name, a separate file is made. To keep the old version, export it first.
+**Android app**: new messages are joined to the earlier backup, so the same file is updated. A new backup takes the place of the old one only if it also holds what was saved before, apart from a few differences such as unsent messages. If the two do not meet or do not match, or it is another chat with the same name, a separate file is made. To keep the old version, export it first.
 
 ## Is the backup complete?
 

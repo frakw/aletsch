@@ -43,7 +43,7 @@ To stop early, tap **Stop** or leave LINE. Messages whose date is known are save
 
 Files are saved in the app's own folder, `Android/data/aletsch.app/files/`. **Backups** in the app lists every one of them. You can view one as a chat, export it as TXT or JSON, or delete it to free space. Deleting cannot be undone.
 
-**When you uninstall the app, Android deletes this folder too.** Export the backups you need before you uninstall the app, clear its data or change phones. The app opts out of Android's automatic cloud backup, so backups do not move to a new phone by themselves.
+**When you uninstall the app, Android deletes this folder too.** Export the backups you need before you uninstall the app, clear its data or change phones. The app opts out of Android's automatic cloud backup, so backups may not move to a new phone by themselves.
 
 Backing up the same chat again updates the same file; see [Backing up the same chat again](usage.md#backing-up-the-same-chat-again).
 
