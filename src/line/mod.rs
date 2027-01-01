@@ -7,7 +7,7 @@ mod runs;
 
 use crate::control::Control;
 use crate::keep::{Keeper, Shots};
-use crate::ui::{Frame, Node, Older, Role, Screen};
+use crate::ui::{Frame, Kept, Node, Older, Role, Screen};
 use anyhow::{Context, Result};
 use chrono::{NaiveDate, NaiveTime};
 use parse::{Item, Sender};
@@ -129,6 +129,12 @@ impl Seen {
     /// one.
     fn whole(&self) -> bool {
         !matches!(self.entry, Entry::Piece { .. })
+    }
+
+    /// Whether the row is a divider between days.
+    fn is_day(&self) -> bool {
+        is_day(&self.entry)
+            || matches!(&self.entry, Entry::Sentence(text) if parse::parse_date(text).is_some())
     }
 
     /// What a message or a notice says, whole or in part.
@@ -476,6 +482,9 @@ fn laid_over(known: Vec<Seen>, now: Vec<Seen>) -> (Vec<Seen>, bool, (usize, usiz
 struct Strip {
     /// Among rows that all read the same: whether it was told already that there may be more.
     unsure_how_many: bool,
+    /// Whether only one distance can be meant though the rows all read the same: rows kept from
+    /// the last look told it, or the list was asked to go by less than one row.
+    only_way: bool,
     rows: Vec<Placed>,
     /// Added to a row's place on screen to get its place in the chat.
     offset: f64,
@@ -1194,6 +1203,31 @@ impl Strip {
         Some(by)
     }
 
+    /// How far the list went, where rows that read the same leave several distances and only one
+    /// of them can be: the one that rows kept from the last look tell, or, where LINE knows
+    /// those no more, the one that is less than a row.
+    fn way_among_alike(&mut self, now: &[Seen], asked: f64, kept: Kept) -> Option<f64> {
+        let room = alike_on_top(&self.last)
+            .or_else(|| all_alike(&self.last))
+            .or_else(|| all_alike(now))?;
+        match kept {
+            Kept::Went(way) => Some(way),
+            // The distance nearest to this is taken, so that none of them is more than half a
+            // row away.
+            Kept::Gone if asked >= 0.0 && asked < room => {
+                // The day that LINE wrote over the oldest message it had is gone now that older
+                // ones of that day are there: a message stands in its place.
+                let days = self.last.iter().take_while(|row| row.is_day()).count();
+                if !now.iter().any(Seen::is_day) {
+                    self.last.drain(..days);
+                    self.last_ids.drain(..days.min(self.last_ids.len()));
+                }
+                Some(asked / 2.0)
+            }
+            _ => None,
+        }
+    }
+
     /// Take in one look. `expected` is how far the list was asked to move since the last one.
     /// Returns how far it did move (if that could be told) and how many rows are new.
     fn add(&mut self, now: Vec<Seen>, expected: f64) -> (Option<f64>, usize) {
@@ -1244,6 +1278,7 @@ impl Strip {
             && !self.sure
             && self.begun
             && !self.unsure_how_many
+            && !self.only_way
             && alike
             && all_alike(&self.last).is_some()
             && moved.is_some_and(|moved| (moved - expected).abs() > SAME_PLACE)
@@ -1856,6 +1891,9 @@ fn stands(before: &[Seen], now: &[Seen], sways: f64) -> bool {
     alike(before, now) || sways > 0.0 && (less(before, now) || less(now, before))
 }
 
+/// Among rows that read the same the list is asked to go by so much of a row.
+const LESS_THAN_A_ROW: f64 = 0.9;
+
 /// How far apart the rows of a look stand, if all that are in view as a whole read the same:
 /// then nothing in it says where in the chat it is. LINE writes one and the same notice more
 /// than a hundred times in a row where somebody took back or was given many messages.
@@ -1864,6 +1902,20 @@ fn all_alike(rows: &[Seen]) -> Option<f64> {
     let (first, second) = (whole.first()?, whole.get(1)?);
     let room = second.top - first.top;
     (whole.len() >= 4 && room >= 1.0 && whole.iter().all(|row| row.entry == first.entry))
+        .then_some(room)
+}
+
+/// As [`all_alike`], of the upmost rows only: the older ones, which the list is about to go to.
+/// A day over them does not count: LINE writes one over the oldest message it has.
+fn alike_on_top(rows: &[Seen]) -> Option<f64> {
+    let whole: Vec<&Seen> = rows
+        .iter()
+        .filter(|row| row.whole())
+        .skip_while(|row| row.is_day())
+        .take(4)
+        .collect();
+    let room = whole.get(1)?.top - whole[0].top;
+    (whole.len() == 4 && room >= 1.0 && whole.iter().all(|row| row.entry == whole[0].entry))
         .then_some(room)
 }
 
@@ -2840,6 +2892,12 @@ impl<'a> Reader<'a> {
             };
             strip.sure = told.is_some() && strip.begun;
             strip.read = self.screen.reads_pictures();
+            // (The rows kept are those of the last look taken in only if none was left out.)
+            let way = (told.is_none() && !strip.read && lost == 0)
+                .then(|| strip.way_among_alike(&now, asked, self.screen.kept()))
+                .flatten();
+            strip.only_way = way.is_some();
+            let expected = way.unwrap_or(expected);
             strip.exact = strip.sure && strip.read;
             // The list went further than this look can be joined to the last one (LINE put
             // older messages in, or pictures took their room): go back towards the last look
@@ -3022,9 +3080,15 @@ impl<'a> Reader<'a> {
             // is moved by half a row less, and then only one that stands looks so.
             if !strip.sure
                 && !strip.read
-                && let Some(room) = all_alike(&strip.last)
+                && let Some(room) = alike_on_top(&strip.last).or_else(|| all_alike(&strip.last))
             {
-                asked = ((step / room).floor() - 0.5).max(0.5) * room;
+                asked = if self.screen.kept() == Kept::Untold {
+                    ((step / room).floor() - 0.5).max(0.5) * room
+                } else {
+                    // Where LINE puts older messages in, the list stops short and the rows kept
+                    // are gone: less than a row leaves one way only that it can have gone.
+                    (LESS_THAN_A_ROW * room).min(step)
+                };
             }
             if let Err(error) = self.screen.scroll(list, asked) {
                 self.trouble = Some(error);
@@ -5567,6 +5631,65 @@ mod tests {
             110.0,
         );
         assert_eq!(strip.gaps, 0);
+    }
+
+    #[test]
+    fn rows_kept_from_the_last_look_tell_the_way_among_rows_that_read_the_same() {
+        let same = |top: f64| look(top, &["taken back"; 6]);
+        let room = same(0.0)[1].top;
+        let mut strip = Strip::default();
+        strip.add(same(100.0), 0.0);
+        let mut add = |top: f64, asked: f64, kept: Kept| {
+            let way = strip.way_among_alike(&same(top), asked, kept);
+            strip.only_way = way.is_some();
+            let before = strip.rows.len();
+            strip.add(same(top), way.unwrap_or(asked));
+            (strip.rows.len() - before, strip.gaps)
+        };
+        // Asked to go by two rows, LINE went by one, or by three.
+        assert_eq!(add(100.0, 2.0 * room, Kept::Went(room)), (1, 0));
+        assert_eq!(add(100.0, 2.0 * room, Kept::Went(3.0 * room)), (3, 0));
+        // LINE put older messages in and stopped short: not at all, a little, the whole way.
+        let asked = LESS_THAN_A_ROW * room;
+        assert_eq!(add(100.0, asked, Kept::Gone), (0, 0));
+        assert_eq!(add(100.0 + 0.3 * room, asked, Kept::Gone).1, 0);
+        assert_eq!(add(100.0 + 0.2 * room, asked, Kept::Gone).1, 0);
+        drop(add);
+        let places = |strip: &Strip| {
+            let mut at: Vec<f64> = strip.rows.iter().map(|row| row.at).collect();
+            at.sort_by(f64::total_cmp);
+            (at.len() as f64, ((at[at.len() - 1] - at[0]) / room).round())
+        };
+        // 6 rows, then 1, 3, and the last two looks went by 0.3 and 0.9 of one.
+        let (rows, span) = places(&strip);
+        assert_eq!(rows, span + 1.0);
+        assert!((10.0..=12.0).contains(&rows));
+        // LINE had a day over the oldest message it had, until older ones came.
+        let notice = |said: &str, top: f64, height: f64| Seen {
+            text: said.into(),
+            top,
+            height,
+            entry: Entry::Sentence(said.into()),
+        };
+        let usual = |first: f64| -> Vec<Seen> {
+            (0..6)
+                .map(|n| notice("taken back", first + 46.0 * f64::from(n), 46.0))
+                .collect()
+        };
+        let mut before = usual(186.0);
+        before[0] = notice("2026年11月29日", 187.0, 45.0);
+        assert_eq!(alike_on_top(&before), Some(46.0));
+        let mut first = Strip::default();
+        first.add(before, 0.0);
+        let way = first.way_among_alike(&usual(190.0), 41.4, Kept::Gone);
+        first.only_way = true;
+        // (A notice more, in the place of the day.)
+        assert_eq!(first.add(usual(190.0), way.unwrap()), (Some(4.0), 1));
+        assert_eq!((first.rows.len(), first.gaps), (7, 0));
+        // Asked for more than a row, nothing says which way it was.
+        let way = strip.way_among_alike(&same(100.0), 2.0 * room, Kept::Gone);
+        assert_eq!(way, None);
+        assert_eq!(strip.way_among_alike(&same(100.0), asked, Kept::Untold), None);
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! Security → Accessibility. LINE's window may be covered by other windows, but it has to be
 //! open: a closed window has nothing to read.
 
-use crate::ui::{Frame, Node, Picture, Role, Screen};
+use crate::ui::{Frame, Kept, Node, Picture, Role, Screen};
 use anyhow::{Context, Result, bail};
 use std::ffi::{CString, c_char, c_void};
 use std::process::Command;
@@ -250,6 +250,8 @@ pub struct MacLine {
     /// Some rows of the latest look and where they stood: whether the list moves is told by
     /// them.
     stood: Vec<(Cf, f64)>,
+    /// What the rows of the look before told at the latest one.
+    kept: Kept,
 }
 
 /// How far LINE's list goes for a turn of the wheel is LINE's matter (LINE 26 goes half as
@@ -257,6 +259,8 @@ pub struct MacLine {
 #[derive(Debug, Clone, Copy)]
 struct Reach {
     factor: f64,
+    /// How far the list went last, where that was far less than it was asked to.
+    short: f64,
     /// How far the list was last asked to go.
     asked: f64,
 }
@@ -265,6 +269,7 @@ impl Default for Reach {
     fn default() -> Self {
         Self {
             factor: 1.0,
+            short: 0.0,
             asked: 0.0,
         }
     }
@@ -287,7 +292,13 @@ impl Reach {
             return;
         }
         let share = moved / asked;
-        if share >= 0.3 {
+        // One that hardly goes came to its end, or LINE put older messages in. Twice in a row just
+        // as far, it goes so far for the wheel now.
+        let again = share >= 0.05 && (moved - std::mem::take(&mut self.short)).abs() < 3.0;
+        if share < 0.3 && !again {
+            self.short = moved;
+        }
+        if share >= 0.3 || again {
             self.factor = (self.factor / share).clamp(0.5, 3.0);
         }
     }
@@ -347,6 +358,18 @@ fn window_number(pid: i32) -> Option<i64> {
             })
             .filter_map(|w| number(w, kCGWindowNumber))
             .next()
+    }
+}
+
+/// What the rows of an earlier look say together: how far each of them went, `None` for one
+/// that LINE does not know any more.
+fn told_by(ways: &[Option<f64>]) -> Kept {
+    let mut there = ways.iter().flatten();
+    match there.next() {
+        None if ways.is_empty() => Kept::Untold,
+        None => Kept::Gone,
+        Some(way) if there.all(|other| (other - way).abs() < 1.0) => Kept::Went(*way),
+        Some(_) => Kept::Untold,
     }
 }
 
@@ -426,6 +449,7 @@ impl MacLine {
             behind: None,
             wordless: 0,
             stood: Vec::new(),
+            kept: Kept::Untold,
         })
     }
 
@@ -626,6 +650,20 @@ impl MacLine {
 
     /// Keep a few rows, from the top to the foot of the list, to see it move by.
     fn remember(&mut self, rows: &[Node]) {
+        // Asked only now that the list stands still.
+        let ways: Vec<Option<f64>> = self
+            .stood
+            .iter()
+            .map(|(element, top)| {
+                // (A row that is gone has no place, which reads as one at the top of the screen.)
+                let there = pair_attribute(element.0, "AXSize", AX_VALUE_SIZE).b > 0.0;
+                there.then(|| top_of(element) - top)
+            })
+            .collect();
+        self.kept = told_by(&ways);
+        if std::env::var_os("ALETSCH_TRACE").is_some() {
+            eprintln!("  rows of the look before: {:?}", self.kept);
+        }
         let mut some = vec![0, rows.len() / 2, rows.len().saturating_sub(1)];
         some.dedup();
         self.stood = some
@@ -854,6 +892,10 @@ impl Screen for MacLine {
 
     fn rows_touch(&self) -> bool {
         true
+    }
+
+    fn kept(&self) -> Kept {
+        self.kept
     }
 
     fn elsewhere(&self) -> bool {
@@ -1634,6 +1676,17 @@ mod glass_tests {
     }
 
     #[test]
+    fn kept_rows_tell_the_way_only_where_they_agree() {
+        assert_eq!(told_by(&[]), Kept::Untold);
+        assert_eq!(told_by(&[None, None]), Kept::Gone);
+        assert_eq!(
+            told_by(&[Some(253.0), None, Some(253.0)]),
+            Kept::Went(253.0)
+        );
+        assert_eq!(told_by(&[Some(253.0), Some(200.0)]), Kept::Untold);
+    }
+
+    #[test]
     fn the_wheel_is_turned_further_where_the_list_goes_half_as_far() {
         let mut reach = Reach::default();
         assert_eq!(reach.turn(300.0), 300.0);
@@ -1651,6 +1704,16 @@ mod glass_tests {
         reach.turn(282.0);
         reach.went(423.0);
         assert_eq!(reach.turn(282.0), 188.0);
+        // Twice as far once, and then as told again: turned half as much for good, it would go a
+        // quarter of the way each time.
+        let mut reach = Reach::default();
+        reach.turn(282.0);
+        reach.went(564.0);
+        assert_eq!(reach.turn(282.0), 141.0);
+        reach.went(70.0);
+        assert_eq!(reach.turn(282.0), 141.0);
+        reach.went(71.0);
+        assert!(reach.turn(282.0) > 400.0);
         // Older versions go as far as they are told.
         let mut reach = Reach::default();
         reach.turn(300.0);

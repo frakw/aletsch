@@ -100,6 +100,17 @@ pub enum Older {
     None { top: f64 },
 }
 
+/// What rows that were kept from the look before tell of the way a list went since.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kept {
+    /// This screen keeps none, or they do not agree.
+    Untold,
+    /// The app knows none of them any more: it laid out its list anew (it put older messages in).
+    Gone,
+    /// They are so much further down.
+    Went(f64),
+}
+
 /// The LINE app on one device.
 pub trait Screen {
     /// Make LINE readable for a while: on a computer this brings its window to the front.
@@ -239,6 +250,12 @@ pub trait Screen {
     /// what can be worked out from the rows.
     fn scrolled(&self) -> Option<f64> {
         None
+    }
+
+    /// How far the list went between the last two looks at its rows, asked of rows of the first
+    /// one: that holds also where all rows read the same.
+    fn kept(&self) -> Kept {
+        Kept::Untold
     }
 
     /// Where the list stood when the screen was last looked at, if the screen itself can
