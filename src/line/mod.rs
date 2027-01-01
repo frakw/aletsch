@@ -318,16 +318,22 @@ impl Placed {
                 && room.is_some_and(|room| same_room(room, (self.at, self.at + self.height))))
     }
 
-    /// Whether this is the message `other`, higher or lower now: it says the same, and the two
-    /// take the same room for the most part. The first message LINE has loaded shows the name
-    /// of who sent it, and no longer does once the one before is there, by the same person:
-    /// then its lower end stays where it was and its upper one does not.
-    fn lies_over(&self, other: &Placed) -> bool {
-        let shared = (self.at + self.height).min(other.at + other.height) - self.at.max(other.at);
-        self.stretch == other.stretch
-            && other.whole()
-            && self.entry == other.entry
-            && shared > self.height.min(other.height) / 2.0
+    /// Whether this is the message `other`, told otherwise or of another height now: both end
+    /// at the same place, as no two messages do, and come to the same line. The first message
+    /// LINE has loaded shows the name over it, or how it is answered, otherwise than once the
+    /// one before is there: then its lower end stays where it was and its upper one does not.
+    fn ends_with(&self, other: &Placed) -> bool {
+        let ends = (self.at + self.height - other.at - other.height).abs() < SAME_PLACE;
+        if self.stretch != other.stretch || !self.whole() || !other.whole() || !ends {
+            return false;
+        }
+        self.entry == other.entry
+            || match (&self.entry, &other.entry) {
+                (Entry::Sentence(now), Entry::Sentence(was)) => {
+                    parse::parse_row(now, &[]) == parse::parse_row(was, &[])
+                }
+                _ => false,
+            }
     }
 
     /// Whether this can only be a day where `other` is none. In a picture the day that floats
@@ -1371,10 +1377,10 @@ impl Strip {
                     })
                 })
                 .or_else(|| {
-                    let all = !self.read && !self.sure && row.whole();
+                    let all = !self.read && !self.sure;
                     self.rows
                         .iter()
-                        .position(|known| all && placed.lies_over(known))
+                        .position(|known| all && placed.ends_with(known))
                 })
                 .or_else(|| {
                     self.rows.iter().position(|known| {
@@ -1391,7 +1397,11 @@ impl Strip {
                     let id = self.rows[known].id;
                     let was = &self.rows[known];
                     // What an app tells of a row is what it says: another one may stand there.
-                    let other = !self.read && !placed.names(was) && unlike(&was.entry, &row.entry);
+                    let again = !self.read && !self.sure && placed.ends_with(was);
+                    let other = !self.read
+                        && !again
+                        && !placed.names(was)
+                        && unlike(&was.entry, &row.entry);
                     // The whole row is worth more than a part of it seen before.
                     let better = row.whole() && !was.whole()
                         // And a message with its time more than the same without.
@@ -1401,6 +1411,7 @@ impl Strip {
                         // which a look before gave without: the same message, by its time
                         // and words.
                         || placed.names(was)
+                        || again
                         // And how high a row is now more than how high it was.
                         || !self.read && row.whole() && was.entry == row.entry
                         // And of two views of one end of a message the one that shows more:
@@ -5480,6 +5491,55 @@ mod tests {
             77.0,
         );
         assert_eq!(strip.rows.len(), 4);
+    }
+
+    #[test]
+    fn a_message_told_otherwise_once_older_ones_came_is_not_written_twice() {
+        let row = |top: f64, height: f64, text: &str| Seen {
+            text: text.to_string(),
+            top,
+            height,
+            entry: Entry::Sentence(text.to_string()),
+        };
+        let long = "Bob, c, 上午 9:14";
+        // (The second tells of the answers to it: no part of the message.)
+        let told = "Bob, b, 上午 9:10, 查看討論串內的訊息";
+        assert_eq!(
+            parse::parse_row(told, &[]),
+            parse::parse_row("Bob, b, 上午 9:10", &[])
+        );
+        let mut strip = Strip::default();
+        strip.add(
+            vec![
+                row(197.0, 74.0, "Bob, b, 上午 9:10"),
+                row(271.0, 420.0, long),
+            ],
+            0.0,
+        );
+        strip.add(vec![row(271.0, 420.0, long)], 0.0);
+        strip.add(
+            vec![
+                row(233.0, 104.0, "Alice, a, 上午 9:02"),
+                row(337.0, 127.0, told),
+                row(464.0, 420.0, long),
+            ],
+            193.0,
+        );
+        assert_eq!((strip.rows.len(), strip.gaps), (3, 0));
+        // Two photos of one minute, the one put a little wrong over the other: both are kept.
+        let photo = "Bob, [照片], 上午 9:20";
+        let mut strip = Strip::default();
+        strip.add(vec![row(200.0, 180.0, photo), row(380.0, 420.0, long)], 0.0);
+        strip.add(vec![row(380.0, 420.0, long)], 0.0);
+        strip.add(
+            vec![
+                row(160.0, 60.0, photo),
+                row(220.0, 160.0, photo),
+                row(380.0, 420.0, long),
+            ],
+            0.0,
+        );
+        assert_eq!(strip.rows.len(), 3);
     }
 
     #[test]
